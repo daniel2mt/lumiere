@@ -1264,9 +1264,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxConcepts.fold("Quentin Tarantino") === "quentin tarantino"
     && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
     && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
-  // Notificações: 1 s (não 6 s) e só encurta o aviso descartável.
-  check("notificação dura 1 s (3ª rodada)",
-    global.__lxToast && global.__lxToast.durationMs === 1000 && global.__lxToast.outMs === 350, null);
+  // Notificações: 1,5 s (não 6 s) e só encurta o aviso descartável.
+  // (1 s na 3ª rodada; o Daniel achou rápido demais e pediu 1,5 s
+  // na 5ª rodada.)
+  check("notificação dura 1,5 s (5ª rodada)",
+    global.__lxToast && global.__lxToast.durationMs === 1500 && global.__lxToast.outMs === 350, null);
   const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
     textContent: text,
     querySelectorAll: (sel) => {
@@ -1361,6 +1363,79 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("busca: sugestões voltam sem esperar a verificação de tipo",
     layerSrc.includes("/* Em segundo plano: não atrasa as sugestões. */")
     && !layerSrc.includes('LX_SEARCH_TRUE_KIND[lxFold(sg.title) + "|"'), null);
+  // 5ª rodada — busca congelando (a 4ª rodada dizia ter resolvido,
+  // mas o app continuava congelando nas primeiras letras e ao clicar
+  // em importar/pesquisar). Causa-raiz: recursão infinita no
+  // searchTitles — os dois envoltórios da camada fechavam sobre a
+  // MESMA variável (var lxOrigSearchTitles, içado para o IIFE) e o
+  // primeiro passava a chamar a si mesmo por microtasks, sem nunca
+  // resolver. Nenhum teste chamava searchTitles — por isso os 191
+  // checks passavam com o bug dentro. Estes testes chamam de verdade,
+  // com as fontes respondendo vazias (o pior caso: nada no dicionário
+  // nem no catálogo para a query).
+  const savedWikiSearch = wikiMock, savedOmdbSearch = omdbMock, savedTvmazeSearch = tvmazeMock;
+  let netCalls = 0;
+  wikiMock = (url) => {
+    netCalls++;
+    if (url.indexOf("query.wikidata.org/sparql") >= 0) return { results: { bindings: [] } };
+    if (url.indexOf("wbsearchentities") >= 0) return { search: [] };
+    if (url.indexOf("wbgetentities") >= 0) return { entities: {} };
+    if (url.indexOf("opensearch") >= 0) return ["", [], [], []];
+    if (url.indexOf("list=search") >= 0) return { query: { search: [] } };
+    if (url.indexOf("prop=pageprops") >= 0) return { query: { pages: {} } };
+    return null;
+  };
+  omdbMock = (url) => { netCalls++; return { Response: "False", Error: "Movie not found!" }; };
+  tvmazeMock = (url) => { netCalls++; return []; };
+  const searchTimeout = (ms) => new Promise((res) => setTimeout(() => res("TIMEOUT"), ms));
+  const oneSearch = await Promise.race([
+    callAction("searchTitles", { query: "clube da luta", kind: "film", lang: "pt", phase: "fast" }),
+    searchTimeout(10000),
+  ]);
+  check("busca: searchTitles resolve (sem recursão infinita) e acha o catálogo",
+    oneSearch !== "TIMEOUT" && !!oneSearch.data && Array.isArray(oneSearch.data.suggestions)
+    && oneSearch.data.suggestions.some((s) => s.title === "Clube da Luta"),
+    oneSearch === "TIMEOUT" ? "TIMEOUT" : (oneSearch.data && oneSearch.data.suggestions.length));
+  // Escrita do cache em lote: durante a rajada de uma busca, nenhuma
+  // escrita síncrona do banco inteiro no localStorage (antes eram
+  // ~10 por busca, vezes 2 fases por tecla — I/O em disco na thread
+  // principal do WebView). O descarregamento vem depois, de uma vez.
+  let dbWrites = 0;
+  const origSetItem = global.localStorage.setItem;
+  global.localStorage.setItem = (k, v) => { if (k === "lumiere-apk-db-v1") dbWrites++; return origSetItem(k, v); };
+  await callAction("searchTitles", { query: "breaking bad", kind: "series", lang: "pt", phase: "fast" });
+  const writesDuringBurst = dbWrites;
+  await new Promise((res) => setTimeout(res, 700));
+  global.localStorage.setItem = origSetItem;
+  check("busca: nenhuma escrita síncrona do banco durante a busca (cache em lote)",
+    writesDuringBurst === 0 && dbWrites <= 2, { writesDuringBurst, dbWrites });
+  // Dedupe fast+refine: o app dispara as duas fases por tecla; a
+  // segunda tem que pegar carona na primeira, sem dobrar a rede.
+  netCalls = 0;
+  await callAction("searchTitles", { query: "o senhor dos aneis", kind: "film", lang: "pt", phase: "fast" });
+  const callsSingle = netCalls;
+  netCalls = 0;
+  const pair = await Promise.race([
+    Promise.all([
+      callAction("searchTitles", { query: "o senhor dos aneis", kind: "film", lang: "pt", phase: "fast" }),
+      callAction("searchTitles", { query: "o senhor dos aneis", kind: "film", lang: "pt", phase: "refine" }),
+    ]),
+    searchTimeout(10000),
+  ]);
+  check("busca: fast+refine em paralelo compartilham 1 busca (sem dobrar a rede)",
+    pair !== "TIMEOUT" && Array.isArray(pair) && pair.length === 2
+    && JSON.stringify(pair[0].data.suggestions) === JSON.stringify(pair[1].data.suggestions)
+    && netCalls <= callsSingle + 2, { callsSingle, callsPair: netCalls });
+  // Importação: a linha é pesquisada do mesmo jeito que a busca — o
+  // clique em importar/pesquisar também travava pela mesma recursão.
+  netCalls = 0;
+  const impSearch = await Promise.race([
+    callAction("searchTitles", { query: "o poderoso chefao", kind: "film", lang: "pt" }),
+    searchTimeout(10000),
+  ]);
+  check("busca: pesquisa da importação resolve sem travar",
+    impSearch !== "TIMEOUT" && !!impSearch.data && Array.isArray(impSearch.data.suggestions), impSearch === "TIMEOUT" ? "TIMEOUT" : netCalls);
+  wikiMock = savedWikiSearch; omdbMock = savedOmdbSearch; tvmazeMock = savedTvmazeSearch;
   // Toque longo: balão maior e sem o menu nativo roubando o gesto.
   check("toque longo: balão com letras e ícones maiores, sem menu nativo no pôster",
     layerSrc.includes(".lx-lp-wrap button{display:flex;width:100%;align-items:center;gap:12px")
@@ -1375,6 +1450,50 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("notificação: entrada curta e recomeço por aviso novo",
     layerSrc.includes("lxToastIn .35s") && layerSrc.includes("LX_TOAST_TEXT")
     && layerSrc.includes("LX_TOAST_HIDE_TIMER"), null);
+  // 5ª rodada — notificação: 1,5 s, sem piscar, sempre em cima.
+  // A piscada: depois de escondido, a varredura tratava o aviso como
+  // novo e o trazia de volta a cada 700 ms. E o aviso da camada
+  // (toque longo) nascia embaixo, enquanto o do app nasce em cima.
+  const toastBar = { className: "lx-toast-bar", parentElement: null };
+  const fakeToastBanner = {
+    className: "view-enter fixed inset-x-0 top-0 z-40 px-3 pt-safe",
+    textContent: "Filme adicionado ao catálogo",
+    style: {},
+    children: [],
+    querySelectorAll: (sel) => {
+      if (sel === '[role="progressbar"]') return [];
+      if (sel === ".animate-pulse") return [];
+      return [];
+    },
+    querySelector: (sel) => {
+      if (sel === ".lx-toast-bar") return fakeToastBanner.children.indexOf(toastBar) >= 0 ? toastBar : null;
+      if (sel.indexOf("Dispensar aviso") >= 0 || sel.indexOf("Dismiss notice") >= 0) return fakeToastX;
+      return null;
+    },
+    appendChild: (c) => { fakeToastBanner.children.push(c); c.parentElement = fakeToastBanner; return c; },
+    removeChild: (c) => { const i = fakeToastBanner.children.indexOf(c); if (i >= 0) fakeToastBanner.children.splice(i, 1); return c; },
+  };
+  const fakeToastX = { parentElement: fakeToastBanner, getAttribute: () => null, click: function () {} };
+  const docQS6 = global.document.querySelector;
+  global.document.querySelector = (sel) => (sel.indexOf("Dispensar aviso") >= 0 || sel.indexOf("Dismiss notice") >= 0 ? fakeToastX : null);
+  global.__lxToast.scan();
+  check("notificação: aviso novo ganha a entrada e a barrinha de 1,5 s",
+    fakeToastBanner.className.indexOf("lx-toast-anim") >= 0
+    && fakeToastBanner.children.some((c) => c.className === "lx-toast-bar")
+    && global.__lxToast.durationMs === 1500, fakeToastBanner.className);
+  global.__lxToast.hideVisual(fakeToastBanner);
+  global.__lxToast.scan();
+  check("notificação: aviso escondido não volta na varredura seguinte (sem piscar)",
+    fakeToastBanner.className.indexOf("lx-toast-out") >= 0, fakeToastBanner.className);
+  global.document.querySelector = docQS6;
+  check("notificação: aviso da camada nasce em cima (não embaixo)",
+    layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px)"), null);
+  // 5ª rodada — pré-aquecimento da primeira abertura do detalhe:
+  // decodifica os pôsteres visíveis e monta as camadas do herói fora
+  // da tela, para a primeira abertura não dar a mini travadinha.
+  check("pré-aquecimento: existe e roda sem travar (sem detalhe aberto)",
+    typeof global.__lxWarmup === "object" && typeof global.__lxWarmup.run === "function"
+    && global.__lxWarmup.run() === true && global.__lxWarmup.done() === true, null);
   // Não detectados: barra em 100% não é mais "ocupado" — as linhas da
   // caixa passam a contar quando a detecção termina.
   const docQSA4 = global.document.querySelectorAll;
@@ -1515,6 +1634,108 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("coleções: materializar cria a coleção sugerida",
     !!matId && stAfterMat.data && stAfterMat.data.collections.some((c) => c.name === "Alien"), stAfterMat.data && stAfterMat.data.collections);
   await callAction("deleteCollection", { id: matId });
+  // 5ª rodada — coleções: só o ✕ funcionava; o ✓ e o ✎ pareciam não
+  // ser clicáveis porque o toque não mudava nada visível (o ✓ só
+  // salvava, sem acender nada; o ✎ criava a coleção mas o cartão
+  // automático ficava na tela). O teste monta dois cartões
+  // automáticos, roda a varredura e clica nos três botões de verdade.
+  function fakeCollEl(tag, cls, text) {
+    const el = {
+      tagName: (tag || "div").toUpperCase(), className: cls || "", textContent: text || "",
+      style: {}, children: [], parentElement: null, _attrs: {}, _listeners: {},
+      setAttribute: function (k, v) { this._attrs[k] = String(v); },
+      getAttribute: function (k) { return k in this._attrs ? this._attrs[k] : null; },
+      addEventListener: function (t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); },
+      click: function () { const ev = { stopPropagation: function () {}, preventDefault: function () {}, target: this }; (this._listeners.click || []).slice().forEach((fn) => fn(ev)); },
+      appendChild: function (c) { this.children.push(c); c.parentElement = this; return c; },
+      insertBefore: function (c, ref) { const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c); c.parentElement = this; return c; },
+      removeChild: function (c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = null; return c; },
+      closest: function () { return null; },
+      querySelector: function (sel) { const all = this.querySelectorAll(sel); return all.length ? all[0] : null; },
+      querySelectorAll: function (sel) {
+        const out = [];
+        const parts = String(sel || "").split(",").map((s) => s.trim()).filter(Boolean);
+        function matchOne(node, part) {
+          const m = part.match(/^([a-zA-Z][a-zA-Z0-9]*)?((?:\.[a-zA-Z0-9_-]+)*)((?:\[[^\]]+\])?)$/);
+          if (!m) return false;
+          if (m[1] && String(node.tagName || "").toLowerCase() !== m[1].toLowerCase()) return false;
+          const classes = (m[2].match(/\.[a-zA-Z0-9_-]+/g) || []).map((c) => c.slice(1));
+          const have = String(node.className || "").split(/\s+/).filter(Boolean);
+          if (!classes.every((c) => have.indexOf(c) >= 0)) return false;
+          const am = m[3].match(/^\[([a-zA-Z0-9_-]+)(\^?=)?"?([^"\]]*)"?\]$/);
+          if (am) {
+            const v = node.getAttribute ? node.getAttribute(am[1]) : null;
+            if (v === null || v === undefined) return false;
+            if (am[2] === "=" && String(v) !== am[3]) return false;
+            if (am[2] === "^=" && String(v).indexOf(am[3]) !== 0) return false;
+          }
+          return true;
+        }
+        (function walk(node) {
+          (node.children || []).forEach((ch) => {
+            if (parts.some((p) => matchOne(ch, p))) out.push(ch);
+            walk(ch);
+          });
+        })(this);
+        return out;
+      },
+    };
+    Object.defineProperty(el, "firstChild", { get: function () { return this.children[0] || null; } });
+    return el;
+  }
+  function fakeCollCard(name, sub) {
+    const card = fakeCollEl("div", "rounded-2xl overflow-hidden bg-[var(--surface)]");
+    const header = fakeCollEl("div", "flex items-center gap-2");
+    const toggle = fakeCollEl("button", "collection-toggle");
+    toggle.appendChild(fakeCollEl("span", "collection-name", name));
+    toggle.appendChild(fakeCollEl("span", "", sub));
+    toggle.setAttribute("aria-expanded", "false");
+    header.appendChild(toggle);
+    card.appendChild(header);
+    return { card, header, toggle };
+  }
+  const cardA = fakeCollCard("Quentin Tarantino", "3 títulos · criada automaticamente");
+  const cardB = fakeCollCard("Steven Spielberg", "2 títulos · criada automaticamente");
+  const collSection = fakeCollEl("section", "");
+  collSection.setAttribute("aria-label", "Coleções");
+  collSection.appendChild(cardA.card);
+  collSection.appendChild(cardB.card);
+  const docQS7 = global.document.querySelector;
+  const docCE7 = global.document.createElement;
+  global.document.querySelector = (sel) => {
+    if (sel === 'section[aria-label="Coleções"]') return collSection;
+    return null;
+  };
+  global.document.createElement = (t) => fakeCollEl(t);
+  global.__lxColl.scan();
+  const ctrlA = cardA.header.querySelector(".lx-autocoll-ctrl");
+  const ctrlB = cardB.header.querySelector(".lx-autocoll-ctrl");
+  check("coleções: ✓/✕/✎ nascem no cabeçalho do cartão automático",
+    !!ctrlA && ctrlA.children.length === 3 && !!ctrlB && ctrlB.children.length === 3,
+    { a: ctrlA && ctrlA.children.length, b: ctrlB && ctrlB.children.length });
+  const okA = ctrlA.children[0], noB = ctrlB.children[1], edA = ctrlA.children[2];
+  okA.click();
+  check("coleções: ✓ aprova e acende o anel dourado (aria-pressed)",
+    global.__lxColl.autoState().approved["filmografia:quentin tarantino"] === true
+    && okA.getAttribute("aria-pressed") === "true", okA.getAttribute("aria-pressed"));
+  noB.click();
+  check("coleções: ✕ dispensa (continua funcionando)",
+    !!global.__lxColl.autoState().disapproved["filmografia:steven spielberg"],
+    global.__lxColl.autoState().disapproved);
+  edA.click();
+  const stAfterEd = await callAction("getState", {});
+  check("coleções: ✎ cria a coleção de verdade e marca materializada",
+    !!global.__lxColl.autoState().materialized["filmografia:quentin tarantino"]
+    && stAfterEd.data.collections.some((c) => c.name === "Quentin Tarantino"),
+    stAfterEd.data.collections.map((c) => c.name));
+  global.__lxColl.scan();
+  check("coleções: cartão materializado e dispensado somem da lista",
+    cardA.card.style.display === "none" && cardB.card.style.display === "none",
+    { a: cardA.card.style.display, b: cardB.card.style.display });
+  global.document.querySelector = docQS7;
+  global.document.createElement = docCE7;
+  const createdEd = stAfterEd.data.collections.find((c) => c.name === "Quentin Tarantino");
+  if (createdEd) await callAction("deleteCollection", { id: createdEd.id });
   // Década: com 3 filmes dos anos 1990 no catálogo, a sugestão aparece.
   await callAction("addFromSearch", { kind: "film", imdbId: "tt0110912", displayTitle: null });
   await callAction("addFromSearch", { kind: "film", imdbId: "tt0111161", displayTitle: null });

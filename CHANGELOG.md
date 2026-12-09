@@ -185,6 +185,48 @@ arquivo `.apk` anexado. Não é Play Store.
   "ocupado" para sempre; agora barra em 100% é detecção terminada
   e as linhas da caixa passam a contar como não detectadas.
 
+### Correções do teste do Daniel na build #47 (2026-12-09, 5ª rodada)
+
+- Busca sem travar, de verdade: a 4ª rodada dizia ter resolvido, mas
+  o app continuava congelando nas primeiras letras e ao clicar em
+  importar/pesquisar. A correção anterior estava no código, mas não
+  era a causa: a causa real era uma recursão infinita no searchTitles
+  — os dois envoltórios da camada fechavam sobre a MESMA variável
+  (var lxOrigSearchTitles) e o primeiro passava a chamar a si mesmo
+  sem parar, sem nunca devolver as sugestões, até a memória acabar.
+  Agora cada envoltório guarda a sua própria cópia. Além disso: a
+  busca rápida e a refinada (que o app dispara juntas por tecla)
+  agora compartilham uma só busca em vez de dobrar a rede, e a
+  escrita do cache não grava mais o banco inteiro no aparelho a cada
+  tecla — junta as mudanças e grava de uma vez, 400 ms depois da
+  última. Os testes novos chamam a busca de verdade (antes nenhum
+  teste chamava) e cobrem digitação letra a letra e a pesquisa da
+  importação.
+- ✓ e ✎ das coleções: só o ✕ funcionava — não é que os botões não
+  recebiam o toque: o ✓ só salvava, sem acender nada, e o ✎ criava
+  a coleção mas o cartão automático ficava na tela, então os dois
+  pareciam mortos. Agora o ✓ acende o anel dourado na hora e mostra
+  "Coleção mantida.", e o ✎ cria a coleção de verdade, tira o cartão
+  da lista e avisa "Coleção criada em Minhas coleções — toque nela
+  para editar o nome." O tamanho não mudou (38 px) e o ✕ continua
+  igual.
+- Notificação: agora dura 1,5 s (antes 1 s) e sempre aparece em
+  cima. A piscada (aparece, some e aparece de novo) vinha da
+  varredura, que tratava o aviso já escondido como se fosse novo e
+  o trazia de volta — agora o aviso escondido fica escondido até
+  chegar um aviso de verdade.
+- Primeira abertura do detalhe: na primeira vez dava uma mini
+  travadinha; na segunda e na terceira, não. O app agora
+  pré-aquece discretamente, 2,5 s depois de abrir (sem atrasar a
+  abertura): decodifica os pôsteres visíveis e monta as camadas da
+  transição fora da tela, para quando o Daniel abrir a primeira
+  ficha já estar tudo pronto. A transição não mudou — continua a
+  mesma, fantástica. Limite honesto: o JavaScript não consegue
+  pré-compilar os shaders do aparelho, então o pré-aquecimento
+  cobre a decodificação das imagens e as camadas; se a travadinha
+  persistir na primeira abertura, a causa é mesmo a compilação de
+  shader na primeira vez.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,

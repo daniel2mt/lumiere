@@ -998,6 +998,69 @@
   try { setInterval(function () { lxHeroScan(); }, 350); } catch (e) { /* sem o intervalo, vale o escaneador */ }
   try { lxHeroScan(); } catch (e) { /* sem o escaneador, o detalhe abre como antes */ }
 
+  /* ---- Pré-aquecimento da primeira abertura do detalhe (2026-12-09, 5ª rodada)
+     Daniel: ao tocar no pôster, a transição é bonita, mas SÓ na
+     primeira vez dá uma mini travadinha; na segunda e terceira já não
+     trava. É o custo da primeira vez: o pôster do detalhe é maior que
+     o da grade (decodificação nova, em tamanho maior), e é a primeira
+     vez que o compositor monta as camadas da animação do herói. Não
+     dá para pré-compilar shader por JavaScript — mas dá para tirar o
+     trabalho pesado do caminho do toque: 2,5 s depois de o app abrir
+     (parado, sem detalhe aberto), decodifica em segundo plano os
+     pôsteres visíveis em tamanho real e força um quadro do clone do
+     herói fora da tela, para o compositor já ter montado as camadas.
+     Discreto: no máximo 4 imagens, só uma vez, só com o app visível,
+     sem rede nova (as URLs já estão em cache) e sem tocar na
+     transição — que continua exatamente como aprovada. Se o aparelho
+     estiver com movimento reduzido ou transições desligadas, não há
+     nada para aquecer. Diagnóstico: window.__lxWarmup {run, done}. */
+  var LX_WARMUP_DONE = false;
+  function lxWarmup() {
+    if (LX_WARMUP_DONE) return true;
+    try {
+      if (typeof document === "undefined" || !document.body) return false;
+      if (document.visibilityState && document.visibilityState !== "visible") return false;
+      if (lxHeroReduced() || lxHeroOff()) { LX_WARMUP_DONE = true; return true; }
+      if (document.querySelector && document.querySelector(".detail-open")) return false;
+      var imgs = [];
+      try {
+        var nodes = document.querySelectorAll ? document.querySelectorAll(".tile-press img") : [];
+        for (var i = 0; i < nodes.length && imgs.length < 4; i++) {
+          var src = nodes[i] && (nodes[i].currentSrc || nodes[i].src);
+          if (src && imgs.indexOf(src) < 0) imgs.push(src);
+        }
+      } catch (e) { /* sem os pôsteres, só o compositor aquece */ }
+      imgs.forEach(function (src) {
+        try {
+          var im = new Image();
+          im.decoding = "async";
+          im.src = src;
+          if (im.decode) im.decode().catch(function () {});
+        } catch (e) { /* sem a decodificação, vale o voo normal */ }
+      });
+      try {
+        var warm = document.createElement("div");
+        warm.className = "lx-hero-clone";
+        warm.style.cssText = "position:fixed;left:-100px;top:-100px;width:2px;height:3px;opacity:0;pointer-events:none";
+        var wimg = document.createElement("img");
+        if (imgs[0]) wimg.src = imgs[0];
+        warm.appendChild(wimg);
+        document.body.appendChild(warm);
+        try { if (warm.getBoundingClientRect) warm.getBoundingClientRect(); } catch (e) {}
+        warm.style.transform = "translate3d(10px,10px,0) scale(1.02)";
+        var remove = function () { try { if (warm.parentElement) warm.parentElement.removeChild(warm); } catch (e) {} };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(function () { requestAnimationFrame(remove); });
+        else setTimeout(remove, 50);
+      } catch (e) { /* sem o quadro, vale o voo normal */ }
+      LX_WARMUP_DONE = true;
+      return true;
+    } catch (e) { return false; }
+  }
+  window.__lxWarmup = { run: lxWarmup, done: function () { return LX_WARMUP_DONE; } };
+  try {
+    setTimeout(function () { try { lxWarmup(); } catch (e) {} }, 2500);
+  } catch (e) { /* sem o aquecimento, a primeira abertura custa o normal */ }
+
   /* ---- Sombra maior nas letras do detalhe com o degradê desligado
      (2026-12-09, pedido do Daniel) ----
      Com o degradê desligado, o texto do detalhe (título, ano, nomes)
@@ -3137,10 +3200,21 @@
       lxWrappedGetPersonWorks.__lxNames = true;
       ACTIONS.getPersonWorks = lxWrappedGetPersonWorks;
     }
-    var lxOrigSearchTitles = ACTIONS.searchTitles;
-    if (typeof lxOrigSearchTitles === "function" && !ACTIONS.searchTitles.__lxNames) {
+    /* ATENÇÃO (2026-12-09, 5ª rodada — busca congelando): cada
+       envoltório de searchTitles TEM que fechar sobre a sua própria
+       variável com o original. Antes, os dois envoltórios usavam o
+       MESMO nome (var lxOrigSearchTitles, içado para o IIFE inteiro):
+       o segundo bloco reatribuía a variável para o primeiro
+       envoltório, e o primeiro passava a chamar A SI MESMO para
+       sempre — uma recursão infinita por microtasks que travava a
+       thread principal no primeiro searchTitles de cada tecla (e
+       em cada linha da importação), sem nunca resolver. O app
+       congelava nas primeiras letras e só voltava fechando e
+       abrindo. Cada envoltório agora tem o seu nome próprio. */
+    var lxOrigSearchTitlesNames = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitlesNames === "function" && !ACTIONS.searchTitles.__lxNames) {
       var lxWrappedSearchTitles = function (args) {
-        return Promise.resolve().then(function () { return lxOrigSearchTitles(args); }).then(function (res) {
+        return Promise.resolve().then(function () { return lxOrigSearchTitlesNames(args); }).then(function (res) {
           if (res && Array.isArray(res.suggestions)) res.suggestions.forEach(lxCleanSuggestion);
           return res;
         });
@@ -3380,12 +3454,16 @@
       LX_SEARCH_TRUE_KIND[k] = label;
     } catch (e) { /* sem guardar, a tag segue como a da aba */ }
   }
-  var lxOrigSearchTitles = null;
+  /* Nome próprio aqui também (ver o aviso no envoltório __lxNames
+     acima): se esta variável se chamasse lxOrigSearchTitles como
+     antes, ela reatribuiria o envoltório anterior e o faria chamar
+     a si mesmo para sempre. */
+  var lxOrigSearchTitlesTrueKind = null;
   try {
-    lxOrigSearchTitles = ACTIONS.searchTitles;
-    if (typeof lxOrigSearchTitles === "function" && !ACTIONS.searchTitles.__lxTrueKind) {
+    lxOrigSearchTitlesTrueKind = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitlesTrueKind === "function" && !ACTIONS.searchTitles.__lxTrueKind) {
       var lxWrappedSearchTitles = function (args) {
-        return lxOrigSearchTitles(args).then(function (res) {
+        return lxOrigSearchTitlesTrueKind(args).then(function (res) {
           var list = (res && Array.isArray(res.suggestions)) ? res.suggestions : [];
           /* Em segundo plano: não atrasa as sugestões. */
           list.forEach(function (sg) {
@@ -3404,6 +3482,46 @@
       ACTIONS.searchTitles = lxWrappedSearchTitles;
     }
   } catch (e) { /* sem o envoltório, a tag segue como a da aba */ }
+  /* Dedupe fast+refine (2026-12-09, 5ª rodada — busca congelando):
+     o app dispara searchTitles DUAS vezes por tecla (phase "fast" e
+     phase "refine", pelo React Query) e a camada rodava o pipeline
+     inteiro duas vezes — umas 30 idas à rede por tecla, vezes dois.
+     A fase só muda o sinalizador "partial" da resposta (que o app
+     nem lê); o trabalho é o mesmo. Chamadas iguais em voo
+     compartilham a mesma promessa: a segunda não dispara nada, só
+     espera a primeira. Sem debounce aqui — o app já debounceia a
+     digitação em 200 ms; isto só impede o trabalho duplicado. */
+  var LX_SEARCH_INFLIGHT = {};
+  function lxSearchDedupeKey(args) {
+    try {
+      var q = String((args && args.query) || "").trim().toLowerCase();
+      if (!q) return null;
+      return q + "|" + String((args && args.kind) || "") + "|" + String((args && args.lang) || "");
+    } catch (e) { return null; }
+  }
+  var lxOrigSearchTitlesDedupe = null;
+  try {
+    lxOrigSearchTitlesDedupe = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitlesDedupe === "function" && !ACTIONS.searchTitles.__lxDedupe) {
+      var lxWrappedSearchTitlesDedupe = function (args) {
+        var key = lxSearchDedupeKey(args);
+        if (key && LX_SEARCH_INFLIGHT[key]) return LX_SEARCH_INFLIGHT[key];
+        var p = null;
+        try {
+          p = Promise.resolve().then(function () { return lxOrigSearchTitlesDedupe(args); });
+        } catch (e) { return Promise.reject(e); }
+        if (key) {
+          LX_SEARCH_INFLIGHT[key] = p;
+          var clear = function () { try { if (LX_SEARCH_INFLIGHT[key] === p) delete LX_SEARCH_INFLIGHT[key]; } catch (e) {} };
+          p.then(clear, clear);
+        }
+        return p;
+      };
+      lxWrappedSearchTitlesDedupe.__lxDedupe = true;
+      ACTIONS.searchTitles = lxWrappedSearchTitlesDedupe;
+    }
+  } catch (e) { /* sem o dedupe, cada fase busca por conta própria */ }
+  window.__lxSearchDedupe = { inflight: function () { return Object.keys(LX_SEARCH_INFLIGHT).length; } };
   function lxTextNodesOf(el) {
     var out = [];
     try {
@@ -4109,7 +4227,7 @@
            menu nativo e sem seleção no cartão, o gesto é nosso. */
         + ".tile-press{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}"
         + ".tile-press img{-webkit-user-drag:none!important}"
-        + ".lx-lp-toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-lp-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px);bottom:auto;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
         + ".lx-remove-btn{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(229,72,77,.45);color:#E5484D;border-radius:999px;padding:11px 14px;font-size:14px;font-weight:600;margin-top:10px;background:transparent}"
         + ".lx-remove-btn.lx-remove-arm{border-color:#E5484D;background:rgba(229,72,77,.14);font-weight:700}";
       document.head.appendChild(st);
@@ -4629,13 +4747,14 @@
     fixTags: lxSearchFixTags, setTrueKind: lxSearchTrueKindPut,
     trueKinds: function () { return LX_SEARCH_TRUE_KIND; } };
 
-  /* ---- Notificações de cima: 1 s, listrinha dourada, entrada e saída fluidas (2026-12-09)
+  /* ---- Notificações de cima: 1,5 s, listrinha dourada, entrada e saída fluidas (2026-12-09)
      Daniel: em vez de 6 segundos, 1 no máximo, com uma transiçãozinha
-     de vir e uma de ir embora — até quando ele clicar no xzinho. A original
+     de vir e uma de ir embora — até quando ele clicar no xzinho; na
+     5ª rodada ele achou 1 s rápido demais e pediu 1,5 s. A original
      some aos 6 s sem transição (o timer vive no efeito do app, fora do
      alcance da camada). A camada: observa o aviso, dá a entrada suave
      (0,35 s), põe uma listrinha dourada que diminui de fora para dentro
-     como um contador, e ao 1 s faz a saída suave (0,35 s) e o esconde —
+     como um contador, e aos 1,5 s faz a saída suave (0,35 s) e o esconde —
      o app continua com o timer dele (6 s) e com a ação que o aviso faria
      ao sumir; só a parte visível encurta. O xzinho intercepta o clique,
      anima a saída e só então deixa o clique chegar ao app. Avisos de
@@ -4643,8 +4762,13 @@
      encurtam: eles esperam o trabalho ou o toque do Daniel. Se o app
      reutilizar o mesmo banner para outro aviso (ou repetir o mesmo
      texto), o temporizador e a barrinha recomeçam — o segundo aviso não
-     herda o fim do primeiro. Diagnóstico: window.__lxToast {durationMs, ...}. */
-  var LX_TOAST_MS = 1000;
+     herda o fim do primeiro. E um aviso já escondido NÃO volta: antes,
+     a varredura o tratava como novo e ele piscava (sumia e reaparecia).
+     O aviso do app já nasce em cima (fixed top-0); o aviso da camada
+     (lx-lp-toast, do toque longo) também vai para cima agora — antes
+     ele nascia embaixo e a notificação aparecia ora em cima, ora
+     embaixo. Diagnóstico: window.__lxToast {durationMs, ...}. */
+  var LX_TOAST_MS = 1500;
   var LX_TOAST_OUT_MS = 350;
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
@@ -4652,6 +4776,7 @@
   var LX_TOAST_HIDE_TIMER = null;
   var LX_TOAST_TEXT = null;
   var LX_TOAST_BAR = null;
+  var LX_TOAST_HIDDEN = false;
   function lxToastCss() {
     try {
       if (document.getElementById && document.getElementById("lx-toast-css")) return;
@@ -4661,7 +4786,7 @@
       st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-24px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}"
         + "@keyframes lxToastBar{from{width:100%}to{width:0}}"
         + ".lx-toast-anim{position:relative;animation:lxToastIn .35s cubic-bezier(.22,1,.36,1) both}"
-        + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 1s linear both;pointer-events:none}"
+        + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 1.5s linear both;pointer-events:none}"
         + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .35s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
       document.head.appendChild(st);
     } catch (e) {}
@@ -4702,6 +4827,12 @@
       if (!banner) return;
       var cls = String(banner.className || "");
       if (cls.indexOf("lx-toast-out") < 0) banner.className = cls + " lx-toast-out";
+      /* Aviso já escondido: a varredura não pode tratá-lo como aviso
+         novo e trazê-lo de volta (2026-12-09, 5ª rodada — a piscada:
+         sumia aos 1,5 s e reaparecia no escaneamento seguinte, porque
+         o guarda da varredura só deixava passar quem NÃO tinha a
+         saída — e o aviso escondido tinha). */
+      if (banner === LX_TOAST_EL) LX_TOAST_HIDDEN = true;
       if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
       LX_TOAST_HIDE_TIMER = setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
     } catch (e) {}
@@ -4715,11 +4846,15 @@
       try {
         if (document.querySelector) xBtn = document.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
       } catch (e) { xBtn = null; }
-      if (!xBtn) { LX_TOAST_EL = null; LX_TOAST_TEXT = null; LX_TOAST_BAR = null; return; }
+      if (!xBtn) { LX_TOAST_EL = null; LX_TOAST_TEXT = null; LX_TOAST_BAR = null; LX_TOAST_HIDDEN = false; return; }
       var banner = lxToastFindBanner(xBtn);
       if (!banner) return;
       var txt = String(banner.textContent || "");
       if (banner === LX_TOAST_EL && txt === LX_TOAST_TEXT && String(banner.className || "").indexOf("lx-toast-out") < 0) return;
+      /* O mesmo aviso, já escondido: fica escondido até o app tirá-lo
+         (ou trocar o texto / montar outro banner). Sem isto, cada
+         varredura (700 ms) e cada mutação o traziam de volta. */
+      if (banner === LX_TOAST_EL && txt === LX_TOAST_TEXT && LX_TOAST_HIDDEN) return;
       /* Aviso novo — ou o mesmo nó com outro texto (o app reutiliza
          o banner), ou o mesmo texto depois de já ter saído: o segundo
          aviso herdava o temporizador e a barra do primeiro e sumia
@@ -4730,6 +4865,7 @@
       if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
       if (banner !== LX_TOAST_EL) LX_TOAST_EL = banner;
       LX_TOAST_TEXT = txt;
+      LX_TOAST_HIDDEN = false;
       try {
         var cls = String(banner.className || "");
         if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
@@ -5116,9 +5252,13 @@
   function lxCollMaterialize(type, name, kind, itemIds) {
     try {
       var ex = lxCollStoredByName(name);
-      if (ex) return ex.coll.id;
-      var res = ACTIONS.createCollection({ name: name, kind: kind, itemIds: itemIds || [] });
       var st = lxCollAutoState();
+      /* Já existe como coleção de verdade (ou acabou de ser criada):
+         marca como materializada do mesmo jeito — senão o cartão
+         automático ficava na tela para sempre e o toque no ✎ parecia
+         não fazer nada (2026-12-09, 5ª rodada). */
+      if (ex) { st.materialized[lxCollKey(type, name)] = ex.coll.id; lxCollAutoSave(st); return ex.coll.id; }
+      var res = ACTIONS.createCollection({ name: name, kind: kind, itemIds: itemIds || [] });
       st.materialized[lxCollKey(type, name)] = res && res.id;
       lxCollAutoSave(st);
       return res && res.id;
@@ -5643,7 +5783,11 @@
         var name = lxCollToggleName(tg);
         var auto = lxCollIsAuto(tg);
         var key = lxCollKey(auto ? "filmografia" : "colecao", name);
-        if (auto && st.disapproved[key]) { card.style.display = "none"; continue; }
+        /* Materializada mas sem coleção guardada (o Daniel apagou a
+           coleção de verdade): o cartão automático volta — senão a
+           sugestão sumia para sempre. */
+        if (auto && st.materialized[key] && !lxCollStoredByName(name)) { delete st.materialized[key]; lxCollAutoSave(st); }
+        if (auto && (st.disapproved[key] || st.materialized[key])) { card.style.display = "none"; continue; }
         card.style.display = "";
         if (String(card.className || "").indexOf("lx-coll-card") < 0) card.className = String(card.className || "") + " lx-coll-card";
         var expanded = tg.getAttribute ? tg.getAttribute("aria-expanded") === "true" : false;
@@ -5668,7 +5812,15 @@
             okB.setAttribute("aria-pressed", st.approved[key] ? "true" : "false");
             okB.addEventListener("click", function (ev) {
               ev.stopPropagation();
-              var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2); lxCollScan();
+              /* Antes o toque só salvava e re-escaneava — mas o botão
+                 não era recriado, então nada mudava na tela e parecia
+                 que o ✓ não era clicável (2026-12-09, 5ª rodada).
+                 Agora o anel dourado acende na hora e o aviso
+                 confirma; o tamanho e o lugar não mudam. */
+              var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2);
+              try { okB.setAttribute("aria-pressed", "true"); } catch (e) {}
+              try { lxLpToast("Coleção mantida."); } catch (e) {}
+              lxCollScan();
             });
             var noB = lxEl("button", null, "✕");
             noB.type = "button"; noB.setAttribute("aria-label", "Dispensar a coleção " + name);
@@ -5683,8 +5835,17 @@
             edB.type = "button"; edB.setAttribute("aria-label", "Editar a coleção " + name);
             edB.addEventListener("click", function (ev) {
               ev.stopPropagation();
-              lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
+              /* Antes o toque criava a coleção de verdade mas o cartão
+                 automático ficava na tela, sem mudar nada visível —
+                 parecia que o ✎ não era clicável (2026-12-09, 5ª
+                 rodada). Agora o cartão automático some (virou
+                 coleção em Minhas coleções, onde dá para editar o
+                 nome) e o aviso diz onde ela foi parar; se falhar,
+                 avisa em vez de ficar em silêncio. */
+              var createdId = lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
+              try { lxLpToast(createdId ? "Coleção criada em Minhas coleções — toque nela para editar o nome." : "Não consegui criar a coleção — tente de novo."); } catch (e) {}
               lxRefreshApp();
+              lxCollScan();
               setTimeout(function () { lxCollScan(); }, 800);
             });
             ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);

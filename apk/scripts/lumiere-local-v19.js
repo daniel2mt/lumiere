@@ -51,6 +51,33 @@
   function saveDb() {
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { /* quota: keep running in memory */ }
   }
+  /* Escrita do cache em lote (APK, 2026-12-09, 5ª rodada — busca
+     congelando): o kvPut antigo serializava o BANCO INTEIRO e
+     escrevia no localStorage a cada chamada — e uma busca faz
+     ~10 escritas (cache da busca, dicionário pt por resultado,
+     pôsteres, títulos localizados), vezes 2 fases por tecla. No
+     WebView do Android cada escrita síncrona é I/O em disco na
+     thread principal: dezenas delas por tecla travavam a digitação.
+     O cache agora só muda na memória e a escrita é uma só, 400 ms
+     depois da última mudança da rajada; sair do app (ou escondê-lo)
+     descarrega na hora. Só o cache passa por aqui — todo o resto
+     (catálogo, coleções, ajustes) continua chamando saveDb() direto
+     e na hora. O cache é regenerável: se o app morrer antes do
+     descarregamento, o pior que acontece é buscar de novo. */
+  var saveDbTimer = null;
+  function scheduleSaveDb() {
+    try {
+      if (saveDbTimer) return;
+      saveDbTimer = setTimeout(function () { saveDbTimer = null; saveDb(); }, 400);
+    } catch (e) { saveDb(); }
+  }
+  function flushSaveDb() {
+    try { if (saveDbTimer) { clearTimeout(saveDbTimer); saveDbTimer = null; saveDb(); } } catch (e) {}
+  }
+  try {
+    if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", function () { try { if (document.visibilityState === "hidden") flushSaveDb(); } catch (e) {} });
+    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("pagehide", flushSaveDb);
+  } catch (e) { /* sem o descarregamento, vale o temporizador */ }
   function loadDb() {
     if (db) return db;
     try {
@@ -255,7 +282,7 @@
     if (Date.now() - e.at > maxAgeMs) return null;
     return e.data;
   }
-  function kvPut(key, data) { loadDb().kv[key] = { at: Date.now(), data: data }; saveDb(); }
+  function kvPut(key, data) { loadDb().kv[key] = { at: Date.now(), data: data }; scheduleSaveDb(); }
   function findItem(id) { var d = loadDb(); for (var i = 0; i < d.items.length; i++) if (d.items[i].id === id) return d.items[i]; return null; }
   function dto(item) { return JSON.parse(JSON.stringify(item)); }
   function settingsDto() {
