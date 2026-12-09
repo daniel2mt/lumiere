@@ -13,7 +13,7 @@ Usage: python3 fetch_batch.py <batch_no>  — writes data/titles/<batch>-*.jsonl
 State (offsets) lives in data/PROGRESS.md; this script reads/writes a local
 state file scripts/state.json.
 """
-import glob, json, os, subprocess, sys, time, urllib.parse
+import glob, json, os, re, subprocess, sys, time, urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(ROOT, "scripts", "state.json")
@@ -41,14 +41,26 @@ def sparql_qids(kind_qid, limit, offset):
 def wb_entities(qids):
     url = ("https://www.wikidata.org/w/api.php?action=wbgetentities&ids="
            + "|".join(qids)
-           + "&props=labels|claims&languages=pt|en&languagefallback=1&format=json")
+           # languagefallback=1 MANTIDO: ele traz rótulos pt-br como "pt"
+           # (ex.: Q7301138 só tem rótulo pt-br). O que mudou (rechecagem
+           # final, 2026-12-09): film_record valida o campo `language` do
+           # rótulo devolvido — só aceita pt/pt-br como pt e en como en.
+           # Sem validar, filmes sem rótulo pt recebiam o rótulo EN como
+           # pt_br (11.824 pt_br falsos corrigidos na rechecagem).
+           + "&props=labels|claims|sitelinks&languages=pt|en&languagefallback=1&format=json")
     return json.loads(curl(url))["entities"]
 
 def film_record(e):
     labels = e.get("labels", {})
     claims = e.get("claims", {})
-    pt = labels.get("pt", {}).get("value")
-    en = labels.get("en", {}).get("value")
+    # Validar `language` do rótulo devolvido: com languagefallback, um
+    # rótulo de outro idioma pode vir na chave pedida (ex.: rótulo EN
+    # servido como "pt" quando não há rótulo pt). Só aceitar pt/pt-br
+    # como pt e en como en — ver rechecagem final, 2026-12-09.
+    pt_lab = labels.get("pt") or {}
+    pt = pt_lab.get("value") if pt_lab.get("language") in ("pt", "pt-br") else None
+    en_lab = labels.get("en") or {}
+    en = en_lab.get("value") if en_lab.get("language") == "en" else None
     orig = None
     for c in claims.get("P1476", []):
         v = c.get("mainsnak", {}).get("datavalue", {}).get("value", {})
@@ -70,10 +82,20 @@ def film_record(e):
         return None
     return {
         "id": "wd:" + e["id"], "type": "film", "original": original,
-        "pt_br": pt if pt and pt != original else None,
-        "en_us": en if en and en != original else None,
+        # Comparação normalizada (caixa/pontuação): "I Vitelloni" não é
+        # um en_us distinto de "I vitelloni" (rechecagem final, 2026-12-09:
+        # 935 en_us e 11.824 pt_br redundantes/falsos corrigidos).
+        "pt_br": pt if pt and norm(pt) != norm(original) else None,
+        "en_us": en if en and norm(en) != norm(original) else None,
         "year": year, "source": "wikidata", "wikidata": e["id"],
+        "popularity": len(e.get("sitelinks", {})),
     }
+
+
+def norm(s):
+    """Normaliza p/ comparar títulos: minúsculas, sem pontuação/espaço;
+    mantém letras de todos os alfabetos (rechecagem final, 2026-12-09)."""
+    return re.sub(r"[^\w]", "", (s or "").lower())
 
 def load_seen_ids():
     seen = set()
@@ -143,7 +165,11 @@ def main():
                     pass
             series.append({
                 "id": f"tvmaze:{s['id']}", "type": "series", "original": name,
-                "pt_br": None, "en_us": name if s.get("language") == "English" else None,
+                # en_us é sempre null p/ séries: o TVMaze só dá o nome
+                # original, não um título inglês separado; antes o script
+                # copiava o nome p/ en_us quando language==English
+                # (30.283 redundantes, corrigidos na rechecagem, 2026-12-09).
+                "pt_br": None, "en_us": None,
                 "year": year, "source": "tvmaze", "tvmaze": s["id"],
                 "language": s.get("language"), "genres": s.get("genres") or [],
             })

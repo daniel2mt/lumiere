@@ -1,0 +1,46 @@
+{
+  "films": {
+    "pt_br_null": 11824,
+    "pt_br_troca": 2,
+    "en_us_muda": 935,
+    "ano_preenchido": 0,
+    "popularity_add": 48133,
+    "sem_live": 0
+  },
+  "series": {
+    "en_us_null": 30283,
+    "pt_br_add": 1080,
+    "pt_br_negado": 5027,
+    "popularity_add": 24364,
+    "sem_match_wd": 23478,
+    "dup_removida": 1779,
+    "dup_nao_confirmada": 0,
+    "retipo_anime": 945
+  },
+  "anime": {
+    "en_us_muda": 206,
+    "original_muda": 0,
+    "ja_preenchido_kitsu": 0,
+    "ja_preenchido_wd": 12,
+    "ano_preenchido": 0,
+    "popularity_add": 5563,
+    "sem_live": 0
+  },
+  "bios": {
+    "name_pt_null": 1702,
+    "name_pt_troca": 0,
+    "name_muda": 20,
+    "name_en_muda": 284,
+    "birth_update": 129,
+    "birth_q363375_null": 1,
+    "bio_wikidata_fix": 31,
+    "occ_pt_null": 1304,
+    "occ_pt_troca": 0,
+    "occ_en_muda": 0,
+    "sem_live": 0
+  },
+  "novelas": {
+    "en_us_null": 78,
+    "pt_br_null": 24
+  }
+}

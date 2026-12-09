@@ -84,11 +84,29 @@ def sparql_people(occ_qid, limit, offset):
     raise RuntimeError(f"SPARQL failed for occupation {occ_qid}")
 
 
+def lang_value(entry, lang):
+    """Valor de rótulo/descrição só se o `language` devolvido for o pedido.
+
+    Com languagefallback=1, a API pode servir um rótulo de outro idioma
+    na chave pedida (ex.: rótulo EN como "pt", rótulo pt como "en").
+    Aceita "pt" ou "pt-br" para pt, "en" para en. Sem validar, a
+    rechecagem final (2026-12-09) encontrou 1.702 name_pt, 284 name_en e
+    471 rótulos pt de ocupações falsos. O fallback é MANTIDO porque ele
+    traz rótulos pt-br como "pt" (ex.: Q7301138 só tem rótulo pt-br).
+    """
+    if not isinstance(entry, dict):
+        return None
+    want = ("pt", "pt-br") if lang == "pt" else ("en",)
+    return entry.get("value") if entry.get("language") in want else None
+
+
 def wb_entities(qids):
     """wbgetentities in one call (<=50 ids): labels/descriptions/claims/sitelinks."""
     url = ("https://www.wikidata.org/w/api.php?action=wbgetentities&ids="
            + "|".join(qids)
            + "&props=labels|descriptions|claims|sitelinks"
+           # languagefallback=1 mantido (traz pt-br como "pt"); a validação
+           # é feita por lang_value() — ver acima.
            + "&languages=pt|en&languagefallback=1&format=json"
            + "&sitefilter=ptwiki|enwiki")
     return http_get_json(url, timeout=90)["entities"]
@@ -135,22 +153,41 @@ def fetch_bio(entity):
                 extract = cut
             return extract, used_lang, f"wikipedia_{used_lang}"
     for lang in ("pt", "en"):
-        desc = (entity.get("descriptions", {}).get(lang) or {}).get("value")
+        desc = lang_value((entity.get("descriptions", {}) or {}).get(lang), lang)
         if desc:
             return desc, lang, f"wikidata_{lang}"
     return None, None, None
 
 
 def birth_year(entity):
+    """Ano de nascimento (P569) pelo claim de maior rank.
+
+    Antes: pegava o PRIMEIRO claim, que podia ser um claim deprecated ou
+    não-preferido (ex.: John Leguizamo 1960 em vez do preferido 1964;
+    Anil Kapoor 1956 em vez do preferido 1959 — 129 correções na
+    rechecagem final, 2026-12-09). Regra agora: preferred > normal >
+    deprecated; dentro do mesmo rank, o primeiro. Ignora datas com
+    precisão menor que ano (século/década, ex.: Q363375 "-0100",
+    precisão 7, virava -100).
+    """
+    rank_order = {"preferred": 0, "normal": 1, "deprecated": 2}
+    best = None
     for c in entity.get("claims", {}).get("P569", []):
         v = c.get("mainsnak", {}).get("datavalue", {}).get("value", {})
-        t = v.get("time", "") if isinstance(v, dict) else ""
+        if not isinstance(v, dict):
+            continue
+        if v.get("precision", 11) < 9:
+            continue
+        t = v.get("time", "")
         if t.startswith(("+", "-")) and len(t) >= 5:
             try:
-                return int(t[1:5]) * (-1 if t[0] == "-" else 1)
+                y = int(t[1:5]) * (-1 if t[0] == "-" else 1)
             except ValueError:
-                pass
-    return None
+                continue
+            r = rank_order.get(c.get("rank", "normal"), 1)
+            if best is None or r < best[0]:
+                best = (r, y)
+    return best[1] if best else None
 
 
 def load_seen_ids():
@@ -224,8 +261,8 @@ def main():
         for q, e in ents.items():
             labels = e.get("labels", {})
             occ_labels[q] = {
-                "pt": (labels.get("pt") or {}).get("value"),
-                "en": (labels.get("en") or {}).get("value"),
+                "pt": lang_value(labels.get("pt"), "pt"),
+                "en": lang_value(labels.get("en"), "en"),
             }
         time.sleep(1)
 
@@ -256,8 +293,8 @@ def main():
         if not e or e.get("missing"):
             continue
         labels = e.get("labels", {})
-        pt = (labels.get("pt") or {}).get("value")
-        en = (labels.get("en") or {}).get("value")
+        pt = lang_value(labels.get("pt"), "pt")
+        en = lang_value(labels.get("en"), "en")
         name = pt or en
         if not name:
             continue

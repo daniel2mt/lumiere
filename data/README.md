@@ -9,6 +9,14 @@ Até lá, ele vive aqui, crescendo lote a lote. Nada deste banco é consumido
 pelo app ou pelo APK enquanto estiver incompleto. Ver `PROGRESS.md`, seção
 "Rechecagem final obrigatória".
 
+**Rechecagem final — FEITA em 2026-12-09 (ver `PROGRESS.md`, seção
+"Rechecagem final — resultado").** Todos os lotes foram rechecados contra
+as fontes ao vivo e corrigidos (11.824 `pt_br` falsos de filmes, 1.779
+duplicatas série×anime, popularidade em todos os títulos, 1.080 `pt_br`
+de séries, lote 107 de novelas, correções nas bios). O banco continua
+guardado no GitHub só como armazenamento — **nada vai para o app até o
+Daniel pedir a atualização.**
+
 **Envio ao GitHub só quando estiver completo (regra do Daniel, 2026-12-09):**
 a partir de agora, os lotes do banco de dados ficam só locais, sem envio
 ao GitHub, até o banco estar completo (títulos + bios, rechecagem final
@@ -34,9 +42,10 @@ lotes e a rechecagem ficam locais até a conclusão. Ver `PROGRESS.md`.
 |---|---|
 | `original` | Obrigatório. Nome original da obra. |
 | `pt_br` | Obrigatório **quando existir** o nome oficial em português do Brasil. |
-| `en_us` | Nome em inglês dos EUA, **mesmo quando o original não for inglês** (ex.: "O Lagosta" / "The Lobster"; se a obra tinha nome original em francês, esse nome francês também tem que estar presente). |
+| `en_us` | Nome em inglês dos EUA, **mesmo quando o original não for inglês** (ex.: "O Lagosta" / "The Lobster"; se a obra tinha nome original em francês, esse nome francês também tem que estar presente). `null` quando igual ao original (comparação normalizada — caixa/pontuação). |
 | `ja` | Anime: nome em japonês, ao lado do inglês. Anime também inclui o nome oficial em português do Brasil quando existir (muitos têm nome oficial brasileiro que virou padrão). |
 | `year` | Ano de lançamento/estreia, quando a fonte informa. |
+| `popularity` | Popularidade para ordenar o banco: filmes/séries/novelas = nº de sitelinks no Wikidata; anime = `userCount` do Kitsu. Maior = mais popular. |
 | `source` / id da fonte | De onde veio o registro (wikidata, tvmaze, kitsu...). |
 
 Todos os nomes são oficiais, nunca traduzidos por IA. Quando uma fonte não
@@ -60,6 +69,8 @@ fonte oficial, nunca inventado.
 ## Formato
 
 - Um arquivo JSONL por lote e categoria: `data/titles/NNNN-films.jsonl`,
-  `NNNN-series.jsonl`, `NNNN-anime.jsonl` (um título por linha).
+  `NNNN-series.jsonl`, `NNNN-anime.jsonl`, `NNNN-novelas.jsonl` (um título por linha).
+- **Estado pós-rechecagem (2026-12-09): 101.884 títulos** — 48.133 filmes,
+  46.897 séries, 6.508 animes, 346 novelas; 20.077 bios.
 - Ver `SCHEMA.md` para o esquema exato e `PROGRESS.md` para o progresso.
-- Script de coleta: `data/scripts/fetch_batch.py` (lote = 500 filmes + 500 séries + 100 animes, aproximadamente).
+- Script de coleta: `data/scripts/fetch_batch.py` (lote = 500 filmes + 500 séries + 100 animes, aproximadamente). Scripts da rechecagem: `data/scripts/recheck_*.py`.

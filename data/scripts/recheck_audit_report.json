@@ -1,0 +1,327 @@
+{
+  "titles": {
+    "total": 101884,
+    "type:anime": 6508,
+    "source:kitsu": 5563,
+    "sem_pt_br:anime": 6454,
+    "en_us:anime": 2983,
+    "anime_com_ja": 5498,
+    "anime_sem_ja": 1010,
+    "type:film": 48133,
+    "source:wikidata": 48479,
+    "sem_pt_br:film": 44850,
+    "en_us:film": 13437,
+    "pt_br:film": 3283,
+    "type:series": 46897,
+    "source:tvmaze": 47842,
+    "sem_pt_br:series": 45871,
+    "pt_br:series": 1026,
+    "sem_ano": 728,
+    "pt_br:anime": 54,
+    "type:novela": 346,
+    "sem_pt_br:novela": 328,
+    "pt_br:novela": 18,
+    "en_us:novela": 25,
+    "ids_unicos": 101884,
+    "dup_id_ocorrencias": 0,
+    "dup_obra_titulo_ano": 165
+  },
+  "bios": {
+    "total": 20077,
+    "bio_lang:pt": 14189,
+    "bio_source:wikipedia_pt": 14162,
+    "bio_lang:en": 5888,
+    "bio_source:wikipedia_en": 5857,
+    "bio_source:wikidata_en": 31,
+    "bio_source:wikidata_pt": 27,
+    "ids_unicos": 20077,
+    "dup_id_ocorrencias": 0,
+    "sem_birth_year": 9,
+    "multi_carreira": 0
+  },
+  "titles_problems": {
+    "anime_sem_ja_lista": [
+      "kitsu:7926",
+      "kitsu:7937",
+      "tvmaze:488",
+      "kitsu:8184",
+      "kitsu:45254",
+      "tvmaze:1536",
+      "tvmaze:1924",
+      "tvmaze:1931",
+      "tvmaze:1936",
+      "tvmaze:1965",
+      "kitsu:11839",
+      "tvmaze:2026",
+      "tvmaze:2531",
+      "tvmaze:2772",
+      "kitsu:12611",
+      "tvmaze:4091",
+      "tvmaze:4096",
+      "tvmaze:4202",
+      "tvmaze:4253",
+      "tvmaze:4302",
+      "tvmaze:4318",
+      "tvmaze:4396",
+      "tvmaze:4468",
+      "kitsu:10144",
+      "tvmaze:4578",
+      "tvmaze:4907",
+      "tvmaze:5027",
+      "tvmaze:5038",
+      "tvmaze:5053",
+      "tvmaze:5111",
+      "... +980 mais"
+    ],
+    "sem_ano_lista": [
+      "tvmaze:410",
+      "kitsu:8184",
+      "wd:Q113670",
+      "tvmaze:2217",
+      "wd:Q332936",
+      "wd:Q382760",
+      "wd:Q459569",
+      "tvmaze:3578",
+      "tvmaze:3696",
+      "tvmaze:3905",
+      "tvmaze:4151",
+      "tvmaze:4830",
+      "tvmaze:4832",
+      "tvmaze:5215",
+      "tvmaze:5322",
+      "tvmaze:5563",
+      "tvmaze:5698",
+      "tvmaze:5715",
+      "tvmaze:5930",
+      "tvmaze:6167",
+      "tvmaze:6192",
+      "tvmaze:6264",
+      "tvmaze:6528",
+      "tvmaze:6530",
+      "tvmaze:7132",
+      "tvmaze:7634",
+      "tvmaze:7686",
+      "tvmaze:7834",
+      "tvmaze:7913",
+      "tvmaze:8060",
+      "... +698 mais"
+    ]
+  },
+  "titles_problem_counts": {
+    "anime_sem_ja_lista": 1010,
+    "sem_ano_lista": 728
+  },
+  "bios_problems": {
+    "birth_year_suspeito": [
+      "wd:Q692 1564",
+      "wd:Q687 1622",
+      "wd:Q7742 1638",
+      "wd:Q193857 1572",
+      "wd:Q165534 1707",
+      "wd:Q1192 1632",
+      "wd:Q169352 1363",
+      "wd:Q296244 1749",
+      "wd:Q203229 1726",
+      "wd:Q222390 1717",
+      "wd:Q704385 1787",
+      "wd:Q213675 1747",
+      "wd:Q19543 1494",
+      "wd:Q359421 1615",
+      "wd:Q223744 1705",
+      "wd:Q379887 1745",
+      "wd:Q466987 1786",
+      "wd:Q310898 1610",
+      "wd:Q161048 1771",
+      "wd:Q234811 1765",
+      "wd:Q309709 1710",
+      "wd:Q313932 1584",
+      "wd:Q360383 1465",
+      "wd:Q45025 1790",
+      "wd:Q324986 1653",
+      "wd:Q234163 1650",
+      "wd:Q213547 1751",
+      "wd:Q232035 1587",
+      "wd:Q289801 1532",
+      "wd:Q215781 1756",
+      "... +40 mais"
+    ],
+    "bio_muito_curta": [
+      "wd:Q3074303 len=37",
+      "wd:Q379824 len=33",
+      "wd:Q49547 len=38",
+      "wd:Q151973 len=38",
+      "wd:Q170515 len=32",
+      "wd:Q234141 len=39",
+      "wd:Q294641 len=36",
+      "wd:Q1145291 len=37",
+      "wd:Q44131 len=36",
+      "wd:Q180852 len=31",
+      "wd:Q442924 len=35",
+      "wd:Q76895 len=39",
+      "wd:Q22137038 len=37",
+      "wd:Q334242 len=38",
+      "wd:Q18404 len=39",
+      "wd:Q774937 len=22",
+      "wd:Q206890 len=39",
+      "wd:Q486103 len=39",
+      "wd:Q296928 len=38",
+      "wd:Q294454 len=34",
+      "wd:Q295257 len=35",
+      "wd:Q1342880 len=35",
+      "wd:Q259428 len=33",
+      "wd:Q951890 len=38",
+      "wd:Q312712 len=32",
+      "wd:Q211553 len=35",
+      "wd:Q234778 len=34",
+      "wd:Q5916287 len=34",
+      "wd:Q68468 len=31",
+      "wd:Q177411 len=35",
+      "... +486 mais"
+    ]
+  },
+  "bios_problem_counts": {
+    "birth_year_suspeito": 70,
+    "bio_muito_curta": 516
+  },
+  "dup_id_titles": [],
+  "dup_id_bios": [],
+  "dup_obra_titulo_ano_amostra": {
+    "series|continuum|2012": [
+      "tvmaze:14",
+      "tvmaze:8354"
+    ],
+    "series|utopia|2014": [
+      "tvmaze:153",
+      "tvmaze:3300",
+      "tvmaze:15569"
+    ],
+    "series|hostages|2013": [
+      "tvmaze:217",
+      "tvmaze:2214"
+    ],
+    "series|masterchefjunior|2013": [
+      "tvmaze:417",
+      "tvmaze:45483"
+    ],
+    "series|deception|2013": [
+      "tvmaze:967",
+      "tvmaze:29363"
+    ],
+    "series|chase|2010": [
+      "tvmaze:977",
+      "tvmaze:24104"
+    ],
+    "film|snowwhite|1916": [
+      "wd:Q152429",
+      "wd:Q3963116"
+    ],
+    "film|theambassador|1984": [
+      "wd:Q153769",
+      "wd:Q3506589"
+    ],
+    "film|111111|2011": [
+      "wd:Q169227",
+      "wd:Q1310131"
+    ],
+    "film|annachristie|1930": [
+      "wd:Q185214",
+      "wd:Q560006"
+    ],
+    "series|life|2007": [
+      "tvmaze:1035",
+      "tvmaze:6413"
+    ],
+    "series|dinotopia|2002": [
+      "tvmaze:1094",
+      "tvmaze:6949"
+    ],
+    "series|bigbrother|2000": [
+      "tvmaze:1453",
+      "tvmaze:1514"
+    ],
+    "series|funnygirls|2015": [
+      "tvmaze:1591",
+      "tvmaze:9136"
+    ],
+    "series|splash|2013": [
+      "tvmaze:2081",
+      "tvmaze:9125"
+    ],
+    "series|heartland|2007": [
+      "tvmaze:2201",
+      "tvmaze:3164"
+    ],
+    "series|dragonsden|2005": [
+      "tvmaze:2953",
+      "tvmaze:12972"
+    ],
+    "series|childrenshospital|2010": [
+      "tvmaze:3150",
+      "tvmaze:9222"
+    ],
+    "series|hellskitchen|2014": [
+      "tvmaze:3259",
+      "tvmaze:51490"
+    ],
+    "series|thekitchen|2014": [
+      "tvmaze:3344",
+      "tvmaze:29304"
+    ]
+  },
+  "sem_birth_year": [
+    [
+      "wd:Q363375",
+      "Públio Siro",
+      "0005.jsonl"
+    ],
+    [
+      "wd:Q66365004",
+      "Yūko Natsuyoshi",
+      "0012.jsonl"
+    ],
+    [
+      "wd:Q20039931",
+      "Makoto Koichi",
+      "0017.jsonl"
+    ],
+    [
+      "wd:Q17160276",
+      "Akira Sekine",
+      "0017.jsonl"
+    ],
+    [
+      "wd:Q48765485",
+      "Ikumi Hasegawa",
+      "0017.jsonl"
+    ],
+    [
+      "wd:Q71679217",
+      "Fūka Izumi",
+      "0020.jsonl"
+    ],
+    [
+      "wd:Q771329",
+      "Byron Mann",
+      "0035.jsonl"
+    ],
+    [
+      "wd:Q4917317",
+      "Bishakha Datta",
+      "0053.jsonl"
+    ],
+    [
+      "wd:Q5289321",
+      "Dolly Ahluwalia",
+      "0057.jsonl"
+    ]
+  ],
+  "multi_carreira_amostra": [],
+  "multi_carreira_total": 0,
+  "primeira_ocupacao": {
+    "wd:Q33999": 11687,
+    "wd:Q28389": 1061,
+    "wd:Q622807": 916,
+    "wd:Q2526255": 6413
+  },
+  "arquivos_titulos": 319
+}
