@@ -93,6 +93,12 @@ export const dismissedPrompts = sqliteTable("dismissed_prompts", {
   promptKey: text("prompt_key").notNull(),
 });
 
+// The app's cache limit, in MB — Daniel's ruling: the slider in
+// Ajustes → Cache runs 20–300 MB and 100 MB is THE default, marked
+// as "padrão" on the bar itself. Every default/fallback in the
+// server reads this one constant so the standard can never drift.
+export const CACHE_LIMIT_DEFAULT_MB = 100;
+
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
   theme: text("theme").notNull().default("system"),
@@ -115,7 +121,7 @@ export const settings = sqliteTable("settings", {
   colorTheme: text("color_theme").notNull().default("projector"),
   showRoulette: integer("show_roulette").notNull().default(1),
   showCollections: integer("show_collections").notNull().default(1),
-  cacheLimitMb: integer("cache_limit_mb").notNull().default(100),
+  cacheLimitMb: integer("cache_limit_mb").notNull().default(CACHE_LIMIT_DEFAULT_MB),
   tmdbApiKey: text("tmdb_api_key").notNull().default(""),
   tmdbSyncedAt: integer("tmdb_synced_at").notNull().default(0),
   fanartApiKey: text("fanart_api_key").notNull().default(""),

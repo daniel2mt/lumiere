@@ -293,7 +293,7 @@ async function enforceCacheLimit(ctx: Ctx): Promise<void> {
   try {
     const db = ctx.db<typeof schema>();
     const sRows = await db.select().from(schema.settings);
-    const limit = (sRows[0]?.cacheLimitMb ?? 100) * 1_000_000;
+    const limit = (sRows[0]?.cacheLimitMb ?? schema.CACHE_LIMIT_DEFAULT_MB) * 1_000_000;
     let size = await cacheSizeBytes(ctx);
     if (size <= limit) return;
     const kvRows = await db.select().from(schema.kvCache).orderBy(asc(schema.kvCache.fetchedAt));
@@ -4596,7 +4596,7 @@ export const Actions = {
                   x === "reality" || x === "standup" || x === "kids" || x === "shorts" || x === "anim",
               ),
             }
-          : { theme: "system", language: "pt", badgeCorner: "tl", displayMode: "poster", displaySize: "medium", sortBy: "added", backupLocation: "", backupSchedule: "off", backupTime: "21:00", backupDue: false, backupLastAt: 0, animeTitleLang: "en", transitionsEnabled: true, gradientEnabled: true, forceOffline: false, colorTheme: "projector", showRoulette: true, showCollections: true, cacheLimitMb: 100, tmdbKeySet: false, tmdbSyncedAt: 0, fanartKeySet: false, interests: [] },
+          : { theme: "system", language: "pt", badgeCorner: "tl", displayMode: "poster", displaySize: "medium", sortBy: "added", backupLocation: "", backupSchedule: "off", backupTime: "21:00", backupDue: false, backupLastAt: 0, animeTitleLang: "en", transitionsEnabled: true, gradientEnabled: true, forceOffline: false, colorTheme: "projector", showRoulette: true, showCollections: true, cacheLimitMb: schema.CACHE_LIMIT_DEFAULT_MB, tmdbKeySet: false, tmdbSyncedAt: 0, fanartKeySet: false, interests: [] },
       };
     },
   }),
@@ -7669,7 +7669,7 @@ export const Actions = {
     request: z.object({
       theme: z.enum(["system", "dark", "light"]).optional(),
       language: z.enum(["pt", "en"]).optional(),
-      badgeCorner: z.enum(["tl", "tr", "bl", "br"]).optional(),
+      badgeCorner: z.enum(["tl", "tr", "bl", "br", "none"]).optional(),
       displayMode: z.enum(["poster", "square", "titles"]).optional(),
       displaySize: z.enum(["small", "medium", "large"]).optional(),
       sortBy: z.enum(["added", "year", "title", "rating"]).optional(),
@@ -7815,7 +7815,7 @@ export const Actions = {
       }
       return {
         sizeBytes: await cacheSizeBytes(ctx),
-        limitMb: sRows[0]?.cacheLimitMb ?? 100,
+        limitMb: sRows[0]?.cacheLimitMb ?? schema.CACHE_LIMIT_DEFAULT_MB,
         kvEntries: kv.length,
         watchEntries: watch.length,
         cacheBlobs: blobCount,
@@ -8445,7 +8445,7 @@ export const Actions = {
         colorTheme: "projector",
         showRoulette: 1,
         showCollections: 1,
-        cacheLimitMb: 100,
+        cacheLimitMb: schema.CACHE_LIMIT_DEFAULT_MB,
         tmdbApiKey: "",
         tmdbSyncedAt: 0,
         fanartApiKey: "",

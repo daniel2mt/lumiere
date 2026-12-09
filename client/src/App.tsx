@@ -353,6 +353,11 @@ function ageBadgeStyle(age: number | null, lang: string = "pt"): { bg: string; f
 }
 
 export function AgeBadge({ age, corner, size = 22, lang = "pt", state = null }: { age: number | null; corner: string; size?: number; lang?: string; state?: string | null }) {
+  // "none" is the settings choice to disable the age-rating badge
+  // entirely: no seal on any cover, in any corner. The rating itself
+  // stays saved on the title — only the display is off, and picking
+  // a corner again brings the seal straight back.
+  if (corner === "none") return null;
   // The N/C badge is earned, never a default: it renders only when the
   // rating research concluded the work was never released in Brazil
   // ("unreleased") or that nothing exists anywhere with the evidence
@@ -1079,7 +1084,7 @@ function PosterTile({
             {item.year ?? ""}{item.director ? ` · ${item.director}` : ""}{fmt ? ` · ${fmt}` : ""}
           </span>
         </span>
-        {(item.ageRatingBr !== null || item.ageRatingState === "unreleased" || item.ageRatingState === "notfound") && (
+        {badgeCorner !== "none" && (item.ageRatingBr !== null || item.ageRatingState === "unreleased" || item.ageRatingState === "notfound") && (
           <span
             aria-label={item.ageRatingBr === null ? (lang === "en" ? "Not rated" : "Sem classificação no Brasil") : undefined}
             className="my-auto mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-xs font-bold"
@@ -8023,18 +8028,24 @@ function SettingsView({ state }: { state: State }) {
 
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">Selo da classificação na capa</h3>
-        <div className="flex gap-1.5" role="group" aria-label="Canto do selo de classificação">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Canto do selo de classificação">
           {(
             [
               ["tl", "Canto superior esquerdo"],
               ["tr", "Superior direito"],
               ["bl", "Inferior esquerdo"],
               ["br", "Inferior direito"],
+              ["none", "Não mostrar"],
             ] as const
           ).map(([v, l]) => (
             <button key={v} type="button" aria-pressed={s.badgeCorner === v} onClick={() => update.mutate({ badgeCorner: v })} className={`${seg} ${s.badgeCorner === v ? segOn : segOff}`}>{l}</button>
           ))}
         </div>
+        {s.badgeCorner === "none" && (
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            O selo está desligado: nenhuma capa mostra a classificação. A classificação de cada título continua salva — é só escolher um canto de novo para o selo voltar.
+          </p>
+        )}
       </div>
 
       <div>
@@ -8331,8 +8342,15 @@ function SettingsView({ state }: { state: State }) {
         ) : (
           <p className="mb-3 text-sm text-[var(--dim)]">Medindo o cache…</p>
         )}
-        <label className="mb-1.5 block text-xs font-medium text-[var(--dim)]" htmlFor="lumiere-cache-limit">
-          Limite do cache: {cacheLimitDraft ?? s.cacheLimitMb} MB
+        <label className="mb-1.5 flex items-center gap-2 text-xs font-medium text-[var(--dim)]" htmlFor="lumiere-cache-limit">
+          <span>
+            {s.language === "en" ? "Cache limit" : "Limite do cache"}: {cacheLimitDraft ?? s.cacheLimitMb} MB
+          </span>
+          {(cacheLimitDraft ?? s.cacheLimitMb) === 100 && (
+            <span className="rounded-full bg-[var(--gold)] px-2 py-0.5 text-[10px] font-bold text-[var(--on-accent)]">
+              {s.language === "en" ? "default" : "padrão"}
+            </span>
+          )}
         </label>
         <input
           id="lumiere-cache-limit"
@@ -8351,10 +8369,32 @@ function SettingsView({ state }: { state: State }) {
           }}
           className="w-full accent-[var(--gold)]"
         />
-        <div className="mb-3 flex justify-between text-[11px] text-[var(--dim)]">
-          <span>20 MB</span>
-          <span>300 MB</span>
+        {/* Scale under the slider: ends plus the 100 MB default,
+            sitting at its true position on the bar ((100−20)/(300−20)
+            ≈ 28.6% across), so the standard mark is visible at a
+            glance — Daniel's ruling: 100 MB is THE default. */}
+        <div className="relative mb-1 h-4 text-[11px] text-[var(--dim)]">
+          <span className="absolute left-0">20 MB</span>
+          <span
+            className={`absolute -translate-x-1/2 whitespace-nowrap ${(cacheLimitDraft ?? s.cacheLimitMb) === 100 ? "font-semibold text-[var(--gold)]" : ""}`}
+            style={{ left: "28.6%" }}
+          >
+            100 MB · {s.language === "en" ? "default" : "padrão"}
+          </span>
+          <span className="absolute right-0">300 MB</span>
         </div>
+        {(cacheLimitDraft ?? s.cacheLimitMb) !== 100 && (
+          <button
+            type="button"
+            onClick={() => {
+              setCacheLimitDraft(null);
+              if (s.cacheLimitMb !== 100) update.mutate({ cacheLimitMb: 100 });
+            }}
+            className="mb-3 text-xs font-medium text-[var(--gold)] underline underline-offset-2"
+          >
+            {s.language === "en" ? "Back to the default (100 MB)" : "Voltar ao padrão (100 MB)"}
+          </button>
+        )}
         <p className="mb-3 text-xs leading-relaxed text-[var(--dim)]">
           Passou do limite, o app apaga sozinho os itens de cache mais antigos — as capas e fundos que você está usando nunca entram nessa limpeza.
         </p>
