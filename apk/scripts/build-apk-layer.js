@@ -214,10 +214,20 @@ src = cut(src,
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
   "identifyFromFrames", "extractTitlesFromFile", "syncDriveBackup", "unlinkDrive",
   "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition",
-  "lxHandleSystemBack", "__lxInstallBackButton"].forEach(function (good) {
+  "lxHandleSystemBack", "__lxInstallBackButton", "lx-mic-listening", "__lxMicUi", "microfone.mp3"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");
+
+// Sons do APK: o som do microfone (e os demais, quando forem
+// integrados) vive em assets/sounds/ e é copiado para
+// www/assets/sounds/ — o `cap sync` leva o www/ para dentro do APK.
+// Sem isto o Audio não acha o arquivo no aparelho.
+var micMp3 = path.join(root, "assets", "sounds", "microfone.mp3");
+must(fs.existsSync(micMp3), "som do microfone não encontrado: assets/sounds/microfone.mp3");
+var wwwSoundsDir = path.join(root, "www", "assets", "sounds");
+fs.mkdirSync(wwwSoundsDir, { recursive: true });
+fs.copyFileSync(micMp3, path.join(wwwSoundsDir, "microfone.mp3"));
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, src);

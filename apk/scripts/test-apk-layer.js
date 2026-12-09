@@ -267,6 +267,45 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     deviceHeard === "Clube da Luta" && deviceEnded === true && deviceErr === null && brokenNativeStarted === false,
     { deviceHeard, deviceEnded, deviceErr, brokenNativeStarted });
 
+  // Som e estado do microfone (2026-12-09): ao tocar no microfone, o
+  // som toca e o ícone vira um quadrado de stop com "Parar de ouvir";
+  // tocando de novo, a sessão para e o som toca mais baixo.
+  check("som do microfone presente na camada e copiado para o www",
+    layerSrc.includes("microfone.mp3") && layerSrc.includes("lx-mic-listening")
+    && fs.existsSync(path.join(root, "www", "assets", "sounds", "microfone.mp3")),
+    null);
+  const audioPlays = [];
+  global.Audio = class { constructor(src) { this.src = src; this.volume = 1; audioPlays.push(this); } play() { return Promise.resolve(); } };
+  function fakeMicBtn(label, pressed) {
+    const attrs = { "aria-label": label, "aria-pressed": pressed ? "true" : "false" };
+    const classes = new Set();
+    return {
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      _attrs: attrs, _classes: classes,
+    };
+  }
+  const micBtn = fakeMicBtn("Buscar por voz", false);
+  const realQs = global.document.querySelectorAll;
+  global.document.querySelectorAll = () => [micBtn];
+  global.__lxMicUi.scan();
+  check("microfone parado não mostra stop nem toca som",
+    !micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Buscar por voz" && audioPlays.length === 0, micBtn._attrs);
+  micBtn._attrs["aria-pressed"] = "true";
+  global.__lxMicUi.scan();
+  check("microfone ouvindo vira stop, muda o rótulo e toca o som",
+    micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Parar de ouvir"
+    && audioPlays.length === 1 && audioPlays[0].volume === 1
+    && String(audioPlays[0].src).indexOf("microfone.mp3") >= 0, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[0] && audioPlays[0].volume });
+  micBtn._attrs["aria-pressed"] = "false";
+  global.__lxMicUi.scan();
+  check("microfone parado de novo volta o rótulo e toca o som mais baixo",
+    !micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Buscar por voz"
+    && audioPlays.length === 2 && audioPlays[1].volume === 0.45, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[1] && audioPlays[1].volume });
+  global.document.querySelectorAll = realQs;
+  delete global.Audio;
+
   // Erro nativo mapeado pela mensagem: "Insufficient permissions"
   // vira not-allowed (antes virava "network" e o app retentava à toa).
   global.Capacitor = { Plugins: { SpeechRecognition: {

@@ -71,6 +71,12 @@ arquivo `.apk` anexado. Não é Play Store.
   chave salva o campo continua aparecendo para poder configurar
   (novo aparelho, outro usuário). A identificação por foto/vídeo
   continua usando a chave guardada.
+- O microfone agora tem som e estado: ao tocar no microfone, toca um
+  som curto e orgânico (corda dedilhada + piano, no estilo de cinema
+  dos outros sons) e o ícone vira um quadrado de stop com o rótulo
+  "Parar de ouvir" — tocando de novo, a sessão para (e o som toca
+  mais baixo). Antes o botão só ficava vermelho enquanto ouvia, sem
+  dizer que dava para parar.
   sugestões fora da lista são as da original — prévia clicável,
   diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
   que foi removida.

@@ -26,7 +26,11 @@
        envoltório é removido no build e o polyfill é instalado sempre,
        por cima do reconhecimento de voz nativo do Android (plugin
        @capacitor-community/speech-recognition), sem chave e sem
-       servidor — busca por voz e ditado das notas.
+       servidor — busca por voz e ditado das notas. E o botão ganha
+       som e estado: ao tocar no microfone, toca o som microfone.mp3
+       (corda dedilhada + piano, orgânico) e o ícone vira um quadrado
+       de stop com o rótulo "Parar de ouvir"; tocando de novo, a
+       sessão para (e o som toca mais baixo).
      - Botão voltar do sistema Android: o app é uma página só sem
        histórico do navegador, então a setinha do Android não fazia
        nada; o APK registra o "backButton" do plugin @capacitor/app
@@ -212,6 +216,91 @@
     try { window.__lxSpeechRecognition = LxSpeechRecognition; } catch (e) { /* só o gancho */ }
     lxMicSetState("idle");
   } catch (e) { /* sem o polyfill, o microfone segue como antes */ }
+
+  /* ---- Som e estado do microfone (2026-12-09) ----
+     Daniel: ao clicar no microfone, quer SENTIR que está mandando
+     áudio — um som curto — e ver o ícone mudar enquanto ouve, para
+     um simbolozinho de stop, tocando de novo para parar.
+     O app já tem um estado "ouvindo" (aria-pressed=true e o botão
+     fica vermelho), mas o ícone continua o microfone: nada diz
+     "toque para parar". A camada observa os dois botões de voz do
+     app ("Buscar por voz" na busca e "Ditar nota por voz" nas notas)
+     e, enquanto ouvem:
+     - o desenho do microfone some e aparece um quadrado de stop
+       (só CSS, classe lx-mic-listening — o React redesenha o botão
+       e a classe é recolocada pelo scanner, sem mexer no SVG dele);
+     - o rótulo vira "Parar de ouvir" (o segundo toque já para a
+       sessão no próprio app);
+     - toca o som microfone.mp3 (corda dedilhada + piano, orgânico,
+       no estilo da v2 dos outros sons) ao começar a ouvir e, mais
+       baixo, ao parar.
+     O som é um arquivo do APK (assets/sounds/microfone.mp3, copiado
+     para www/assets/sounds/ pelo build-apk-layer.js); se ele faltar,
+     o microfone segue funcionando sem som. Diagnóstico:
+     window.__lxMicUi {scan, play} e window.__lxMicState. */
+  var LX_MIC_SOUND_URL = "./assets/sounds/microfone.mp3";
+  function lxPlayMicSound(vol) {
+    try {
+      if (lxApkGet("micSound") === false) return;
+      if (typeof Audio === "undefined") return;
+      var a = new Audio(LX_MIC_SOUND_URL);
+      a.volume = (typeof vol === "number" ? vol : 1);
+      var p = a.play();
+      if (p && typeof p.catch === "function") p.catch(function () { /* sem som, o microfone segue */ });
+    } catch (e) { /* sem som, o microfone segue */ }
+  }
+  var LX_MIC_CSS_DONE = false;
+  function lxMicCss() {
+    if (LX_MIC_CSS_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.textContent = ".lx-mic-listening svg{display:none!important}"
+        + ".lx-mic-listening{position:relative;display:inline-flex!important;align-items:center;justify-content:center;animation:lx-mic-pulse 1.4s ease-in-out infinite}"
+        + ".lx-mic-listening::after{content:\"\";display:block;width:13px;height:13px;border-radius:3px;background:currentColor}"
+        + "@keyframes lx-mic-pulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.45)}50%{box-shadow:0 0 0 7px rgba(239,68,68,0)}}";
+      document.head.appendChild(st);
+      LX_MIC_CSS_DONE = true;
+    } catch (e) { /* sem o CSS, o botão segue vermelho como antes */ }
+  }
+  function lxMicScan() {
+    try {
+      if (typeof document === "undefined" || !document.querySelectorAll) return;
+      lxMicCss();
+      var btns = document.querySelectorAll('button[aria-label="Buscar por voz"], button[aria-label="Ditar nota por voz"], button[aria-label="Parar de ouvir"]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        var listening = false, was = false, origLabel = "";
+        try { listening = b.getAttribute && b.getAttribute("aria-pressed") === "true"; } catch (e) { listening = false; }
+        try { was = b.getAttribute && b.getAttribute("data-lx-mic") === "on"; } catch (e) { was = false; }
+        try { origLabel = (b.getAttribute && b.getAttribute("data-lx-mic-label")) || ""; } catch (e) { origLabel = ""; }
+        if (listening && !was) {
+          try {
+            if (!origLabel) { origLabel = b.getAttribute("aria-label") || "Buscar por voz"; b.setAttribute("data-lx-mic-label", origLabel); }
+            b.setAttribute("data-lx-mic", "on");
+            b.setAttribute("aria-label", "Parar de ouvir");
+            if (b.classList) b.classList.add("lx-mic-listening");
+          } catch (e) { /* o botão segue vermelho como antes */ }
+          lxPlayMicSound(1);
+        } else if (!listening && was) {
+          try {
+            b.setAttribute("data-lx-mic", "off");
+            if (origLabel) b.setAttribute("aria-label", origLabel);
+            if (b.classList) b.classList.remove("lx-mic-listening");
+          } catch (e) { /* o botão segue como antes */ }
+          lxPlayMicSound(0.45);
+        }
+      }
+    } catch (e) { /* sem o scanner, o botão segue vermelho como antes */ }
+  }
+  window.__lxMicUi = { scan: lxMicScan, play: lxPlayMicSound };
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxMicObs = new MutationObserver(function () { lxMicScan(); });
+      lxMicObs.observe(document.body, { attributes: true, childList: true, subtree: true });
+    }
+  } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
+  try { setInterval(function () { lxMicScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
   function lxCompareVersions(a, b) {
