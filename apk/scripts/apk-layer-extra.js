@@ -347,8 +347,75 @@
       return finish(lxLineTitles(text2), note);
     }).catch(function (e) { return { titles: [], note: "Não consegui ler esse arquivo: " + (e && e.message ? e.message : "erro desconhecido") }; });
   };
+  /* ---- Backup offline nativo: substitui o seletor de pasta ----
+     O app (original) salva o backup offline chamando
+     window.showDirectoryPicker() e esperando a pasta "Lumiere Backup".
+     No WebView do Android essa função existe, mas o seletor não abre:
+     ele aborta na hora (uma piscadinha na tela) e o app entende o
+     AbortError como "você cancelou a escolha da pasta" — sem o usuário
+     ter cancelado nada. Por isso, no APK o seletor é substituído por
+     uma implementação nativa com o plugin Filesystem (@capacitor/
+     filesystem, já dependência do APK): os arquivos vão direto para
+     Documentos/Lumiere Backup/<nome> — a mesma pasta que o app promete
+     na mensagem de sucesso — sem pedir pasta nenhuma. A interface é a
+     mesma que o app já usa (getDirectoryHandle / getFileHandle /
+     createWritable / write / close), então o app não muda. Se o plugin
+     Filesystem não existir, rejeita com erro comum (nunca AbortError):
+     o app cai no caminho do ZIP em vez de dizer que o usuário
+     cancelou. */
+  function lxFsPlugin() {
+    try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem; } catch (e) { return null; }
+  }
+  function lxNativeFileHandle(path) {
+    return {
+      kind: "file",
+      name: path.split("/").pop(),
+      createWritable: function () {
+        var chunks = "";
+        return Promise.resolve({
+          write: function (data) { chunks += (typeof data === "string" ? data : String(data == null ? "" : data)); return Promise.resolve(); },
+          close: function () {
+            var Fs = lxFsPlugin();
+            if (!Fs || !Fs.writeFile) return Promise.reject(new Error("filesystem"));
+            return Fs.writeFile({ path: path, data: chunks, directory: "DOCUMENTS", recursive: true, encoding: "utf8" });
+          }
+        });
+      }
+    };
+  }
+  function lxNativeDirHandle(base) {
+    return {
+      kind: "directory",
+      name: base ? base.split("/").pop() : "Lumiere Backup",
+      getDirectoryHandle: function (name) {
+        return Promise.resolve(lxNativeDirHandle(base ? base + "/" + name : name));
+      },
+      getFileHandle: function (name) {
+        return Promise.resolve(lxNativeFileHandle(base ? base + "/" + name : name));
+      }
+    };
+  }
+  try {
+    window.showDirectoryPicker = function () {
+      var Fs = lxFsPlugin();
+      if (Fs && Fs.writeFile) return Promise.resolve(lxNativeDirHandle(""));
+      return Promise.reject(new Error("showDirectoryPicker indisponível neste aparelho"));
+    };
+  } catch (e) { /* sem o seletor nativo, o app cai no caminho do ZIP */ }
+  window.__lxNativeDirHandle = lxNativeDirHandle;
+
   /* ---- Google Drive direto do aparelho (OAuth PKCE + API REST) ---- */
-  var LX_DRIVE_REDIRECT = "app.lumiere.daniel:/oauth2redirect";
+  /* O redirect TEM que ser o esquema reverso do client ID:
+     com.googleusercontent.apps.<client-id>:/oauth2redirect. O cliente
+     OAuth é do tipo Android, e o Google só aceita esse esquema para ele
+     (ele é liberado automaticamente, sem cadastro no Console). O esquema
+     antigo, app.lumiere.daniel:/oauth2redirect, NÃO é aceito para um
+     cliente Android: o Google devolve erro 400 redirect_uri_mismatch
+     ("Access blocked: This app's request is invalid") antes mesmo da
+     tela de login — foi o bloqueio que restou depois da correção do
+     Custom Tab (build 18). O intent-filter desse esquema está em
+     scripts/apply-android-manifest.sh, junto com o antigo. */
+  var LX_DRIVE_REDIRECT = "com.googleusercontent.apps.1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi:/oauth2redirect";
   var LX_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
   /* ID do cliente OAuth do app, embutido (Google Cloud, projeto
      lumiere-517209, tipo Android, pacote app.lumiere.daniel,
@@ -475,9 +542,10 @@
      (erro 403 disallowed_useragent — a tela "Access blocked"). O botão
      "Vincular conta do Google Drive" do app é um link <a target="_blank">
      com a URL de login; sem isto, o link pode abrir dentro do WebView e
-     o Google barra antes mesmo da tela de consentimento. O plugin
-     @capacitor/browser já é dependência do APK; sem ele, o link segue o
-     comportamento padrão do aparelho. */
+     o Google barra antes mesmo da tela de consentimento. O retorno
+     volta pelo esquema reverso do client ID
+     (com.googleusercontent.apps.<id>:/oauth2redirect), registrado no
+     manifesto pelo apply-android-manifest.sh. */
   function lxDriveBrowser() {
     try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser; } catch (e) { return null; }
   }

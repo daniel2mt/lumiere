@@ -137,6 +137,36 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(drive.data.connectUrl) === false);
   global.Capacitor = undefined;
 
+  // Redirect do Drive é o esquema reverso do client ID — o único que o
+  // Google aceita para um cliente OAuth do tipo Android. O esquema
+  // antigo app.lumiere.daniel:/oauth2redirect devolvia 400
+  // redirect_uri_mismatch ("Access blocked") antes mesmo do login.
+  check("URL de login do Drive usa o redirect reverso do client ID",
+    drive.data.connectUrl.indexOf("redirect_uri=com.googleusercontent.apps.1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi%3A%2Foauth2redirect") > 0
+    && drive.data.connectUrl.indexOf("app.lumiere.daniel") < 0, drive.data.connectUrl);
+
+  // Backup offline nativo: o WebView aborta o showDirectoryPicker
+  // sozinho e o app entendia como "você cancelou". No APK o seletor
+  // é nativo (Filesystem -> Documentos/Lumiere Backup), com a mesma
+  // interface que o app já usa (getDirectoryHandle/getFileHandle/
+  // createWritable/write/close).
+  const fsWrites = [];
+  global.Capacitor = { Plugins: { Filesystem: { writeFile: async (o) => { fsWrites.push(o); return { uri: o.path }; } } } };
+  const lxRoot = await global.showDirectoryPicker({ mode: "readwrite" });
+  const lxFolder = await lxRoot.getDirectoryHandle("Lumiere Backup", { create: true });
+  const lxFh = await lxFolder.getFileHandle("catalogo.txt", { create: true });
+  const lxWs = await lxFh.createWritable();
+  await lxWs.write("Clube da Luta (1999)\n");
+  await lxWs.close();
+  check("backup offline nativo grava em Documentos/Lumiere Backup",
+    fsWrites.length === 1 && fsWrites[0].path === "Lumiere Backup/catalogo.txt"
+    && fsWrites[0].directory === "DOCUMENTS" && fsWrites[0].data === "Clube da Luta (1999)\n", fsWrites);
+  global.Capacitor = undefined;
+  let lxPickerErr = null;
+  try { await global.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { lxPickerErr = e; }
+  check("sem o plugin Filesystem, o seletor não finge cancelamento",
+    !!lxPickerErr && lxPickerErr.name !== "AbortError", lxPickerErr && lxPickerErr.message);
+
   // Ação de sugestões da original continua existindo (nativa, não injetada).
   const ext = await callAction("getExternalSuggestions", { itemId: 1, lang: "pt" });
   check("getExternalSuggestions responde", !!ext.data && Array.isArray(ext.data.suggestions), ext);

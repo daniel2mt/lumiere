@@ -76,8 +76,16 @@ lista da original.
 2. **Google Drive** → não pede nada para colar: o ID de cliente OAuth
    do app já vem embutido. É só tocar no botão do Drive (Ajustes →
    Backup), entrar com a conta Google e autorizar; o backup vai
-   sozinho para a pasta "Lumiere Backup". Para desvincular, o próprio
+   sozinho para a pasta "Lumiere Backup". O login abre no navegador do
+   celular e volta para o app pelo esquema reverso do client ID; a tela
+   de consentimento está em "Testando", então vale a conta de teste
+   cadastrada no projeto, e o Google mostra o aviso de app não verificado
+   (Avançado → Continuar). Para desvincular, o próprio
    app tem a opção de desvincular a conta.
+3. **Backup offline** → não pede pasta: o WebView do Android não abre o
+   seletor de pasta, então os arquivos vão direto para
+   Documentos/Lumiere Backup (`catalogo.txt`, `backup-completo.json`,
+   `info.txt`).
 
 Sem a chave do Gemini, o app funciona normalmente — só a identificação
 por foto/vídeo e a classificação/OCR dos arquivos pedem a configuração.

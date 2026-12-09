@@ -2,30 +2,30 @@
 # apply-icons.sh — aplica os ícones do Daniel ao projeto Android gerado
 # por `npx cap add android`.
 #
-# Regra do ícone (Android adaptativo): o foreground NÃO pode ser o
-# quadrado preto inteiro da imagem original. O launcher corta o
-# foreground para a máscara (círculo, squircle) e só garante visível o
-# centro de 66dp dos 108dp — o conteúdo fora dessa área segura é
-# cortado. Por isso o foreground é sempre o símbolo RECORTADO
-# (lumiere-icon-cut.png, com fundo transparente) composto no centro,
-# com a caixa do símbolo cabendo nos 66dp da área segura (264px a
-# 432px), sobre o fundo preto #0E0E11. O ícone legado/redondo usa o
-# original 512 (quadrado preto com o símbolo dentro). O bug que fez o
-# APK instalado mostrar o ícone da tela de boas-vindas (o recorte) em
-# vez do original: o build 8 usava o recorte como foreground em
-# tamanho cheio, e o foreground vendado depois era o quadrado preto
-# inteiro, que o launcher cortava errado.
+# FONTE ÚNICA: o arquivo exato que o Daniel mandou
+# (workspace/user/files/768787_0_r6cc.png, 1024x1024, o quadrado preto
+# com o rolo de filme dourado e a porta/luz branca), vendado aqui como
+# apk/assets/icons/lumiere-icon-1024.png. A regra do Daniel é só
+# redimensionar para ícone de app, mantendo o quadradinho dessa maneira:
+# NADA de recorte da tela de boas-vindas (lumiere-icon-cut.png), NADA de
+# símbolo branco sozinho, NADA de recompor. Todos os ícones abaixo são
+# redimensionamento direto desse arquivo exato.
+#
+# Regra do Android adaptativo: o launcher corta o foreground para a
+# máscara (círculo, squircle) e só garante visível o centro de 66dp dos
+# 108dp. Por isso o foreground é o arquivo exato reduzido para caber na
+# área segura (264px a 432px), centralizado num canvas transparente,
+# sobre o fundo preto #0E0E11: o quadrado preto inteiro aparece, sem
+# corte, dentro da máscara. O ícone legado/redondo é o arquivo exato
+# redimensionado direto (48/72/96/144/192).
 #
 # Fontes, nesta ordem:
-#   1. apk/assets/icons/lumiere-icon-512.png — original, para o ícone
-#      legado/redondo; apk/assets/icons/lumiere-icon-adaptive-
-#      background-432.png — fundo adaptativo (#0E0E11).
-#   2. client/src/assets/lumiere-icon-cut.png (ou o recorte da web,
-#      web/assets/lumiere-icon-cut-h7658ggg.png) — o recorte do Daniel,
-#      de onde o foreground é composto na área segura. O arquivo
-#      apk/assets/icons/lumiere-icon-adaptive-foreground-432.png é o
-#      foreground já composto (referência); o script não depende dele,
-#      compõe do recorte a cada build.
+#   1. apk/assets/icons/lumiere-icon-1024.png — o arquivo exato (fonte).
+#   2. apk/assets/icons/lumiere-icon-512.png — redimensionamento direto
+#      do mesmo arquivo (reserva, caso o 1024 ainda não esteja no repo).
+# O arquivo apk/assets/icons/lumiere-icon-adaptive-foreground-432.png é
+# o foreground já composto (referência); o script não depende dele,
+# compõe do arquivo exato a cada build.
 #
 # Se nenhuma fonte existir, o script FALHA (exit 1). Nunca embarcar
 # ícone genérico sem erro visível.
@@ -37,7 +37,6 @@
 set -euo pipefail
 
 APK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_DIR="$(cd "$APK_DIR/.." && pwd)"
 RES="$APK_DIR/android/app/src/main/res"
 BLACK='#0E0E11'
 
@@ -84,25 +83,6 @@ PYEOF
   fi
 }
 
-# fit_on <origem> <tamanho> <fundo: none|#hex> <destino> — encaixa sem
-# distorcer, centralizado num quadrado do tamanho pedido.
-fit_on() {
-  if have_convert; then
-    convert "$1" -resize "${2}x${2}" -background "$3" -gravity center -extent "${2}x${2}" "$4"
-  else
-    python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
-import sys
-from PIL import Image
-src, size, bg, dst = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-im = Image.open(src).convert('RGBA')
-im.thumbnail((size, size), Image.LANCZOS)
-canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0) if bg == 'none' else bg)
-canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
-canvas.save(dst)
-PYEOF
-  fi
-}
-
 # solid <tamanho> <cor> <destino> — quadrado de cor sólida.
 solid() {
   if have_convert; then
@@ -117,74 +97,57 @@ PYEOF
   fi
 }
 
-# make_foreground <recorte> <destino-432> — compõe o foreground
-# adaptativo: o símbolo do recorte, sem o fundo, cabendo na área
-# segura de 66dp (264px a 432px), centralizado num canvas transparente
-# de 432x432. Nunca usa o quadrado preto inteiro como foreground.
+# make_foreground <arquivo-exato> <destino-432> — foreground adaptativo:
+# o arquivo exato do Daniel, reduzido para 264x264 (a área segura de
+# 66dp), centralizado num canvas transparente de 432x432. O quadrado
+# preto inteiro aparece dentro da máscara do launcher, sem corte.
+# Nunca usa o recorte da tela de boas-vindas nem o símbolo sozinho.
 make_foreground() {
-  local cut="$1" out="$2"
+  local src="$1" out="$2"
   if have_convert; then
-    convert "$cut" -trim +repage -resize 264x264 -background none -gravity center -extent 432x432 "$out"
+    convert "$src" -resize 264x264 -background none -gravity center -extent 432x432 "$out"
   else
     ensure_pil
-    python3 - "$cut" "$out" <<'PYEOF'
+    python3 - "$src" "$out" <<'PYEOF'
 import sys
 from PIL import Image
 src, dst = sys.argv[1], sys.argv[2]
 im = Image.open(src).convert('RGBA')
-bbox = im.getchannel('A').getbbox()
-if bbox:
-    im = im.crop(bbox)
-im.thumbnail((264, 264), Image.LANCZOS)
+im = im.resize((264, 264), Image.LANCZOS)
 canvas = Image.new('RGBA', (432, 432), (0, 0, 0, 0))
-canvas.paste(im, ((432 - im.width) // 2, (432 - im.height) // 2), im)
+canvas.paste(im, ((432 - 264) // 2, (432 - 264) // 2), im)
 canvas.save(dst)
 PYEOF
   fi
 }
 
-# --- escolhe a fonte ---
-ICON512=""; CUT=""; BG=""
-if [ -f "$APK_DIR/assets/icons/lumiere-icon-512.png" ]; then
-  ICON512="$APK_DIR/assets/icons/lumiere-icon-512.png"
+# --- escolhe a fonte (só o arquivo exato; nunca o recorte) ---
+SRC=""
+if [ -f "$APK_DIR/assets/icons/lumiere-icon-1024.png" ]; then
+  SRC="$APK_DIR/assets/icons/lumiere-icon-1024.png"
+elif [ -f "$APK_DIR/assets/icons/lumiere-icon-512.png" ]; then
+  SRC="$APK_DIR/assets/icons/lumiere-icon-512.png"
 fi
-if [ -f "$APK_DIR/assets/icons/lumiere-icon-adaptive-background-432.png" ]; then
-  BG="$APK_DIR/assets/icons/lumiere-icon-adaptive-background-432.png"
-fi
-for p in "$REPO_DIR/client/src/assets/lumiere-icon-cut.png" \
-         "$REPO_DIR/web/assets/lumiere-icon-cut-h7658ggg.png"; do
-  [ -f "$p" ] && { CUT="$p"; break; }
-done
-if [ -z "$ICON512" ] && [ -z "$CUT" ]; then
-  echo "ERRO: nenhum ícone do Daniel encontrado (nem apk/assets/icons/lumiere-icon-512.png, nem client/src/assets/lumiere-icon-cut.png, nem web/assets/lumiere-icon-cut-h7658ggg.png). Abortando para não embarcar o ícone genérico do Capacitor." >&2
+if [ -z "$SRC" ]; then
+  echo "ERRO: ícone exato do Daniel não encontrado (apk/assets/icons/lumiere-icon-1024.png, nem lumiere-icon-512.png). Abortando para não embarcar o ícone genérico do Capacitor." >&2
   exit 1
 fi
-if [ -z "$CUT" ]; then
-  # Sem o recorte, o foreground não pode ser composto na área segura:
-  # usa o foreground vendado, se existir; senão, falha.
-  if [ -f "$APK_DIR/assets/icons/lumiere-icon-adaptive-foreground-432.png" ]; then
-    FG432="$APK_DIR/assets/icons/lumiere-icon-adaptive-foreground-432.png"
-  else
-    echo "ERRO: sem o recorte (lumiere-icon-cut.png) não dá para compor o foreground adaptativo na área segura. Abortando." >&2
-    exit 1
-  fi
-else
-  FG432="$(mktemp /tmp/lumiere-fg-432-XXXXXX.png)"
-  trap 'rm -f "$FG432"' EXIT
-  make_foreground "$CUT" "$FG432"
+
+FG432="$(mktemp /tmp/lumiere-fg-432-XXXXXX.png)"
+trap 'rm -f "$FG432"' EXIT
+make_foreground "$SRC" "$FG432"
+
+BG=""
+if [ -f "$APK_DIR/assets/icons/lumiere-icon-adaptive-background-432.png" ]; then
+  BG="$APK_DIR/assets/icons/lumiere-icon-adaptive-background-432.png"
 fi
 
 # Densidades: tamanho do ícone / tamanho do adaptive (foreground/background).
 for spec in "mdpi 48 108" "hdpi 72 162" "xhdpi 96 216" "xxhdpi 144 324" "xxxhdpi 192 432"; do
   set -- $spec
   d="$1"; icon="$2"; adapt="$3"
-  if [ -n "$ICON512" ]; then
-    resize_exact "$ICON512" "$icon" "$RES/mipmap-$d/ic_launcher.png"
-    resize_exact "$ICON512" "$icon" "$RES/mipmap-$d/ic_launcher_round.png"
-  else
-    fit_on "$CUT" "$icon" "$BLACK" "$RES/mipmap-$d/ic_launcher.png"
-    fit_on "$CUT" "$icon" "$BLACK" "$RES/mipmap-$d/ic_launcher_round.png"
-  fi
+  resize_exact "$SRC" "$icon" "$RES/mipmap-$d/ic_launcher.png"
+  resize_exact "$SRC" "$icon" "$RES/mipmap-$d/ic_launcher_round.png"
   resize_exact "$FG432" "$adapt" "$RES/mipmap-$d/ic_launcher_foreground.png"
   if [ -n "$BG" ]; then
     resize_exact "$BG" "$adapt" "$RES/mipmap-$d/ic_launcher_background.png"
@@ -203,4 +166,4 @@ for xml in "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_l
   fi
 done
 
-echo "Ícones do Daniel aplicados em $RES (legado: ${ICON512:-recorte}; foreground: recorte na área segura de 66dp)."
+echo "Ícones do Daniel aplicados em $RES (fonte: $SRC — arquivo exato, só redimensionado; foreground: arquivo exato na área segura de 66dp)."

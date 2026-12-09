@@ -71,14 +71,39 @@ arquivo `.apk` anexado. Não é Play Store.
   navegador do sistema) e os ícones corrigidos foram mantidos.
 
 ### Bugs corrigidos
-- O APK instalado mostrava o ícone da tela de boas-vindas (o recorte)
-  em vez do primeiro ícone original do Daniel: o build 8 usava o
-  recorte como foreground em tamanho cheio, e o foreground vendado
-  depois era o quadrado preto inteiro, que o launcher corta errado
-  fora da área segura de 66dp. Agora o foreground é sempre o símbolo
-  recortado, composto no centro dentro da área segura (264px a 432px),
-  sobre o fundo preto #0E0E11; o ícone legado/redondo continua sendo
-  o original 512. Verificado com as máscaras de círculo e squircle.
+- O APK instalado mostrava o ícone branco da tela de boas-vindas (o
+  recorte) em vez do primeiro ícone do Daniel: o foreground era composto
+  do símbolo recortado, e o Daniel pediu o quadrado preto inteiro, só
+  redimensionado. Agora a fonte única é o arquivo exato que ele mandou
+  (768787_0_r6cc.png, vendado como `apk/assets/icons/lumiere-icon-1024.png`):
+  o ícone legado/redondo é redimensionamento direto dele, e o foreground
+  adaptativo é o arquivo exato reduzido para caber na área segura de 66dp
+  (264px a 432px), sobre o fundo preto #0E0E11 — o quadrado preto inteiro
+  aparece dentro da máscara do launcher, sem corte e sem recomposição.
+  O recorte da tela de boas-vindas não é mais usado para o launcher.
+  Verificado com as máscaras de círculo e squircle.
+- O login do Google Drive continuava bloqueado mesmo depois de abrir no
+  navegador do sistema (build 18): o redirect usado era
+  `app.lumiere.daniel:/oauth2redirect`, e o Google não aceita um esquema
+  qualquer para um cliente OAuth do tipo Android — devolve 400
+  redirect_uri_mismatch ("Access blocked: This app's request is invalid")
+  antes mesmo da tela de login. Agora o redirect é o esquema reverso do
+  client ID (`com.googleusercontent.apps.<id>:/oauth2redirect`), o único
+  liberado automaticamente para clientes Android, com o intent-filter
+  correspondente no manifesto. Atenção: a tela de consentimento continua
+  em "Testando", então o login só funciona com a conta de teste
+  daniel2hokage@gmail.com, o Google mostra o aviso de app não verificado
+  (Avançado → Continuar) e o token expira em 7 dias até o app ser
+  publicado/verificado.
+- O backup offline dizia "Você cancelou a escolha da pasta" sem o usuário
+  ter cancelado: o WebView do Android expõe `window.showDirectoryPicker`,
+  mas não consegue abrir o seletor — ele aborta na hora (uma piscadinha
+  na tela) e o app entende o AbortError como cancelamento. No APK o
+  seletor agora é nativo, com o plugin Filesystem: os arquivos vão direto
+  para Documentos/Lumiere Backup (catalogo.txt, backup-completo.json,
+  info.txt), a mesma pasta que o app promete, sem pedir pasta nenhuma.
+  Sem o plugin, o erro nunca é AbortError, então o app cai no caminho
+  do ZIP em vez de dizer que o usuário cancelou.
 - O login do Google Drive aparecia como bloqueado ("Access blocked"):
   o botão "Vincular conta do Google Drive" é um link que podia abrir
   dentro do WebView do app, e o Google bloqueia OAuth em WebView
