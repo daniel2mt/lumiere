@@ -25,7 +25,7 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 
 ---
 
-## [1.0.0 APK] — 2026-12-09
+## Lumière APK 1.0 — 2026-12-09
 
 Primeira versão do APK (Capacitor), publicada como GitHub Release com o
 arquivo `.apk` anexado. Não é Play Store.
@@ -59,7 +59,12 @@ arquivo `.apk` anexado. Não é Play Store.
   GitHub Actions); a camada local e as bibliotecas são geradas no CI.
 
 ### Bugs corrigidos
-- Nenhum nesta versão (primeira versão do APK).
+- Primeiro build no GitHub Actions falhava no passo "Gerar camada local
+  do APK + vendors" (`ENOENT` em `lumiere-local-v19.js`): o script
+  procurava a camada em `~/workspace/ts-spaces/lumiere-web/assets`,
+  caminho que só existe na máquina de desenvolvimento e nunca no
+  runner. A camada v19 agora vai vendada em `apk/scripts/` e o script
+  só procura dentro do repositório.
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 

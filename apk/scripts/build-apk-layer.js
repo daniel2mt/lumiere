@@ -33,11 +33,30 @@ const fs = require("fs");
 const path = require("path");
 
 const root = path.resolve(__dirname, "..");
-const webDir = process.env.LUMIERE_WEB_DIR ||
-  (fs.existsSync(path.join(root, "..", "web", "assets", "lumiere-local-v19.js"))
-    ? path.join(root, "..", "web", "assets")
-    : path.join(process.env.HOME || "~", "workspace", "ts-spaces", "lumiere-web", "assets"));
-const webLayerPath = path.join(webDir, "lumiere-local-v19.js");
+// Fonte da camada local (só o transporte). Ordem de procura:
+//   1) LUMIERE_WEB_DIR (override explícito, só para uso local);
+//   2) scripts/lumiere-local-v19.js VENDADO neste repositório — é a fonte
+//      que o GitHub Actions usa. O runner não tem ~/workspace/ts-spaces
+//      e a Web v19 não está versionada em web/ (só a v18), então um
+//      caminho da máquina de desenvolvimento aqui quebra o build no CI
+//      (foi o que aconteceu no run 48259243303: ENOENT no passo
+//      "Gerar camada local do APK + vendors");
+//   3) ../web/assets/lumiere-local-v19.js (Web v19 no repositório).
+// Nunca um caminho absoluto da máquina de desenvolvimento.
+const candidates = [];
+if (process.env.LUMIERE_WEB_DIR) {
+  candidates.push(path.join(process.env.LUMIERE_WEB_DIR, "lumiere-local-v19.js"));
+}
+candidates.push(path.join(root, "scripts", "lumiere-local-v19.js"));
+candidates.push(path.join(root, "..", "web", "assets", "lumiere-local-v19.js"));
+const webLayerPath = candidates.find(function (p) { return fs.existsSync(p); });
+if (!webLayerPath) {
+  throw new Error("build-apk-layer: lumiere-local-v19.js não encontrado. "
+    + "Esperado em apk/scripts/lumiere-local-v19.js (vendado) ou em "
+    + "web/assets/lumiere-local-v19.js. Copie a camada da Web v19 para "
+    + "apk/scripts/ e tente de novo.");
+}
+const webDir = path.dirname(webLayerPath);
 const extraPath = path.join(root, "scripts", "apk-layer-extra.js");
 const outPath = path.join(root, "www", "assets", "lumiere-local-apk.js");
 
