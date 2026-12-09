@@ -65,6 +65,20 @@ arquivo `.apk` anexado. Não é Play Store.
   GitHub Actions); a camada local e as bibliotecas são geradas no CI.
 
 ### Bugs corrigidos
+- O APK instalado mostrava o ícone da tela de boas-vindas (o recorte)
+  em vez do primeiro ícone original do Daniel: o build 8 usava o
+  recorte como foreground em tamanho cheio, e o foreground vendado
+  depois era o quadrado preto inteiro, que o launcher corta errado
+  fora da área segura de 66dp. Agora o foreground é sempre o símbolo
+  recortado, composto no centro dentro da área segura (264px a 432px),
+  sobre o fundo preto #0E0E11; o ícone legado/redondo continua sendo
+  o original 512. Verificado com as máscaras de círculo e squircle.
+- O login do Google Drive aparecia como bloqueado ("Access blocked"):
+  o botão "Vincular conta do Google Drive" é um link que podia abrir
+  dentro do WebView do app, e o Google bloqueia OAuth em WebView
+  embutida (erro 403 disallowed_useragent). Agora o link de login abre
+  no navegador do sistema (Chrome Custom Tab, via @capacitor/browser)
+  e a aba fecha sozinha quando o login volta para o app.
 - O APK instalado mostrava o ícone genérico do Capacitor, e não o ícone
   do Daniel: o script `apk/scripts/apply-icons.sh` procurava
   `lumiere-icon-512.png` e os adaptativos 432 em `client/src/assets/` e

@@ -128,6 +128,15 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   const drive = await callAction("getDriveStatus", {});
   check("getDriveStatus traz a URL de login do Google", drive.data && drive.data.connected === false && typeof drive.data.connectUrl === "string" && drive.data.connectUrl.indexOf("accounts.google.com/o/oauth2/v2/auth") > 0 && drive.data.connectUrl.indexOf("client_id=") > 0, drive);
 
+  // Login do Drive abre no navegador do sistema (Custom Tab), nunca no
+  // WebView: o Google bloqueia OAuth em WebView (403 disallowed_useragent).
+  let browserOpened = null;
+  global.Capacitor = { Plugins: { Browser: { open: async (o) => { browserOpened = o.url; }, close: async () => {} } } };
+  check("login do Drive abre no navegador do sistema", global.__lxOpenDriveAuth(drive.data.connectUrl) === true && browserOpened === drive.data.connectUrl, browserOpened);
+  global.Capacitor = { Plugins: {} };
+  check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(drive.data.connectUrl) === false);
+  global.Capacitor = undefined;
+
   // Ação de sugestões da original continua existindo (nativa, não injetada).
   const ext = await callAction("getExternalSuggestions", { itemId: 1, lang: "pt" });
   check("getExternalSuggestions responde", !!ext.data && Array.isArray(ext.data.suggestions), ext);

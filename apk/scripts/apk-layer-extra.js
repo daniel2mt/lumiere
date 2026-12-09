@@ -462,7 +462,7 @@
       var pkce = lxApkGet("drivePkce") || {};
       if (err) return;
       if (!code || !pkce.verifier || (pkce.state && state !== pkce.state)) return;
-      lxDriveTokenExchange({ grant_type: "authorization_code", code: code, code_verifier: pkce.verifier }).then(function () { lxApkSet("drivePkce", null); }).catch(function () { /* o usuário tenta vincular de novo */ });
+      lxDriveTokenExchange({ grant_type: "authorization_code", code: code, code_verifier: pkce.verifier }).then(function () { lxApkSet("drivePkce", null); lxCloseDriveBrowser(); }).catch(function () { /* o usuário tenta vincular de novo */ });
     } catch (e) { /* URL fora do fluxo do Drive */ }
   }
   window.__lxDriveHandleRedirect = lxDriveHandleRedirect;
@@ -470,6 +470,45 @@
     var lxCapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (lxCapApp && lxCapApp.addListener) lxCapApp.addListener("appUrlOpen", function (ev) { if (ev && ev.url) lxDriveHandleRedirect(ev.url); });
   } catch (e) { /* sem o plugin, o retorno do navegador não é capturado */ }
+  /* Login do Drive no navegador do sistema (Custom Tab), nunca dentro
+     do WebView do app: o Google bloqueia OAuth em WebView embutida
+     (erro 403 disallowed_useragent — a tela "Access blocked"). O botão
+     "Vincular conta do Google Drive" do app é um link <a target="_blank">
+     com a URL de login; sem isto, o link pode abrir dentro do WebView e
+     o Google barra antes mesmo da tela de consentimento. O plugin
+     @capacitor/browser já é dependência do APK; sem ele, o link segue o
+     comportamento padrão do aparelho. */
+  function lxDriveBrowser() {
+    try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser; } catch (e) { return null; }
+  }
+  function lxOpenDriveAuth(url) {
+    try {
+      var B = lxDriveBrowser();
+      if (B && B.open) { B.open({ url: url }); return true; }
+    } catch (e) { /* sem o plugin, segue o link normal */ }
+    return false;
+  }
+  function lxCloseDriveBrowser() {
+    try {
+      var B = lxDriveBrowser();
+      if (B && B.close) B.close();
+    } catch (e) { /* a aba já foi fechada ou não há plugin */ }
+  }
+  window.__lxOpenDriveAuth = lxOpenDriveAuth;
+  try {
+    if (typeof document !== "undefined" && document && document.addEventListener) {
+      document.addEventListener("click", function (ev) {
+        try {
+          var t = ev && ev.target;
+          while (t && !(t.tagName === "A" && t.href)) t = t.parentNode || t.parentElement;
+          if (!t || !t.href) return;
+          var href = String(t.href);
+          if (href.indexOf("accounts.google.com/o/oauth2") < 0) return;
+          if (lxOpenDriveAuth(href) && ev.preventDefault) ev.preventDefault();
+        } catch (e) { /* segue o link normal */ }
+      }, true);
+    }
+  } catch (e) { /* sem document, nada a interceptar */ }
   ACTIONS.getDriveStatus = function () {
     if (!lxDriveClientId()) return { connected: false, connectUrl: null, unavailable: false };
     if (!lxDriveTokens()) return lxDriveAuthUrl().then(function (url) { return { connected: false, connectUrl: url, unavailable: false }; });
