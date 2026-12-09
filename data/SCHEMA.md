@@ -22,10 +22,20 @@
 | `original` | string | **Obrigatório.** Nome original da obra. |
 | `pt_br` | string ou null | Nome oficial em português do Brasil, quando existir. `null` = a fonte não trouxe; preencher depois por fonte oficial, nunca inventar. |
 | `en_us` | string ou null | Nome em inglês dos EUA, mesmo quando o original não for inglês. `null` quando igual ao original ou quando a fonte não trouxe. |
-| `ja` | string ou null | Anime: nome em japonês (só quando a fonte traz). |
+| `ja` | string ou null | **Anime (obrigatório quando a fonte traz): nome em japonês** — o nome original em japonês (ex.: `進撃の巨人`). Para anime, o nome japonês é um dos três nomes guardados, junto com o inglês e o português do Brasil. `null` só quando a fonte não trouxe. |
 | `year` | int ou null | Ano de lançamento/estreia. |
 | `source` | string | Fonte do registro: `wikidata`, `tvmaze`, `kitsu`... |
 | demais | — | Campos extras da fonte (`wikidata`, `tvmaze`, `kitsu`, `language`, `genres`, `format`) são metadados de origem, não dados de exibição. |
+
+## Nomes de anime (regra do Daniel, 2026-12-09)
+
+Para anime, guardar **três nomes, todos oficiais, nunca traduzidos por IA**:
+
+1. **Japonês** (`ja`) — o nome original em japonês (ex.: `進撃の巨人`); o campo `original` guarda o romaji (ex.: `Shingeki no Kyojin`).
+2. **Inglês** (`en_us`) — o nome oficial em inglês (ex.: `Attack on Titan`).
+3. **Português do Brasil** (`pt_br`) — o nome oficial em português do Brasil **quando existir** (ex.: muitos animes atuais já têm nome brasileiro oficial). Se a fonte não trouxer um nome brasileiro oficial, fica `null` — **nunca inventar, nunca traduzir por IA**.
+
+No lote 1 (Kitsu), todos os 100 animes estão com `pt_br: null` porque o Kitsu não traz o nome brasileiro. Isso está correto: o preenchimento de `pt_br` é um passo de enriquecimento futuro por fonte oficial (ex.: Wikidata, por título+ano), nunca por tradução automática.
 
 ## Pessoa / bio (`data/people/`, ainda não iniciado)
 

@@ -40,7 +40,12 @@ pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
 3. **pt-BR ausente em séries e animes deste lote** (`pt_br: null`): TVMaze e
    Kitsu não trazem o nome brasileiro. O preenchimento de `pt_br` por fonte
    oficial (Wikidata, por título+ano) é um passo de enriquecimento futuro —
-   nunca por tradução automática.
+   nunca por tradução automática. **Anime, regra do Daniel (2026-12-09):**
+   guardar japonês (`ja`), inglês (`en_us`) e português do Brasil (`pt_br`)
+   quando existir — todos oficiais, nunca traduzidos por IA. No lote 1:
+   98/100 animes com `ja`, 62/100 com `en_us`, 0/100 com `pt_br` (todos
+   `null`, correto — nada inventado). Ver `data/SCHEMA.md`, seção
+   "Nomes de anime".
 4. **Novelas e doramas ainda não têm lote próprio** — entram nos próximos
    lotes (TVMaze cobre parte; Wikidata, o resto).
 
