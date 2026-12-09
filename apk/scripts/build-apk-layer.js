@@ -1,0 +1,191 @@
+// Gera www/assets/lumiere-local-apk.js a partir da camada local da Web
+// (lumiere-local-v19.js) + os acréscimos nativos do APK
+// (scripts/apk-layer-extra.js).
+//
+// Regra da rebase (Daniel, 2026-12-09): a fonte é a Lumière original,
+// não a Web. A camada da Web é reaproveitada porque ela já é só o
+// transporte do servidor atendido no aparelho — mas tudo o que era
+// contorno só-da-Web sai, e tudo o que era buraco só-da-Web é
+// preenchido com recurso nativo do APK:
+//
+// REMOVIDO (só existia na Web):
+// - a seção injetada ".lx-ext" de sugestões fora da lista: a original
+//   já tem a sua, nativa, com prévia clicável, diretor/ator/atriz
+//   clicáveis e bios (ação getExternalSuggestions + portal no app).
+// - a seção injetada "Atualizações" nos Ajustes + a verificação
+//   automática da camada: a original já tem as duas nativas (o app
+//   chama a ação checkApkUpdate, portada do servidor no extra).
+// - o CSS que escondia o botão da câmera: no APK a câmera é nativa.
+// - os stubs de Drive e de foto/arquivo que diziam "precisa de
+//   servidor": o extra traz as versões reais (Drive OAuth PKCE,
+//   Gemini, PDF/CBZ/CBR).
+// - o banco passa a ser "lumiere-apk-db-v1" (a Web usa o dela).
+//
+// MANTIDO da Web: o transporte local (fetch ./actions), o catálogo em
+// localStorage, as buscas diretas às fontes públicas, o microfone de
+// sessão única e resistente, o auto-crescimento do campo de notas e o
+// sumiço de "Adicionar à tela de início" em modo APK.
+//
+// O app (dist original) NÃO é editado: a camada só responde às ações
+// que ele já chama. Rode: node scripts/build-apk-layer.js
+// (ou bash scripts/sync-www.sh, que chama este script).
+const fs = require("fs");
+const path = require("path");
+
+const root = path.resolve(__dirname, "..");
+const webDir = process.env.LUMIERE_WEB_DIR ||
+  (fs.existsSync(path.join(root, "..", "web", "assets", "lumiere-local-v19.js"))
+    ? path.join(root, "..", "web", "assets")
+    : path.join(process.env.HOME || "~", "workspace", "ts-spaces", "lumiere-web", "assets"));
+const webLayerPath = path.join(webDir, "lumiere-local-v19.js");
+const extraPath = path.join(root, "scripts", "apk-layer-extra.js");
+const outPath = path.join(root, "www", "assets", "lumiere-local-apk.js");
+
+function must(cond, msg) { if (!cond) throw new Error("build-apk-layer: " + msg); }
+function cut(src, startMarker, endMarker, label) {
+  const a = src.indexOf(startMarker);
+  must(a >= 0, "marcador não encontrado (início): " + label);
+  const b = src.indexOf(endMarker, a);
+  must(b > a, "marcador não encontrado (fim): " + label);
+  return src.slice(0, a) + src.slice(b);
+}
+
+let src = fs.readFileSync(webLayerPath, "utf8");
+const extra = fs.readFileSync(extraPath, "utf8");
+
+// 1) Cabeçalho: Web -> APK.
+const headEnd = src.indexOf("*/");
+must(src.startsWith("/*") && headEnd > 0, "cabeçalho da camada Web não encontrado");
+src = "/* =====================================================================\n"
+  + "   Lumière APK — camada local (substitui SOMENTE o transporte/servidor)\n"
+  + "\n"
+  + "   O app acima desta camada é o código original da Lumière 1.0, byte a\n"
+  + "   byte, copiado do dist original (nunca da Web): ele conversa com o\n"
+  + "   servidor chamando ações por POST em \"./actions\" com {action, args}\n"
+  + "   e lendo {data} / {error} da resposta. Aqui, esse mesmo contrato é\n"
+  + "   atendido dentro do aparelho (localStorage + fontes públicas diretas\n"
+  + "   + recursos nativos do APK), sem servidor e sem tocar no app.\n"
+  + "   Gerado por scripts/build-apk-layer.js a partir de\n"
+  + "   lumiere-local-v19.js (Web) + scripts/apk-layer-extra.js (nativo).\n"
+  + "   ===================================================================== */"
+  + src.slice(headEnd + 2);
+
+// 2) Banco próprio do APK.
+must(src.includes('var DB_KEY = "lumiere-web-db-v1";'), "DB_KEY da Web não encontrado");
+src = src.replace('var DB_KEY = "lumiere-web-db-v1";', 'var DB_KEY = "lumiere-apk-db-v1";');
+
+// 3) Stubs de Drive e backup automático -> versões reais no extra.
+src = cut(src,
+  "  /* Google Drive e o backup automático agendado viviam no servidor:",
+  "  /* ---------------- actions: busca ---------------- */",
+  "stubs de Drive");
+src = src.replace("  /* ---------------- actions: busca ---------------- */",
+  "  /* Google Drive, backup automático, checkApkUpdate, fillMissingSynopses,\n"
+  + "     identificação por foto/vídeo e leitura de arquivos: as versões reais\n"
+  + "     do APK vivem em scripts/apk-layer-extra.js, no fim deste arquivo. */\n"
+  + "\n  /* ---------------- actions: busca ---------------- */");
+
+// 4) Stubs de foto/arquivo -> versões reais no extra.
+src = cut(src,
+  "  /* ---------------- actions: foto / arquivo (precisavam do servidor) ---------------- */",
+  "  /* ---------------- actions: episódios ---------------- */",
+  "stubs de foto/arquivo");
+
+// 5) Contornos só-da-Web: o comentário dos ajustes (item 1 era a câmera)
+//    e a regra CSS que escondia o botão da câmera. Notas e microfone ficam.
+const adjStart = src.indexOf("  /* Ajustes que só existem porque isto é a versão web");
+must(adjStart >= 0, "bloco de ajustes da Web não encontrado");
+const adjEnd = src.indexOf("*/", adjStart);
+must(adjEnd > adjStart, "fim do bloco de ajustes não encontrado");
+src = src.slice(0, adjStart)
+  + "  /* Ajustes que só existem porque a camada local existe (o app continua\n"
+  + "     intocado):\n"
+  + "     1) Na ficha de um título, o campo de notas é uma área de texto de\n"
+  + "        altura fixa (até 8 linhas): no toque, o gesto que começa sobre\n"
+  + "        ele não rola a ficha — a página \"trava\" nas notas e não desce\n"
+  + "        até o fim. A tentativa anterior era só CSS (field-sizing), que\n"
+  + "        nem todo navegador de celular entende. Agora o campo cresce com\n"
+  + "        o texto por script (altura = conteúdo, sem rolagem interna) e,\n"
+  + "        fora da edição, um arrastar vertical sobre o campo é repassado\n"
+  + "        para a rolagem da ficha.\n"
+  + "     2) O microfone (busca por voz e ditado das notas) falhava em todas\n"
+  + "        as áreas por dois motivos somados. Primeiro: cada toque no botão\n"
+  + "        criava uma sessão nova de reconhecimento de voz sem encerrar a\n"
+  + "        anterior — as sessões brigavam entre si e os avisos de fim/erro\n"
+  + "        de uma apagavam a luz da outra, e no segundo toque o botão\n"
+  + "        piscava fora de sincronia. Segundo: o reconhecimento do\n"
+  + "        navegador encerra sozinho depois de poucos segundos de silêncio\n"
+  + "        (\"no-speech\") ou numa oscilação do serviço de voz (\"network\"),\n"
+  + "        e o app entende qualquer fim/erro como \"desligou\" — a pessoa\n"
+  + "        mal tinha começado a falar e o microfone já tinha morrido. O\n"
+  + "        reconhecimento passa a ser uma sessão só e resistente: tocar de\n"
+  + "        novo com uma sessão ativa encerra a que está ouvindo\n"
+  + "        (liga/desliga de verdade), e os fins passageiros reabrem a\n"
+  + "        escuta por dentro, sem apagar a luz do botão, até vir um\n"
+  + "        resultado, um erro de permissão ou acabarem as tentativas.\n"
+  + "     A câmera NÃO é escondida aqui: no APK ela é nativa (a original\n"
+  + "     tira a foto e o vídeo no aparelho) e a identificação usa a chave\n"
+  + "     do Gemini do próprio usuário (ver apk-layer-extra.js). */"
+  + src.slice(adjEnd + 2);
+const camRule = '\'button[aria-label^="Identificar pela câmera"],button[aria-label^="Identify by camera"]{display:none!important}\' +';
+must(src.includes(camRule), "regra CSS da câmera não encontrada");
+src = src.replace(camRule, "");
+
+// 6) Seção injetada ".lx-ext" (sugestões fora da lista da Web): fora.
+//    A original já tem a sua, nativa, com prévia clicável e bios.
+src = cut(src,
+  "  /* Sugestões fora da lista dentro da ficha (item 4 acima).",
+  "  /* Atualizações do APK (item 5 acima).",
+  "seção .lx-ext");
+
+// 7) Seção injetada "Atualizações" + verificação automática da camada:
+//    fora. A original já tem as duas nativas (ação checkApkUpdate).
+//    Ficam só luIsApk + luHideInstall, extraídos da própria camada.
+function extractFn(name) {
+  const m = src.match(new RegExp("    function " + name + "\\(\\) \\{[\\s\\S]*?\\n    \\}\n"));
+  must(m, "função não encontrada: " + name);
+  return m[0];
+}
+const luIsApk = extractFn("luIsApk");
+const luHideInstall = extractFn("luHideInstall");
+must(luIsApk.includes("__LUMIERE_APK__"), "luIsApk extraído incompleto");
+must(luHideInstall.includes("Instalar o app"), "luHideInstall extraído incompleto");
+src = cut(src,
+  "  /* Atualizações do APK (item 5 acima).",
+  "  loadDb();",
+  "seção Atualizações injetada");
+src = src.replace("  loadDb();",
+  "  /* APK: \"Adicionar à tela de início\" não faz sentido aqui — o app já\n"
+  + "     está instalado. Some a seção \"Instalar o app\" dos Ajustes, os\n"
+  + "     botões de instalar e o banner da tela inicial. A seção\n"
+  + "     \"Atualizações\" e a verificação automática já existem nativas na\n"
+  + "     Lumière original (o app chama a ação checkApkUpdate, portada do\n"
+  + "     servidor em apk-layer-extra.js), então nada é injetado aqui. */\n"
+  + "  try {\n"
+  + luIsApk
+  + luHideInstall
+  + "    function luScan() { if (luIsApk()) luHideInstall(); }\n"
+  + "    setInterval(function () { try { luScan(); } catch (e) { /* os Ajustes seguem sem esconder a instalação */ } }, 700);\n"
+  + "  } catch (e) { /* sem o acréscimo, o app segue como está */ }\n"
+  + "\n"
+  + "  loadDb();");
+
+// 8) Acréscimos nativos do APK entram antes do fechamento do IIFE.
+must(src.trimEnd().endsWith("})();"), "fechamento do IIFE não encontrado");
+src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
+
+// Checagens finais: nada só-da-Web pode sobreviver.
+["lx-ext", "lu-updates", "luFetchLatest", "luAutoCheck", "lumiere-web-db-v1",
+  "precisa da versão com servidor", "não está ligado nesta versão",
+  "Identificar pela câmera\"]{display:none", "Nesta versão web"].forEach(function (bad) {
+  must(!src.includes(bad), "resíduo só-da-Web sobreviveu: " + bad);
+});
+["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
+  "identifyFromFrames", "extractTitlesFromFile", "syncDriveBackup", "unlinkDrive",
+  "luHideInstall", "getExternalSuggestions"].forEach(function (good) {
+  must(src.includes(good), "faltou na camada do APK: " + good);
+});
+
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
+fs.writeFileSync(outPath, src);
+console.log("wrote", path.relative(root, outPath), src.length + " bytes");

@@ -2,8 +2,13 @@
 node_modules/
 # (package-lock.json FICA versionado: o CI usa `npm ci` com ele.)
 
-# Build web gerado (recriado por scripts/sync-www.sh)
-www/
+# www/: o dist da Lumière ORIGINAL vai versionado, porque ele NÃO pode
+# ser refeito no GitHub Actions (o build do app vive só nesta máquina).
+# Só ficam fora os arquivos gerados no CI/local a partir dele:
+# a camada local (scripts/build-apk-layer.js) e as bibliotecas de
+# leitura de arquivos (scripts/build-vendor.js).
+www/assets/lumiere-local-apk.js
+www/assets/vendor/
 
 # Build Android
 android/app/build/

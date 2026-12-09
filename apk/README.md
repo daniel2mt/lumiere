@@ -10,11 +10,12 @@ baixa e instala direto da página da release:
 > **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
 > (versão atual; para a mais recente: https://github.com/daniel2mt/lumiere/releases/latest)
 
-## Arquitetura
+## Arquitetura — 1:1 com a Lumière original
 
 ```
-web/            build estático da Lumière Web (index.html + assets/)
-  └─> apk/scripts/sync-www.sh ── copia para ──> apk/www/
+Lumière original (client/dist) ── cópia ──> apk/www/
+  + camada local do APK (transporte + recursos nativos)
+  + bibliotecas locais (PDF / CBZ / CBR)
         └─> npx cap sync android ──> android/app/src/main/assets/public/
               └─> Gradle build ──> app-release-signed.apk
 ```
@@ -24,37 +25,61 @@ O app original da Lumière é fullstack: React + servidor Bun + SQLite
 executa Node/Bun embutido, e o app precisa funcionar offline, sem depender
 de um servidor ligado.
 
-Por isso o APK usa o **build estático já provado na Lumière Web**
-(`web/index.html` + `assets/`): a camada local (`lumiere-local-v18.js`)
-responde no próprio navegador/WebView às mesmas chamadas que antes iam
-para o servidor (catálogo, coleções, ajustes e buscas) e guarda os dados
-no aparelho. Nada do app foi reescrito: é o mesmo Lumière 1.0, empacotado
-para rodar offline dentro do WebView do Capacitor.
+Por isso o APK usa o **build da Lumière original, 1:1** (`client/dist`,
+nunca a Web): o mesmo app, com as sugestões fora da lista clicáveis, a
+prévia com diretor/ator/atriz clicáveis e bios, o "Buscar atualização" e
+todo o resto. A única diferença é o transporte: uma camada local
+(`www/assets/lumiere-local-apk.js`, gerada por
+`scripts/build-apk-layer.js` a partir da camada de transporte da Web +
+`scripts/apk-layer-extra.js`) responde no próprio WebView às mesmas
+chamadas que antes iam para o servidor (catálogo, coleções, ajustes e
+buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 
 - `capacitor.config.ts` — appId `app.lumiere.daniel`, nome `Lumière`,
   `webDir: www`, scheme Android `https`, plugin Camera.
 - `version.json` — versão atual: **1.0.0** (versionCode 1), tag
   `lumiere-apk-v1.0.0`. Para uma nova versão, edite este arquivo; o
   workflow lê a tag daqui.
+- `www/` — o dist original vai **versionado** (ele não pode ser refeito
+  no GitHub Actions). Só a camada local e os vendors são gerados no CI
+  (`node scripts/build-apk-layer.js` + `node scripts/build-vendor.js`).
 - `android/` — projeto Android nativo gerado por `npx cap add android`
   (Capacitor 8.6.3, Android Gradle Plugin 8.13.0, Gradle 8.14.3 via
   wrapper, JDK 17, compile/targetSdk 36, minSdk 24 — Android 7.0+).
+  O manifesto recebe a permissão de câmera e o retorno do OAuth do
+  Drive via `scripts/apply-android-manifest.sh` (o `android/` não é
+  versionado e nasce sem os dois).
 
-### O que o APK NÃO faz (dependia do servidor)
+### Buracos do servidor, preenchidos com recursos nativos
 
-Honestamente, sem solução inventada — estas funções da Lumière original
-não existem no APK e ficam para a versão com servidor/APK futuro:
+A Lumière original precisava do servidor para três coisas. No APK elas
+existem de novo, sem servidor, com recursos do próprio aparelho:
 
-| Função | Motivo |
+| Função na original | No APK (nativo) |
 |---|---|
-| Identificação de filme por foto/vídeo (IA) | Chamava um serviço de IA no servidor |
-| Leitura de PDF / CBR / CBZ para extrair títulos | Processamento de arquivos no servidor |
-| Backup automático no Google Drive | Integração de servidor com a API do Drive |
+| Identificação de filme por foto/vídeo (IA do servidor) | Chamada direta do aparelho à API do Google Gemini, com a **chave gratuita do próprio usuário** (Google AI Studio), guardada só no aparelho em Ajustes → "Identificação por foto e vídeo (APK)". Sem ela, o app avisa — não finge que identificou. A câmera tira a foto/vídeo no aparelho e as imagens são apagadas depois da busca, como na original. |
+| Leitura de PDF / CBR / CBZ / EPUB para extrair títulos | Bibliotecas locais dentro do APK: pdf.js (PDF), JSZip (CBZ/EPUB) e unrar-js enrolado (CBR). O texto é classificado em filme/série/anime e as páginas em imagem passam por OCR — com a mesma chave do Gemini; sem ela, vale a leitura das linhas "Nome (ano)". O arquivo nunca é guardado: só os títulos entram. |
+| Backup automático no Google Drive | OAuth PKCE + API REST do Drive direto do aparelho, com o **ID de cliente OAuth do próprio usuário** (Google Cloud, tipo Android, pacote `app.lumiere.daniel`), guardado só no aparelho em Ajustes → "Google Drive (APK)". Sobe `catalogo.txt`, `backup-completo.json` e `info.txt` para a pasta "Lumiere Backup", no horário escolhido, como na original. Sem ele, o backup continua saindo pelo compartilhar do aparelho. |
 
 O que **funciona** no APK: todo o catálogo, listas, coleções, buscas,
-filtros, notas, avaliações, backup local em TXT e o botão de câmera —
-a câmera funciona pela captura nativa do WebView/Capacitor (foto tirada
-na hora, sem identificação por IA).
+filtros, notas, avaliações, backup local em TXT e JSON, backup no Drive,
+câmera com identificação, leitura de arquivos e as sugestões fora da
+lista da original.
+
+### Para ativar os recursos nativos (só o usuário, no aparelho)
+
+Nada disso vai para o GitHub ou para o chat — igual ao modelo da chave
+do TMDB, cada chave fica só no aparelho de quem usa:
+
+1. **Chave do Google Gemini** (gratuita, Google AI Studio) → colar em
+   Ajustes → "Identificação por foto e vídeo (APK)". Ativa a
+   identificação por foto/vídeo e a classificação/OCR dos arquivos.
+2. **ID de cliente OAuth do Google Cloud** (tipo Android, pacote
+   `app.lumiere.daniel`, com a API do Drive ativada no projeto) → colar
+   em Ajustes → "Google Drive (APK)". Ativa o backup automático no Drive.
+
+Sem as duas, o app funciona normalmente — só esses dois recursos pedem
+a configuração.
 
 ## Gerar o APK (na nuvem, via GitHub Actions)
 
@@ -65,10 +90,13 @@ Nada é compilado nesta máquina: o build roda no GitHub Actions.
    `.github/workflows/build-apk.yml` (raiz do repositório).
 2. Um push na `main` que toque em `apk/**` ou `web/**` — ou um disparo
    manual em Actions > "Build APK Lumière" > Run workflow — inicia o build.
-3. O workflow: instala Node 20, roda `npm ci` em `apk/`, sincroniza
-   `www/` com `scripts/sync-www.sh`, roda `npx cap add android` +
-   `npx cap sync android`, aplica os ícones com
-   `scripts/apply-icons.sh`, compila o APK release com Gradle
+3. O workflow: instala Node 20, roda `npm ci` em `apk/`, gera a camada
+   local e os vendors (`node scripts/build-apk-layer.js` +
+   `node scripts/build-vendor.js`) e roda os testes da camada
+   (`node scripts/test-apk-layer.js`), roda `npx cap add android` +
+   `npx cap sync android`, aplica o manifesto
+   (`scripts/apply-android-manifest.sh`) e os ícones
+   (`scripts/apply-icons.sh`), compila o APK release com Gradle
    (setup-gradle 8.14.3, sem wrapper no repo), assina
    com `zipalign` + `apksigner` e cria a **GitHub Release com a tag de
    `version.json`** (ex.: `lumiere-apk-v1.0.0`) **com o APK anexado**.
@@ -132,14 +160,18 @@ instalada. Se houver versão maior, o app mostra o aviso e abre a página
 da release no navegador para baixar o APK — a instalação continua sendo
 manual, pelo arquivo baixado. (O endereço consultado é a API pública de
 releases do GitHub, `api.github.com/repos/daniel2mt/lumiere/releases`.)
+A verificação automática ao abrir o app (no máximo 1x por dia, só com
+internet, silenciosa sem novidade) é a da própria Lumière original.
 
 ## Desenvolvimento local
 
 ```bash
 cd apk
 npm install            # instala as dependências (gera package-lock.json)
-bash scripts/sync-www.sh   # copia web/ -> www/ e marca o build como APK
+bash scripts/sync-www.sh   # copia o dist original -> www/ e gera camada + vendors
+node scripts/test-apk-layer.js  # testes da camada (sem navegador)
 npx cap sync android       # copia www/ para o projeto Android
+bash scripts/apply-android-manifest.sh  # câmera + retorno OAuth no manifesto
 ```
 
 Pré-requisitos locais: Node 20+. O build Gradle completo exige JDK 17

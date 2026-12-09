@@ -32,18 +32,31 @@ arquivo `.apk` anexado. Não é Play Store.
 
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
-  gerado na nuvem pelo GitHub Actions.
+  gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,
+  não com a Web.
 - Ícones do Daniel (512 px e adaptativos) aplicados ao APK.
-- Câmera nativa via Capacitor (foto tirada na hora; a identificação
-  por foto/vídeo via IA continua dependendo de servidor e fica para depois).
+- Câmera nativa no aparelho (foto e vídeo), com identificação do título
+  por IA direto do aparelho, usando a chave gratuita do Google Gemini do
+  próprio usuário (Ajustes → "Identificação por foto e vídeo (APK)").
+- Leitura de arquivos no aparelho: TXT, PDF, CBZ, CBR e EPUB, com
+  classificação em filme/série/anime e OCR das páginas em imagem (com a
+  chave do Gemini; sem ela, leitura das linhas "Nome (ano)").
+- Backup automático no Google Drive direto do aparelho (OAuth PKCE + API
+  do Drive, com o ID de cliente OAuth do próprio usuário), para a pasta
+  "Lumiere Backup", no horário escolhido.
 
 ### Alterações
-- O app roda com a camada local da Lumière Web (dados no aparelho,
-  sem servidor Bun/SQLite dentro do APK).
-- "Buscar atualização" em Ajustes e verificação automática ao abrir o
-  app (no máximo 1x por dia) consultam as releases do GitHub.
+- A base do APK passou a ser o dist da Lumière original (1:1): as
+  sugestões fora da lista são as da original — prévia clicável,
+  diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
+  que foi removida.
+- "Buscar atualização" em Ajustes e a verificação automática ao abrir o
+  app (no máximo 1x por dia) são as da própria original e consultam as
+  releases do GitHub.
 - A opção "Adicionar à tela de início" foi removida do APK, pois ele
   já está instalado.
+- O dist original vai versionado em `apk/www/` (não pode ser refeito no
+  GitHub Actions); a camada local e as bibliotecas são geradas no CI.
 
 ### Bugs corrigidos
 - Nenhum nesta versão (primeira versão do APK).

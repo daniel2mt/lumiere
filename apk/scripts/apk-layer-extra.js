@@ -1,0 +1,604 @@
+  /* =====================================================================
+     APK — acréscimos nativos (só existem no APK, nunca na Web)
+     ---------------------------------------------------------------------
+     Fonte: a Lumière original (server/src/actions.ts + client/dist).
+     - checkApkUpdate e fillMissingSynopses: portadas do servidor, com
+       a mesma lógica e os mesmos formatos de resposta.
+     - identifyFromPhoto / identifyFromFrames: a identificação por IA
+       do servidor (ctx.inference) vira uma chamada direta do aparelho
+       à API do Google Gemini, com a chave do próprio usuário — o
+       mesmo modelo da chave do TMDB: a chave fica só no aparelho, em
+       Ajustes → "Identificação por foto e vídeo (APK)", e sem ela o
+       app avisa em vez de fingir que identificou.
+     - extractTitlesFromFile: TXT, PDF (pdf.js), CBZ/EPUB (JSZip) e
+       CBR (unrar-js) lidos no próprio aparelho, sem servidor; a
+       classificação das obras e o OCR das páginas em imagem usam a
+       mesma chave do Gemini; sem ela, vale a leitura de linhas.
+     - Google Drive: OAuth PKCE + API REST do Drive direto do
+       aparelho, com o ID do cliente OAuth do próprio usuário (Ajustes
+       → "Google Drive (APK)"); backup automático no horário escolhido.
+     Nada disto toca no código do app: são só actions e um cartão a
+     mais nos Ajustes, desenhados por esta camada.
+     ===================================================================== */
+
+  /* ---- armazenamento só do APK (chaves e tokens, fora do settings) ---- */
+  var LX_APK_STORE_KEY = "lumiere-apk-v1";
+  function lxApkStore() {
+    try { var raw = window.localStorage.getItem(LX_APK_STORE_KEY); var o = raw ? JSON.parse(raw) : {}; return isRecord(o) ? o : {}; } catch (e) { return {}; }
+  }
+  function lxApkSet(k, v) { try { var o = lxApkStore(); if (v === null || v === undefined) delete o[k]; else o[k] = v; window.localStorage.setItem(LX_APK_STORE_KEY, JSON.stringify(o)); } catch (e) { /* sem guardar, o recurso pede a chave de novo */ } }
+  function lxApkGet(k) { return lxApkStore()[k]; }
+
+  /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
+  function lxCompareVersions(a, b) {
+    var pa = String(a).split(".").map(function (n) { return Number(n) || 0; });
+    var pb = String(b).split(".").map(function (n) { return Number(n) || 0; });
+    var len = Math.max(pa.length, pb.length);
+    for (var i = 0; i < len; i++) { var d = (pa[i] || 0) - (pb[i] || 0); if (d !== 0) return d; }
+    return 0;
+  }
+  ACTIONS.checkApkUpdate = function () {
+    var base = { ok: false, currentVersion: APP_VERSION, latestVersion: null, updateAvailable: false, downloadUrl: null, releaseUrl: null };
+    return fetchJsonRetry("https://api.github.com/repos/daniel2mt/lumiere/releases?per_page=50", 9000, 2).then(function (raw) {
+      if (!Array.isArray(raw)) return base;
+      var best = null;
+      raw.forEach(function (rel) {
+        if (!rel || rel.draft === true) return;
+        var m = /^lumiere-apk-v(\d+(?:\.\d+)*)$/.exec(String(rel.tag_name || ""));
+        if (!m || !m[1]) return;
+        var version = m[1];
+        if (best && lxCompareVersions(version, best.version) <= 0) return;
+        var downloadUrl = null;
+        var assets = Array.isArray(rel.assets) ? rel.assets : [];
+        for (var i = 0; i < assets.length; i++) {
+          var nm = String(assets[i].name || "").toLowerCase();
+          if (/\.apk$/.test(nm) && assets[i].browser_download_url) { downloadUrl = assets[i].browser_download_url; break; }
+        }
+        var releaseUrl = typeof rel.html_url === "string" ? rel.html_url : null;
+        best = { version: version, downloadUrl: downloadUrl || releaseUrl, releaseUrl: releaseUrl };
+      });
+      if (!best) return { ok: true, currentVersion: APP_VERSION, latestVersion: null, updateAvailable: false, downloadUrl: null, releaseUrl: null };
+      return { ok: true, currentVersion: APP_VERSION, latestVersion: best.version, updateAvailable: lxCompareVersions(best.version, APP_VERSION) > 0, downloadUrl: best.downloadUrl, releaseUrl: best.releaseUrl };
+    }).catch(function () { return base; });
+  };
+
+  /* ---- fillMissingSynopses (portado do servidor, marcadores synoff:) ---- */
+  ACTIONS.fillMissingSynopses = function () {
+    var d = loadDb();
+    var pending = [];
+    for (var i = 0; i < d.items.length && pending.length < 3; i++) {
+      var it = d.items[i];
+      var raw = kvGet("synoff:" + it.id, 3650 * 24 * 60 * 60 * 1000);
+      var settled = false;
+      if (raw !== null) {
+        try {
+          var mark = JSON.parse(raw);
+          if (mark.ok === true) settled = true;
+          else if (typeof mark.at === "number" && Date.now() - mark.at < 30 * 24 * 60 * 60 * 1000) settled = true;
+        } catch (e) { /* marcador ilegível: resolve de novo */ }
+      }
+      if (!settled) pending.push(it);
+    }
+    var filled = 0;
+    var chain = Promise.resolve();
+    pending.forEach(function (item) {
+      chain = chain.then(function () {
+        return fetchPtSynopsis(item.kind, item.imdbId, item.originalTitle || item.title, item.year).then(function (pt) {
+          if (pt) {
+            filled++;
+            item.synopsisPt = pt; saveDb();
+            kvPut("synoff:" + item.id, JSON.stringify({ ok: true, at: Date.now() }));
+          } else {
+            if (item.synopsisPt !== null && item.synopsisPt !== undefined) { item.synopsisPt = null; saveDb(); }
+            kvPut("synoff:" + item.id, JSON.stringify({ ok: false, at: Date.now() }));
+          }
+        }).catch(function () { kvPut("synoff:" + item.id, JSON.stringify({ ok: false, at: Date.now() })); });
+      });
+    });
+    return chain.then(function () { return { filled: filled, tried: pending.length }; });
+  };
+
+  /* ---- Gemini: a IA de identificação, direto do aparelho ---- */
+  function lxGeminiKey() { var k = lxApkGet("geminiApiKey"); return typeof k === "string" && k.trim() ? k.trim() : null; }
+  function lxGeminiGenerate(parts, schemaObj) {
+    var key = lxGeminiKey();
+    if (!key) throw new Error("Para identificar por foto ou vídeo, adicione sua chave gratuita do Google Gemini em Ajustes → Identificação por foto e vídeo (APK).");
+    var body = { contents: [{ parts: parts }], generationConfig: { responseMimeType: "application/json", responseSchema: schemaObj, temperature: 0.2 } };
+    return realFetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + encodeURIComponent(key), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error("O Gemini respondeu com erro (" + r.status + "). Confira a chave em Ajustes → Identificação por foto e vídeo (APK).");
+      return r.json();
+    }).then(function (j) {
+      try {
+        var txt = j.candidates[0].content.parts.map(function (p) { return p.text || ""; }).join("");
+        return JSON.parse(txt);
+      } catch (e) { throw new Error("O Gemini não devolveu palpites legíveis. Tente outra foto."); }
+    });
+  }
+  var LX_GUESS_SCHEMA = { type: "OBJECT", properties: { guesses: { type: "ARRAY", items: { type: "OBJECT", properties: { title: { type: "STRING" }, year: { type: "INTEGER" } }, required: ["title"] } } }, required: ["guesses"] };
+  function lxResolveGuesses(guesses, kind, lang) {
+    var jobs = (guesses || []).slice(0, 3).map(function (g) { return collectSuggestions(g.title, kind, lang).catch(function () { return []; }); });
+    return Promise.all(jobs).then(function (lists) {
+      var out = [], seen = {};
+      lists.forEach(function (list) {
+        (list || []).forEach(function (s) {
+          if (out.length >= 6) return;
+          if (seen[s.sourceKey]) return;
+          seen[s.sourceKey] = true; out.push(s);
+        });
+      });
+      return out;
+    });
+  }
+  ACTIONS.identifyFromPhoto = function (args) {
+    if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") throw new Error("Envie a foto como JPEG ou PNG.");
+    return lxGeminiGenerate([
+      { text: "Observe esta imagem (cena, print ou foto de tela de um filme/série/anime). Quais títulos ela provavelmente mostra? Liste até 3 candidatos, do mais provável ao menos provável, com o ano se souber. Se não houver pista suficiente, liste mesmo assim as possibilidades mais próximas pelo visual." },
+      { inlineData: { mimeType: args.mimeType, data: args.dataBase64 } }
+    ], LX_GUESS_SCHEMA).then(function (found) {
+      var guesses = (found && found.guesses) || [];
+      return lxResolveGuesses(guesses, args.kind, args.lang).then(function (suggestions) { return { guesses: guesses, suggestions: suggestions }; });
+    });
+  };
+  ACTIONS.identifyFromFrames = function (args) {
+    var frames = args.frames || [];
+    for (var i = 0; i < frames.length; i++) {
+      if (frames[i].mimeType !== "image/jpeg" && frames[i].mimeType !== "image/png") throw new Error("Os quadros do vídeo precisam ser JPEG ou PNG.");
+    }
+    var parts = [{ text: "Estes quadros foram amostrados de um vídeo curto de uma cena de filme/série/anime, na ordem. Considerando todos os quadros juntos, quais títulos a cena provavelmente mostra? Liste até 3 candidatos, do mais provável ao menos provável, com o ano se souber." }];
+    frames.slice(0, 5).forEach(function (f) { parts.push({ inlineData: { mimeType: f.mimeType, data: f.dataBase64 } }); });
+    return lxGeminiGenerate(parts, LX_GUESS_SCHEMA).then(function (found) {
+      var guesses = (found && found.guesses) || [];
+      return lxResolveGuesses(guesses, args.kind, args.lang).then(function (suggestions) { return { guesses: guesses, suggestions: suggestions }; });
+    });
+  };
+  /* ---- Leitura de arquivos no aparelho (PDF / CBZ / CBR / EPUB / imagem) ---- */
+  function lxB64ToBytes(b64) {
+    var bin = atob(String(b64).replace(/\s/g, ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function lxLoadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement("script");
+      s.src = src;
+      s.onload = function () { res(); };
+      s.onerror = function () { rej(new Error("load " + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  var lxVendorLoaded = {};
+  function lxEnsureVendor(name, src, test) {
+    if (lxVendorLoaded[name]) return Promise.resolve();
+    if (test()) { lxVendorLoaded[name] = true; return Promise.resolve(); }
+    return lxLoadScript(src).then(function () { lxVendorLoaded[name] = true; });
+  }
+  function lxPdfText(bytes) {
+    return lxEnsureVendor("pdfjs", "./assets/vendor/pdf.js", function () { return !!window.pdfjsLib; }).then(function () {
+      var pdfjs = window.pdfjsLib;
+      pdfjs.GlobalWorkerOptions.workerSrc = "./assets/vendor/pdf.worker.js";
+      return pdfjs.getDocument({ data: bytes }).promise.then(function (pdf) {
+        var pages = [];
+        var chain = Promise.resolve();
+        var n = Math.min(pdf.numPages, 40);
+        for (var p = 1; p <= n; p++) {
+          (function (pg) {
+            chain = chain.then(function () {
+              return pdf.getPage(pg).then(function (page) {
+                return page.getTextContent().then(function (tc) {
+                  var t = "";
+                  tc.items.forEach(function (it) { t += it.str + " "; });
+                  pages.push(t);
+                });
+              });
+            });
+          })(p);
+        }
+        return chain.then(function () { return pages.join("\n"); });
+      });
+    });
+  }
+  function lxZipEntries(bytes) {
+    return lxEnsureVendor("jszip", "./assets/vendor/jszip.min.js", function () { return !!window.JSZip; }).then(function () {
+      return window.JSZip.loadAsync(bytes).then(function (zip) {
+        var texts = [], images = [];
+        Object.keys(zip.files).forEach(function (name) {
+          var e = zip.files[name];
+          if (e.dir) return;
+          var low = name.toLowerCase();
+          if (/\.(txt|md|xhtml|html|xml|opf|ncx)$/.test(low)) texts.push(name);
+          else if (/\.(jpe?g|png|webp)$/.test(low)) images.push(name);
+        });
+        var textChain = Promise.resolve("");
+        texts.slice(0, 20).forEach(function (name) {
+          textChain = textChain.then(function (acc) {
+            return zip.files[name].async("string").then(function (t) { return acc + "\n" + t; }).catch(function () { return acc; });
+          });
+        });
+        return textChain.then(function (text) {
+          var imgChain = Promise.resolve([]);
+          images.slice(0, 3).forEach(function (name) {
+            imgChain = imgChain.then(function (arr) {
+              return zip.files[name].async("base64").then(function (b64) {
+                arr.push({ dataBase64: b64, mimeType: /\.png$/i.test(name) ? "image/png" : "image/jpeg" });
+                return arr;
+              }).catch(function () { return arr; });
+            });
+          });
+          return imgChain.then(function (imgs) { return { text: text, images: imgs }; });
+        });
+      });
+    });
+  }
+  function lxRarEntries(bytes) {
+    return lxEnsureVendor("unrar", "./assets/vendor/unrar.js", function () { return !!window.LxUnrar; }).then(function () {
+      var files = window.LxUnrar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) || [];
+      var text = "", images = [];
+      files.forEach(function (f) {
+        var name = String(f.filename || "");
+        var low = name.toLowerCase();
+        var data = f.fileData;
+        if (!data) return;
+        if (/\.(txt|md|xhtml|html|xml)$/.test(low)) {
+          try { text += "\n" + new TextDecoder("utf-8").decode(data); } catch (e) { /* página sem texto legível */ }
+        } else if (/\.(jpe?g|png)$/.test(low) && images.length < 3) {
+          var u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+          var bin = "";
+          for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+          images.push({ dataBase64: btoa(bin), mimeType: /\.png$/i.test(low) ? "image/png" : "image/jpeg" });
+        }
+      });
+      return { text: text, images: images };
+    });
+  }
+  var LX_TITLES_SCHEMA = { type: "OBJECT", properties: { titles: { type: "ARRAY", items: { type: "OBJECT", properties: { title: { type: "STRING" }, year: { type: "INTEGER" }, kind: { type: "STRING", enum: ["film", "series", "anime"] } }, required: ["title", "kind"] } } }, required: ["titles"] };
+  function lxGeminiTitlesFromText(text) {
+    var chunks = [];
+    for (var i = 0; i < text.length && chunks.length < 3; i += 14000) chunks.push(text.slice(i, i + 14000));
+    var out = [];
+    var chain = Promise.resolve();
+    chunks.forEach(function (chunk) {
+      if (chunk.trim().length < 3) return;
+      chain = chain.then(function () {
+        return lxGeminiGenerate([{ text: "O texto abaixo foi extraído de um arquivo (livro, lista, artigo ou quadrinhos). Liste TODAS as obras audiovisuais (filmes, séries e animes) mencionadas nele, classificando cada uma: \"film\" para filme, \"series\" para série de TV/streaming que não seja anime, \"anime\" para animação japonesa/asiática em estilo anime. Inclua o ano somente quando o texto o mencionar junto da obra. Não invente obras que não estejam no texto.\n\n" + chunk }], LX_TITLES_SCHEMA).then(function (r) {
+          (r.titles || []).forEach(function (t) { out.push({ title: t.title, year: (typeof t.year === "number" ? t.year : null), kind: (t.kind === "series" || t.kind === "anime") ? t.kind : "film" }); });
+        }).catch(function () { /* um trecho falho não perde os outros */ });
+      });
+    });
+    return chain.then(function () { return out; });
+  }
+  function lxGeminiTitlesFromImages(images) {
+    if (!images.length) return Promise.resolve([]);
+    var parts = [{ text: "Estas são páginas de uma publicação (quadrinhos ou livro ilustrado) ou uma imagem com texto. Leia o texto visível nelas (capas, contracapas, balões, créditos, sumários) e liste as obras audiovisuais (filmes, séries e animes) MENCIONADAS nesse texto, classificando cada uma: \"film\", \"series\" ou \"anime\". Inclua o ano somente se ele aparecer. Não invente obras." }];
+    images.forEach(function (im) { parts.push({ inlineData: { mimeType: im.mimeType, data: im.dataBase64 } }); });
+    return lxGeminiGenerate(parts, LX_TITLES_SCHEMA).then(function (r) {
+      return (r.titles || []).map(function (t) { return { title: t.title, year: (typeof t.year === "number" ? t.year : null), kind: (t.kind === "series" || t.kind === "anime") ? t.kind : "film" }; });
+    }).catch(function () { return []; });
+  }
+  function lxLineTitles(text) {
+    var titles = [];
+    text.split(/\r?\n/).forEach(function (line) {
+      line = line.replace(/^[\s\-•*\d.)\]]+/, "").trim();
+      if (!line || line.length > 160) return;
+      var year = null;
+      var m = line.match(/(.*?)[\s\-–—(]*((?:18|19|20)\d{2})\)?\s*$/);
+      if (m) { year = parseInt(m[2], 10); line = m[1].trim(); }
+      if (line) titles.push({ title: line, year: year, kind: "film" });
+    });
+    return titles;
+  }
+  ACTIONS.extractTitlesFromFile = function (args) {
+    var name = String(args.fileName || "");
+    var mime = String(args.mimeType || "");
+    var low = name.toLowerCase();
+    var hasKey = !!lxGeminiKey();
+    function dedupe(list) {
+      var seen = {}, out = [];
+      list.forEach(function (t) {
+        if (!t || !t.title) return;
+        var k = t.kind + ":" + normTitle(t.title);
+        if (seen[k] || out.length >= 40) return;
+        seen[k] = true;
+        out.push({ title: t.title, year: (typeof t.year === "number" ? t.year : null), kind: t.kind });
+      });
+      return out;
+    }
+    function finish(list, note) {
+      if (!list.length && !note) note = "Não encontrei menções a filmes, séries ou animes nesse arquivo.";
+      return { titles: dedupe(list), note: note };
+    }
+    if (mime === "image/jpeg" || mime === "image/png") {
+      if (!hasKey) return { titles: [], note: "Para ler títulos desta imagem, adicione sua chave do Google Gemini em Ajustes → Identificação por foto e vídeo (APK)." };
+      return lxGeminiTitlesFromImages([{ dataBase64: args.dataBase64, mimeType: mime }]).then(function (ts) { return finish(ts, null); });
+    }
+    var bytes;
+    try { bytes = lxB64ToBytes(args.dataBase64); } catch (e) { return { titles: [], note: "Não consegui ler esse arquivo." }; }
+    var isTxt = /text|txt/i.test(mime) || /\.txt$/i.test(name);
+    if (isTxt) {
+      var text = "";
+      try { text = new TextDecoder("utf-8").decode(bytes); } catch (e) { return { titles: [], note: "Não consegui ler esse arquivo." }; }
+      if (hasKey) return lxGeminiTitlesFromText(text).then(function (ts) { return finish(ts.length ? ts : lxLineTitles(text), null); });
+      return finish(lxLineTitles(text), null);
+    }
+    var isPdf = /pdf/i.test(mime) || /\.pdf$/i.test(low);
+    var isZip = /\.cbz$/i.test(low) || /\.epub$/i.test(low) || /zip/i.test(mime);
+    var isRar = /\.cbr$/i.test(low) || /rar/i.test(mime);
+    if (!isPdf && !isZip && !isRar) return { titles: [], note: "Esse tipo de arquivo não é lido aqui. Envie TXT, PDF, CBZ, CBR, EPUB ou uma imagem." };
+    var job;
+    if (isPdf) job = lxPdfText(bytes).then(function (t) { return { text: t, images: [] }; });
+    else if (isZip) job = lxZipEntries(bytes);
+    else job = lxRarEntries(bytes);
+    return job.then(function (res) {
+      var text2 = res.text || "";
+      if (hasKey) {
+        var p1 = text2.trim().length >= 3 ? lxGeminiTitlesFromText(text2) : Promise.resolve([]);
+        var p2 = res.images.length ? lxGeminiTitlesFromImages(res.images) : Promise.resolve([]);
+        return Promise.all([p1, p2]).then(function (rs) { return finish(rs[0].concat(rs[1]), null); });
+      }
+      var note = "Sem a chave do Gemini, li só o texto do arquivo (linhas no formato “Nome (ano)”). Para classificar filmes, séries e animes e ler as páginas em imagem, adicione a chave em Ajustes → Identificação por foto e vídeo (APK).";
+      return finish(lxLineTitles(text2), note);
+    }).catch(function (e) { return { titles: [], note: "Não consegui ler esse arquivo: " + (e && e.message ? e.message : "erro desconhecido") }; });
+  };
+  /* ---- Google Drive direto do aparelho (OAuth PKCE + API REST) ---- */
+  var LX_DRIVE_REDIRECT = "app.lumiere.daniel:/oauth2redirect";
+  var LX_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+  function lxDriveClientId() { var v = lxApkGet("driveClientId"); return typeof v === "string" && v.trim() ? v.trim() : null; }
+  function lxDriveTokens() { var t = lxApkGet("driveTokens"); return isRecord(t) ? t : null; }
+  function lxDriveSetTokens(t) { lxApkSet("driveTokens", t); }
+  function lxRandomString(n) {
+    var c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+    var s = "";
+    var a = new Uint8Array(n);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
+    else for (var i = 0; i < n; i++) a[i] = Math.floor(Math.random() * 256);
+    for (var j = 0; j < n; j++) s += c[a[j] % c.length];
+    return s;
+  }
+  function lxSha256B64Url(str) {
+    if (window.crypto && window.crypto.subtle && window.crypto.subtle.digest) {
+      return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)).then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        var bin = "";
+        for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      });
+    }
+    return Promise.resolve(null);
+  }
+  function lxDriveAuthUrl() {
+    var clientId = lxDriveClientId();
+    if (!clientId) return Promise.resolve(null);
+    var verifier = lxRandomString(64);
+    var state = lxRandomString(24);
+    lxApkSet("drivePkce", { verifier: verifier, state: state });
+    return lxSha256B64Url(verifier).then(function (challenge) {
+      var u = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + encodeURIComponent(clientId)
+        + "&redirect_uri=" + encodeURIComponent(LX_DRIVE_REDIRECT)
+        + "&response_type=code&scope=" + encodeURIComponent(LX_DRIVE_SCOPE)
+        + "&access_type=offline&prompt=consent&state=" + encodeURIComponent(state)
+        + (challenge ? ("&code_challenge=" + encodeURIComponent(challenge) + "&code_challenge_method=S256")
+          : ("&code_challenge=" + encodeURIComponent(verifier) + "&code_challenge_method=plain"));
+      return u;
+    });
+  }
+  function lxDriveTokenExchange(params) {
+    var clientId = lxDriveClientId();
+    var body = new URLSearchParams();
+    Object.keys(params).forEach(function (k) { body.append(k, params[k]); });
+    body.append("client_id", clientId);
+    body.append("redirect_uri", LX_DRIVE_REDIRECT);
+    return realFetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() }).then(function (r) {
+      if (!r.ok) throw new Error("token " + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j.access_token) throw new Error("token");
+      var prev = lxDriveTokens() || {};
+      var tokens = { accessToken: j.access_token, refreshToken: j.refresh_token || prev.refreshToken || null, expiresAt: Date.now() + ((j.expires_in || 3600) * 1000) };
+      lxDriveSetTokens(tokens);
+      return tokens;
+    });
+  }
+  function lxDriveAccessToken() {
+    var t = lxDriveTokens();
+    if (!t || !t.accessToken) return Promise.reject(new Error("no-token"));
+    if (t.expiresAt && Date.now() < t.expiresAt - 60000) return Promise.resolve(t.accessToken);
+    if (!t.refreshToken) return Promise.resolve(t.accessToken);
+    return lxDriveTokenExchange({ grant_type: "refresh_token", refresh_token: t.refreshToken }).then(function (nt) { return nt.accessToken; });
+  }
+  function lxDriveApi(path, opts) {
+    opts = opts || {};
+    return lxDriveAccessToken().then(function (token) {
+      var headers = { Authorization: "Bearer " + token };
+      if (opts.contentType) headers["Content-Type"] = opts.contentType;
+      return realFetch("https://www.googleapis.com" + path, { method: opts.method || "GET", headers: headers, body: opts.body });
+    });
+  }
+  function lxDriveJson(path, opts) {
+    return lxDriveApi(path, opts).then(function (r) { if (!r.ok) throw new Error("drive " + r.status); return r.json(); });
+  }
+  function lxDriveEnsureFolder() {
+    var q = "name='Lumiere Backup' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+    return lxDriveJson("/drive/v3/files?q=" + encodeURIComponent(q) + "&fields=files(id,name)&pageSize=5").then(function (j) {
+      if (j.files && j.files.length) return j.files[0].id;
+      return lxDriveJson("/drive/v3/files", { method: "POST", contentType: "application/json", body: JSON.stringify({ name: "Lumiere Backup", mimeType: "application/vnd.google-apps.folder" }) }).then(function (c) { return c.id; });
+    });
+  }
+  function lxDriveUploadFile(folderId, name, content, mimeType) {
+    var q = "name='" + name.replace(/'/g, "\\'") + "' and '" + folderId + "' in parents and trashed=false";
+    return lxDriveJson("/drive/v3/files?q=" + encodeURIComponent(q) + "&fields=files(id)&pageSize=5").then(function (j) {
+      var existing = j.files && j.files[0] ? j.files[0].id : null;
+      if (existing) {
+        return lxDriveApi("/upload/drive/v3/files/" + existing + "?uploadType=media", { method: "PATCH", contentType: mimeType, body: content }).then(function (r) { if (!r.ok) throw new Error("upload " + r.status); return r.json(); });
+      }
+      var boundary = "lumiere" + Date.now();
+      var meta = JSON.stringify({ name: name, parents: [folderId] });
+      var body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + meta + "\r\n--" + boundary + "\r\nContent-Type: " + mimeType + "\r\n\r\n" + content + "\r\n--" + boundary + "--";
+      return lxDriveApi("/upload/drive/v3/files?uploadType=multipart", { method: "POST", contentType: "multipart/related; boundary=" + boundary, body: body }).then(function (r) { if (!r.ok) throw new Error("upload " + r.status); return r.json(); });
+    });
+  }
+  function lxDriveMarkBackupDone() { var s = loadDb().settings; s.backupLastAt = Date.now(); s.backupDue = false; saveDb(); }
+  function lxDriveHandleRedirect(url) {
+    try {
+      var u = new URL(url);
+      var code = u.searchParams.get("code");
+      var state = u.searchParams.get("state");
+      var err = u.searchParams.get("error");
+      var pkce = lxApkGet("drivePkce") || {};
+      if (err) return;
+      if (!code || !pkce.verifier || (pkce.state && state !== pkce.state)) return;
+      lxDriveTokenExchange({ grant_type: "authorization_code", code: code, code_verifier: pkce.verifier }).then(function () { lxApkSet("drivePkce", null); }).catch(function () { /* o usuário tenta vincular de novo */ });
+    } catch (e) { /* URL fora do fluxo do Drive */ }
+  }
+  window.__lxDriveHandleRedirect = lxDriveHandleRedirect;
+  try {
+    var lxCapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (lxCapApp && lxCapApp.addListener) lxCapApp.addListener("appUrlOpen", function (ev) { if (ev && ev.url) lxDriveHandleRedirect(ev.url); });
+  } catch (e) { /* sem o plugin, o retorno do navegador não é capturado */ }
+  ACTIONS.getDriveStatus = function () {
+    if (!lxDriveClientId()) return { connected: false, connectUrl: null, unavailable: false };
+    if (!lxDriveTokens()) return lxDriveAuthUrl().then(function (url) { return { connected: false, connectUrl: url, unavailable: false }; });
+    return lxDriveJson("/drive/v3/about?fields=user").then(function () {
+      return { connected: true, connectUrl: null, unavailable: false };
+    }).catch(function () {
+      return lxDriveAccessToken().then(function () {
+        return { connected: true, connectUrl: null, unavailable: false };
+      }).catch(function () {
+        return lxDriveAuthUrl().then(function (url) { return { connected: false, connectUrl: url, unavailable: false }; });
+      });
+    });
+  };
+  ACTIONS.syncDriveBackup = function () {
+    if (!lxDriveClientId()) throw new Error("Para usar o Google Drive, configure o ID do cliente OAuth em Ajustes → Google Drive (APK).");
+    var payload = buildBackupPayload();
+    return lxDriveEnsureFolder().then(function (folderId) {
+      return Promise.all([
+        lxDriveUploadFile(folderId, "catalogo.txt", payload.txt, "text/plain"),
+        lxDriveUploadFile(folderId, "backup-completo.json", payload.json, "application/json"),
+        lxDriveUploadFile(folderId, "info.txt", payload.info, "text/plain")
+      ]).then(function () {
+        lxDriveMarkBackupDone();
+        return { ok: true, count: payload.count, message: "Backup sincronizado com o Google Drive: " + payload.count + " títulos na pasta “Lumiere Backup”." };
+      });
+    }).catch(function (e) {
+      return { ok: false, count: payload.count, message: "Não consegui sincronizar com o Google Drive agora. " + (e && e.message ? e.message : "") };
+    });
+  };
+  ACTIONS.unlinkDrive = function () {
+    var t = lxDriveTokens();
+    lxApkSet("driveTokens", null);
+    var done = function () {
+      var s = loadDb().settings;
+      s.backupLocation = ""; s.backupDue = false; saveDb();
+      return { ok: true, disconnectUrl: null, message: "Conta do Google Drive desvinculada." };
+    };
+    if (t && t.accessToken) {
+      return realFetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(t.accessToken), { method: "POST" }).then(done, done);
+    }
+    return done();
+  };
+  ACTIONS.runAutoBackup = function () {
+    var s = loadDb().settings;
+    if (!s || s.backupSchedule !== "time" || !s.backupLocation) return { ran: false, due: false };
+    var now = new Date(Date.now() - (s.tzOffsetMinutes || 0) * 60000);
+    var hh = String(now.getUTCHours()).padStart(2, "0"), mm = String(now.getUTCMinutes()).padStart(2, "0");
+    var last = new Date((s.backupLastAt || 0) - (s.tzOffsetMinutes || 0) * 60000);
+    var sameDay = s.backupLastAt > 0 && last.getUTCFullYear() === now.getUTCFullYear() && last.getUTCMonth() === now.getUTCMonth() && last.getUTCDate() === now.getUTCDate();
+    if (sameDay || (hh + ":" + mm) < (s.backupTime || "21:00")) return { ran: false, due: !!s.backupDue };
+    if (s.backupLocation === "drive") {
+      return ACTIONS.syncDriveBackup().then(function (r) {
+        if (r.ok) return { ran: true, due: false };
+        s.backupDue = true; saveDb(); return { ran: false, due: true };
+      }).catch(function () { s.backupDue = true; saveDb(); return { ran: false, due: true }; });
+    }
+    s.backupDue = true; saveDb();
+    return { ran: false, due: true };
+  };
+
+  /* ---- Cartões só do APK nos Ajustes (chave do Gemini + Drive) ---- */
+  try {
+    var LX_APK_T = {
+      pt: {
+        geminiTitle: "Identificação por foto e vídeo (APK)",
+        geminiText: "A identificação de uma cena por foto ou vídeo usa a sua chave gratuita do Google Gemini (Google AI Studio), direto do aparelho — igual à chave do TMDB. Sem ela, a câmera tira a foto, mas não identifica o título.",
+        geminiPh: "Chave do Google Gemini",
+        driveTitle: "Google Drive (APK)",
+        driveText: "O backup automático no Drive usa o seu ID de cliente OAuth do Google Cloud (tipo Android, pacote app.lumiere.daniel). Sem ele, o backup continua saindo pelo compartilhar do aparelho.",
+        drivePh: "ID do cliente OAuth do Google",
+        save: "Salvar", saved: "Salvo.", connected: "Conta do Google Drive vinculada.", notConnected: "Conta do Google Drive não vinculada."
+      },
+      en: {
+        geminiTitle: "Photo & video identification (APK)",
+        geminiText: "Identifying a scene from a photo or video uses your free Google Gemini key (Google AI Studio), straight from the device — like the TMDB key. Without it, the camera takes the photo but cannot identify the title.",
+        geminiPh: "Google Gemini key",
+        driveTitle: "Google Drive (APK)",
+        driveText: "Automatic Drive backup uses your own Google Cloud OAuth client ID (Android type, package app.lumiere.daniel). Without it, backup still goes through the device share sheet.",
+        drivePh: "Google OAuth client ID",
+        save: "Save", saved: "Saved.", connected: "Google Drive account linked.", notConnected: "Google Drive account not linked."
+      }
+    };
+    function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
+    function lxApkFieldCard(title, text, ph, getVal, onSave) {
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = title;
+      sec.appendChild(h);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = text;
+      sec.appendChild(p);
+      var row = document.createElement("div");
+      row.className = "flex gap-2";
+      var inp = document.createElement("input");
+      inp.type = "password";
+      inp.placeholder = ph;
+      inp.value = getVal() || "";
+      inp.className = "min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm text-[var(--text)] outline-none";
+      row.appendChild(inp);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rounded-full bg-[var(--gold)] px-4 py-2 text-sm font-bold text-[#171205]";
+      btn.textContent = T.save;
+      row.appendChild(btn);
+      sec.appendChild(row);
+      var msg = document.createElement("p");
+      msg.className = "mt-2 text-xs leading-relaxed text-[var(--dim)]";
+      sec.appendChild(msg);
+      btn.addEventListener("click", function () {
+        onSave(inp.value.trim());
+        msg.textContent = T.saved;
+      });
+      return sec;
+    }
+    function lxApkBuildCards() {
+      var T = LX_APK_T[lxApkLang()];
+      var wrap = document.createElement("div");
+      wrap.className = "lx-apk-cards";
+      wrap.appendChild(lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); }));
+      var driveSec = lxApkFieldCard(T.driveTitle, T.driveText, T.drivePh, function () { return lxApkGet("driveClientId") || ""; }, function (v) { lxApkSet("driveClientId", v || null); });
+      var st = document.createElement("p");
+      st.className = "mt-2 text-xs leading-relaxed text-[var(--dim)]";
+      st.textContent = lxDriveTokens() ? T.connected : T.notConnected;
+      driveSec.appendChild(st);
+      wrap.appendChild(driveSec);
+      return wrap;
+    }
+    function lxApkScanSettings() {
+      var heads = document.querySelectorAll("h3");
+      var aboutCard = null;
+      for (var i = 0; i < heads.length; i++) {
+        var t = (heads[i].textContent || "").trim();
+        if ((t === "Sobre" || t === "About") && String(heads[i].className || "").indexOf("font-display") >= 0) { aboutCard = heads[i].parentElement; break; }
+      }
+      if (!aboutCard || !aboutCard.parentElement) return;
+      var parent = aboutCard.parentElement;
+      for (var c = 0; c < parent.children.length; c++) {
+        if (String(parent.children[c].className || "").indexOf("lx-apk-cards") >= 0) return;
+      }
+      parent.insertBefore(lxApkBuildCards(), aboutCard);
+    }
+    setInterval(function () { try { lxApkScanSettings(); } catch (e) { /* os Ajustes seguem sem os cartões */ } }, 700);
+  } catch (e) { /* sem os cartões, o app segue como está */ }
