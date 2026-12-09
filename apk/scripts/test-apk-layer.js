@@ -97,12 +97,17 @@ check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
 // loadDb() do fim do arquivo lê o banco do store e o guarda em memória,
 // então semear depois não apareceria para as ações.
 store.set("lumiere-apk-db-v1", JSON.stringify({
-  v: 1, nextItemId: 3, nextCollId: 1,
+  v: 1, nextItemId: 4, nextCollId: 1,
   items: [{ id: 1, kind: "film", title: "Clube da Luta", originalTitle: "Fight Club", year: 1999, imdbId: "tt0137523", synopsisPt: null, synopsisEn: "An insomniac office worker...", ageRatingBr: null, ageRatingState: null },
     // Item 2 simula o estrago da versão anterior: carimbado "notfound"
     // sem que nenhuma fonte tivesse respondido de verdade.
-    { id: 2, kind: "film", title: "O Senhor dos Anéis: A Sociedade do Anel", originalTitle: "The Lord of the Rings: The Fellowship of the Ring", year: 2001, imdbId: "tt0120737", ageRatingBr: null, ageRatingState: "notfound" }],
-  collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [], kv: {}, settings: { backupLocation: "drive" },
+    { id: 2, kind: "film", title: "O Senhor dos Anéis: A Sociedade do Anel", originalTitle: "The Lord of the Rings: The Fellowship of the Ring", year: 2001, imdbId: "tt0120737", ageRatingBr: null, ageRatingState: "notfound" },
+    // Item 3 simula o selo legado errado: número antigo (12, da edição
+    // de 2002) carimbado por um passe antigo do TMDB, sem marcador
+    // "brsrc:" — o passe novo tem que re-checá-lo e corrigir para 14.
+    { id: 3, kind: "film", title: "O Senhor dos Anéis: A Sociedade do Anel", originalTitle: "The Lord of the Rings: The Fellowship of the Ring", year: 2001, imdbId: "tt0120737", synopsisPt: "Sinopse já resolvida.", synopsisEn: "", ageRatingBr: 12, ageRatingState: "ok" }],
+  collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [],
+  kv: { "synoff:3": { at: Date.now(), data: JSON.stringify({ ok: true, at: Date.now() }) } }, settings: { backupLocation: "drive" },
 }));
 eval(layerSrc); // carrega a camada (IIFE) com o stub acima
 
@@ -287,9 +292,15 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   const fillNoKey = await callAction("fillMissingBrRatings", {});
   const stNoKey = await callAction("getState", {});
   const it1a = stNoKey.data.items.find((i) => i.id === 1);
+  const it3a = stNoKey.data.items.find((i) => i.id === 3);
   check("fillMissingBrRatings sem chave não carimba N/C falso",
     fillNoKey.data && fillNoKey.data.filled === 0 && fillNoKey.data.tried === 2
     && it1a && it1a.ageRatingBr === null && it1a.ageRatingState !== "notfound", fillNoKey);
+  // O selo legado (item 3, 12) foi tentado sem fonte nenhuma: sem
+  // resposta, o número antigo fica como está — nunca se apaga um selo
+  // por falta de rede (rechecked só conta quando uma fonte responde).
+  check("fillMissingBrRatings sem fonte não apaga selo legado",
+    fillNoKey.data && fillNoKey.data.rechecked === 0 && it3a && it3a.ageRatingBr === 12, fillNoKey);
   // O item 2 já vinha carimbado "notfound" da versão anterior; sem
   // chave não há como re-checá-lo, então o carimbo antigo fica até
   // a chave existir — e é re-checado assim que ela existe.
@@ -309,7 +320,45 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("syncTmdb já preenche a classificação BR (edição mais recente)",
     it1b && it1b.ageRatingBr === 16 && it1b.ageRatingState === "ok"
     && it2b && it2b.ageRatingBr === 14 && it2b.ageRatingState === "ok", stRated.data.items);
+  // O selo legado errado (item 3, 12) foi re-checado no mesmo passe e
+  // corrigido para 14 — a edição brasileira mais recente.
+  const it3b = stRated.data.items.find((i) => i.id === 3);
+  check("fillMissingBrRatings re-checa e corrige selo legado",
+    it3b && it3b.ageRatingBr === 14 && it3b.ageRatingState === "ok", stRated.data.items);
   tmdbMock = null;
+
+  // Classificação BR multi-fonte (TMDB + JustWatch ageCertification):
+  // sem chave do TMDB, o JustWatch assume sozinho; concordando, as
+  // duas fontes; discordando, o TMDB vence (edição mais recente).
+  let jwAge = "18";
+  jwMock = (body) => {
+    const q = (body.variables && body.variables.searchTitlesFilter && body.variables.searchTitlesFilter.searchQuery) || "";
+    if (q === "Clube da Luta") return { data: { searchTitles: { edges: [{ node: { id: "tm42409", objectType: "MOVIE",
+      content: { title: "Clube de Combate", fullPath: "/br/filme/clube-da-luta", originalReleaseYear: 1999, ageCertification: jwAge, externalIds: { imdbId: "tt0137523" } },
+      offers: [] } }] } } };
+    return { data: { searchTitles: { edges: [] } } };
+  };
+  const brJwOnly = await callAction("fetchBrRating", { itemId: 1 });
+  check("fetchBrRating sem TMDB usa o JustWatch (fonte registrada)",
+    brJwOnly.data && brJwOnly.data.rating === 18 && brJwOnly.data.source === "justwatch", brJwOnly);
+  tmdbMock = (url) => {
+    if (url.indexOf("/configuration") >= 0) return {};
+    const m = url.match(/\/find\/(tt\d+)/);
+    if (m) return { movie_results: [{ id: m[1] === "tt0137523" ? 550 : 120 }], tv_results: [] };
+    if (url.indexOf("/movie/550") >= 0) return { release_dates: { results: [{ iso_3166_1: "BR", release_dates: [{ certification: "18", release_date: "1999-10-15" }, { certification: "16", release_date: "2020-06-01" }] }] } };
+    if (url.indexOf("/movie/120") >= 0) return { release_dates: { results: [{ iso_3166_1: "BR", release_dates: [{ certification: "12", release_date: "2002-01-01" }, { certification: "14", release_date: "2026-01-15" }] }] } };
+    return {};
+  };
+  jwAge = "16";
+  const brAgree = await callAction("fetchBrRating", { itemId: 1 });
+  check("fetchBrRating com as fontes concordando registra tmdb+justwatch",
+    brAgree.data && brAgree.data.rating === 16 && brAgree.data.source === "tmdb+justwatch", brAgree);
+  jwAge = "18";
+  const brDisagree = await callAction("fetchBrRating", { itemId: 1 });
+  check("fetchBrRating com as fontes discordando: TMDB vence (edição mais recente)",
+    brDisagree.data && brDisagree.data.rating === 16 && brDisagree.data.source === "tmdb", brDisagree);
+  tmdbMock = null;
+  jwMock = null;
 
   // Onde assistir (JustWatch): antes o APK só consultava o TMDB — sem
   // chave sincronizada no APK, ou sem imdbId no título, voltava vazio

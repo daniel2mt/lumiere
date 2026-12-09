@@ -88,6 +88,27 @@ arquivo `.apk` anexado. Não é Play Store.
   400 estiver resolvido.
 
 ### Bugs corrigidos
+- A classificação indicativa brasileira no APK continuava errada: o
+  APK só consultava o TMDB (e só com a chave sincronizada no próprio
+  APK), e selos carimbados por passes antigos nunca eram re-checados
+  — um número errado ficava errado para sempre. Agora a classificação
+  é multi-fonte: TMDB (edição brasileira mais recente, fonte mais
+  confiável) + JustWatch `ageCertification` (sem chave, testado ao
+  vivo: Clube da Luta 16, Laranja Mecânica 16, Toy Story L, Cidade de
+  Deus 16, Dark 16). Concordam: vale o valor; discordam: o TMDB vence
+  (ex.: O Senhor dos Anéis: TMDB 14 no relançamento de 2026,
+  JustWatch 12 da edição de 2002). Só o JustWatch responde: vale ele.
+  Nenhuma responde: sem selo, sem carimbar N/C falso. O passe de
+  preenchimento (até 30 títulos por abertura, e ao sincronizar o TMDB)
+  agora re-checa também os selos legados sem marcador de fonte — um
+  selo antigo errado (ex.: O Senhor dos Anéis 12) é corrigido
+  sozinho; sem resposta das fontes, o selo antigo fica como está. A
+  fonte de cada selo fica registrada (marcador `brsrc:<id>`), e o
+  botão manual "Buscar classificação BR" devolve a fonte junto.
+  Fontes testadas e descartadas: Wikipédia em português (o infobox do
+  filme não traz a classificação), AdoroCinema (bloqueia a leitura
+  fora do navegador), Filmow (desafio do Cloudflare) e OMDb (só traz
+  a classificação dos EUA — mapear uma na outra seria inventar).
 - A parte redonda do ícone do launcher ficou BRANCA no celular do
   Daniel: o arredondamento anterior deixava os cantos do ícone
   transparentes, e o launcher preenche transparência com branco; além

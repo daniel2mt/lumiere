@@ -2761,8 +2761,12 @@
      identificado, volta null e nada é gravado em cache, para tentar de
      novo na próxima abertura. */
   var JW_GRAPHQL_URL = "https://apis.justwatch.com/graphql";
-  var JW_SEARCH_QUERY = "query GetSearchTitles($country: Country!, $language: Language!, $first: Int!, $source: String!, $searchTitlesFilter: TitleFilter!) { searchTitles(country: $country, language: $language, first: $first, source: $source, filter: $searchTitlesFilter) { edges { node { id objectType content(country: $country, language: $language) { title fullPath originalReleaseYear externalIds { imdbId } } offers(country: $country, platform: WEB) { monetizationType package { packageId clearName } } } } } }";
-  function jwWatchProviders(item) {
+  var JW_SEARCH_QUERY = "query GetSearchTitles($country: Country!, $language: Language!, $first: Int!, $source: String!, $searchTitlesFilter: TitleFilter!) { searchTitles(country: $country, language: $language, first: $first, source: $source, filter: $searchTitlesFilter) { edges { node { id objectType content(country: $country, language: $language) { title fullPath originalReleaseYear ageCertification externalIds { imdbId } } offers(country: $country, platform: WEB) { monetizationType package { packageId clearName } } } } } }";
+  /* Busca o título no JustWatch e devolve o nó identificado (ou null):
+     a busca e a conferência de identidade (imdbId, ou ano + título
+     parecido) são as mesmas para "onde assistir" e para a
+     classificação — o que muda é só o campo lido do nó. */
+  function jwFindTitle(item) {
     var queries = [];
     [item.title, item.originalTitle].forEach(function (t) { if (t && queries.indexOf(t) < 0) queries.push(t); });
     if (!queries.length) return Promise.resolve(null);
@@ -2803,34 +2807,55 @@
             else if (!item.year && bestScore >= 5) identified = true;
           }
           if (!identified) return tryQuery(idx + 1);
-          var lists = { subscription: [], free: [], rent: [], buy: [] };
-          var map = { FLATRATE: "subscription", FREE: "free", RENT: "rent", BUY: "buy" };
-          (best.offers || []).forEach(function (o) {
-            var list = map[o && o.monetizationType];
-            var name = o && o.package && o.package.clearName;
-            if (list && name && lists[list].indexOf(name) < 0) lists[list].push(name);
-          });
-          /* "Netflix Standard with Ads" e "Amazon Prime Video with
-             Ads" são o mesmo serviço com anúncio: se o plano sem
-             anúncio já está na lista, a variante só polui. */
-          Object.keys(lists).forEach(function (k) {
-            lists[k] = lists[k].filter(function (name) {
-              if (name.indexOf(" with Ads") < 0) return true;
-              for (var i = 0; i < lists[k].length; i++) {
-                var other = lists[k][i];
-                if (other !== name && name.indexOf(other) === 0) return false;
-              }
-              return true;
-            });
-          });
-          var bc2 = best.content || {};
-          return { subscription: lists.subscription, free: lists.free, rent: lists.rent, buy: lists.buy,
-            sourceUrl: bc2.fullPath ? "https://www.justwatch.com" + bc2.fullPath : null,
-            fetchedAt: Date.now(), found: !!(lists.subscription.length || lists.free.length || lists.rent.length || lists.buy.length) };
+          return best;
         })
         .catch(function () { return tryQuery(idx + 1); });
     }
     return tryQuery(0);
+  }
+  function jwWatchProviders(item) {
+    return jwFindTitle(item).then(function (best) {
+      if (!best) return null;
+      var lists = { subscription: [], free: [], rent: [], buy: [] };
+      var map = { FLATRATE: "subscription", FREE: "free", RENT: "rent", BUY: "buy" };
+      (best.offers || []).forEach(function (o) {
+        var list = map[o && o.monetizationType];
+        var name = o && o.package && o.package.clearName;
+        if (list && name && lists[list].indexOf(name) < 0) lists[list].push(name);
+      });
+      /* "Netflix Standard with Ads" e "Amazon Prime Video with
+         Ads" são o mesmo serviço com anúncio: se o plano sem
+         anúncio já está na lista, a variante só polui. */
+      Object.keys(lists).forEach(function (k) {
+        lists[k] = lists[k].filter(function (name) {
+          if (name.indexOf(" with Ads") < 0) return true;
+          for (var i = 0; i < lists[k].length; i++) {
+            var other = lists[k][i];
+            if (other !== name && name.indexOf(other) === 0) return false;
+          }
+          return true;
+        });
+      });
+      var bc2 = best.content || {};
+      return { subscription: lists.subscription, free: lists.free, rent: lists.rent, buy: lists.buy,
+        sourceUrl: bc2.fullPath ? "https://www.justwatch.com" + bc2.fullPath : null,
+        fetchedAt: Date.now(), found: !!(lists.subscription.length || lists.free.length || lists.rent.length || lists.buy.length) };
+    });
+  }
+  /* Classificação brasileira pelo JustWatch (sem chave): o mesmo nó
+     identificado acima traz ageCertification no Brasil — testado ao
+     vivo: Clube da Luta 16, Laranja Mecânica 16, Toy Story L, Cidade
+     de Deus 16, Dark 16. É o segundo canal do multi-fonte: cobre quem
+     não sincronizou o TMDB e os títulos que o TMDB não tem no Brasil.
+     Não é perfeito sozinho (O Senhor dos Anéis volta 12, da edição
+     de 2002, e A Chegada volta 10) — por isso, quando as fontes
+     discordam, o TMDB vence pela regra da edição brasileira mais
+     recente. Sem título identificado, volta null e nada é inventado. */
+  function jwBrRating(item) {
+    return jwFindTitle(item).then(function (best) {
+      if (!best) return null;
+      return mapBrCert((best.content || {}).ageCertification);
+    }).catch(function () { return null; });
   }
   ACTIONS.getWatchProviders = function (args) {
     var item = findItem(args.itemId);
@@ -2869,34 +2894,106 @@
   };
 
   /* ---------------- actions: classificação BR e preenchimentos ---------------- */
+  /* Classificação brasileira multi-fonte (só no APK — a original tem a
+     pesquisa profunda do servidor, e a Web só tem o TMDB):
+     - Canal 1, TMDB (só com chave): certificação BR da edição
+       brasileira mais recente — é a fonte mais confiável e vence
+       quando as fontes discordam (ex.: O Senhor dos Anéis: TMDB 14
+       no relançamento de 2026, JustWatch 12 da edição de 2002).
+     - Canal 2, JustWatch ageCertification (sem chave): cobre quem não
+       sincronizou o TMDB e os títulos que o TMDB não tem no Brasil.
+     - Concordam: vale o valor, fonte "tmdb+justwatch". Só um responde:
+       vale ele, com a fonte registrada. Nenhum responde: null, sem
+       carimbar N/C falso — sem selo é sem selo, honesto.
+     Outras fontes foram testadas e descartadas: a Wikipédia em
+     português não traz a classificação no infobox do filme; o
+     AdoroCinema bloqueia a leitura fora do navegador; o Filmow
+     devolve desafio do Cloudflare; o OMDb só traz a classificação
+     dos EUA, que não é a brasileira — mapear uma na outra seria
+     inventar. A fonte de cada selo fica registrada no marcador
+     "brsrc:<id>" (kv), para o passe de preenchimento saber o que já
+     foi conferido pelas duas fontes e o que ainda é legado. */
+  function lxBrSource(item) {
+    try {
+      var raw = kvGet("brsrc:" + item.id, 3650 * 24 * 60 * 60 * 1000);
+      if (!raw) return null;
+      var m = JSON.parse(raw);
+      return (m && typeof m.source === "string") ? m : null;
+    } catch (e) { return null; }
+  }
+  function lxBrMark(item, rating, source) {
+    try { kvPut("brsrc:" + item.id, JSON.stringify({ rating: rating, source: source, at: Date.now() })); } catch (e) { /* sem o marcador, o selo segue válido */ }
+  }
+  function multiBrRating(item) {
+    return Promise.all([
+      tmdbBrRating(item).catch(function () { return null; }),
+      jwBrRating(item).catch(function () { return null; })
+    ]).then(function (vals) {
+      var t = vals[0], j = vals[1];
+      if (t !== null && j !== null) {
+        if (t === j) return { rating: t, source: "tmdb+justwatch" };
+        return { rating: t, source: "tmdb" };
+      }
+      if (t !== null) return { rating: t, source: "tmdb" };
+      if (j !== null) return { rating: j, source: "justwatch" };
+      return null;
+    });
+  }
   ACTIONS.fetchBrRating = function (args) {
     var item = findItem(args.itemId);
     if (!item) throw new Error("Título não encontrado.");
-    return tmdbBrRating(item).then(function (rating) {
-      if (rating !== null) { item.ageRatingBr = rating; item.ageRatingState = "ok"; saveDb(); return { rating: rating, state: "ok" }; }
+    return multiBrRating(item).then(function (found) {
+      if (found !== null) {
+        item.ageRatingBr = found.rating; item.ageRatingState = "ok";
+        lxBrMark(item, found.rating, found.source);
+        saveDb();
+        return { rating: found.rating, state: "ok", source: found.source };
+      }
       item.ageRatingState = "notfound"; saveDb();
-      return { rating: null, state: "notfound" };
+      return { rating: null, state: "notfound", source: null };
     });
   };
   ACTIONS.fillMissingBrRatings = function () {
-    /* Passe rápido pelo TMDB (barato, determinístico, sem adivinhar),
-       como na original: até 30 títulos sem classificação por
-       abertura, incluindo os carimbados "unreleased"/"notfound" —
-       um erro desses não pode ficar para sempre. Sem o TMDB, nada
-       muda aqui: a pesquisa profunda da original precisava do
-       servidor (busca na web + extração por IA), e na web ela não
-       existe — esse pedaço continua sendo um buraco conhecido. */
-    var missing = loadDb().items.filter(function (r) { return r.ageRatingBr === null; }).slice(0, 30);
-    var filled = 0;
+    /* Passe multi-fonte, até 30 títulos por abertura:
+       - primeiro os sem classificação (ageRatingBr null), incluindo
+         os carimbados "unreleased"/"notfound" — um erro desses não
+         pode ficar para sempre;
+       - depois, com o orçamento que sobrar, os selos legados: títulos
+         que já têm um número mas nunca foram conferidos pelas duas
+         fontes (sem marcador "brsrc:"). É o caso do Daniel: selos
+         carimbados por passes antigos do TMDB (ex.: O Senhor dos
+         Anéis 12, da primeira edição) ficam errados para sempre se
+         ninguém os re-checar. O re-cheque só troca o número quando o
+         multi-fonte responde com um valor; sem resposta, o selo
+         antigo fica como está — nunca se apaga um selo por falta de
+         rede. Sem chave do TMDB, o JustWatch assume sozinho. */
+    var all = loadDb().items;
+    var missing = all.filter(function (r) { return r.ageRatingBr === null; }).slice(0, 30);
+    var budget = 30 - missing.length;
+    var legacy = budget > 0 ? all.filter(function (r) {
+      return r.ageRatingBr !== null && !lxBrSource(r);
+    }).slice(0, budget) : [];
+    var filled = 0, rechecked = 0;
     var chain = Promise.resolve();
     missing.forEach(function (item) {
       chain = chain.then(function () {
-        return tmdbBrRating(item).then(function (rating) {
-          if (rating !== null) { item.ageRatingBr = rating; item.ageRatingState = "ok"; filled++; }
+        return multiBrRating(item).then(function (found) {
+          if (found !== null) { item.ageRatingBr = found.rating; item.ageRatingState = "ok"; lxBrMark(item, found.rating, found.source); filled++; }
         });
       });
     });
-    return chain.then(function () { saveDb(); return { filled: filled, tried: missing.length }; });
+    legacy.forEach(function (item) {
+      chain = chain.then(function () {
+        return multiBrRating(item).then(function (found) {
+          if (found === null) return;
+          rechecked++;
+          if (found.rating !== item.ageRatingBr) { item.ageRatingBr = found.rating; filled++; }
+          item.ageRatingState = "ok";
+          lxBrMark(item, found.rating, found.source);
+        });
+      });
+    });
+    return chain.then(function () { saveDb(); return { filled: filled, tried: missing.length, rechecked: rechecked }; });
   };
   ACTIONS.fillMissingCountries = function () {
     var missing = loadDb().items.filter(function (r) { return r.imdbId && (!r.countries || !r.countries.length); }).slice(0, 15);
