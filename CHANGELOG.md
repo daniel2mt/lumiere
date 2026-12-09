@@ -100,6 +100,15 @@ arquivo `.apk` anexado. Não é Play Store.
   pré-instalados, e o script assumia um dos dois. Agora o script
   instala o Pillow via pip na hora quando não há `convert`, e aborta
   com erro claro se a instalação falhar.
+- Builds 16 e 17 falhavam no passo "Copiar ícones de boas-vindas para
+  www/assets" em menos de 1 s, sem faltar ícone nenhum: o rebase tinha
+  deixado o bundle antigo `index-nmazj602.js` parado em `apk/www/assets/`
+  (o push de snapshot não apaga arquivos), e com dois `index-*.js` o
+  `grep -o` prefixava `www/assets/index-XXX.js:` a cada nome, então o
+  teste procurava um arquivo inexistente. O bundle antigo foi removido
+  do repositório (o `index.html` só usa `index-hsyp3hfm.js`) e o passo
+  do workflow passou a usar `grep -h`, para um bundle parado nunca
+  mais quebrar o build.
 - Primeiro build no GitHub Actions falhava no passo "Gerar camada local
   do APK + vendors" (`ENOENT` em `lumiere-local-v19.js`): o script
   procurava a camada em `~/workspace/ts-spaces/lumiere-web/assets`,
