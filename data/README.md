@@ -11,10 +11,12 @@ pelo app ou pelo APK enquanto estiver incompleto. Ver `PROGRESS.md`, seção
 
 ## Meta
 
-- **100.000 títulos** — filmes, séries, anime, novelas, doramas, todas as categorias.
+- **100.000 títulos** — filmes, séries, anime, novelas, doramas, todas as categorias. **O limite não é teto rígido (autorização do Daniel, 2026-12-09):** se ao chegar em 100.000 o banco ainda parecer pouco ou incompleto, eu mesmo posso aumentar esse limite a meu critério, para que fique justo e funcione melhor. Ao aumentar, registro o novo limite e o motivo em `PROGRESS.md`.
 - **Pessoas/bios** — guardar **só a bio** da pessoa. As sugestões de filmes de
   uma pessoa são consultadas **ao vivo, em tempo real**, nunca guardadas, para
-  ficarem sempre atualizadas.
+  ficarem sempre atualizadas. A rechecagem final obrigatória e o aumento do
+  limite a meu critério, se parecer pouco ou incompleto, valem para o banco
+  de bios do mesmo jeito que valem para os títulos (ver `PROGRESS.md`).
 
 ## Por título, guardamos
 

@@ -3,6 +3,21 @@
 **Meta: 100.000 títulos.** O banco só vai para o app depois que estiver
 pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
 
+**Limite não é teto rígido — autorização do Daniel (2026-12-09):** se ao
+chegar em 100.000 títulos o banco ainda parecer pouco ou incompleto, eu
+mesmo posso aumentar esse limite a meu critério, para que fique justo e
+funcione melhor. Ao aumentar, registro aqui o novo limite, o motivo e a
+data — e os marcos de 20% passam a ser calculados sobre o novo limite.
+100.000 é a meta inicial, não um teto.
+
+**Isso vale também para o banco de pessoas/bios (regra do Daniel,
+2026-12-09):** atores, diretores, roteiristas e tudo mais — a rechecagem
+final obrigatória e o aumento do limite a meu critério, se parecer pouco
+ou incompleto, valem para o banco de bios do mesmo jeito que valem para
+os títulos. O banco de bios ainda não tem um número-limite fixado; quando
+tiver, o mesmo princípio vale: se parecer pouco ou incompleto, eu mesmo
+posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
+
 ## Marcos de 20% (avisar o Daniel quando cada um for atingido)
 
 | Marco | Títulos | Estado |
@@ -58,6 +73,11 @@ Nenhum lote é aplicado no app sem passar por essa rechecagem. Ela cobre:
 - **O que não foi aplicado no lote 1** — tudo que ficou pendente, ausente
   ou incompleto no primeiro lote (ex.: `pt_br` ausente em séries e animes,
   novelas/doramas sem lote próprio, filmes sem ordem de popularidade).
+- **O banco de pessoas/bios também** — a rechecagem cobre o banco de
+  bios (atores, diretores, roteiristas e tudo mais) do mesmo jeito que
+  cobre os títulos: bios ausentes, incompletas ou desatualizadas, e o
+  limite de bios, se parecer pouco ou incompleto, pode ser aumentado a
+  meu critério, como nos títulos (ver "Limite não é teto rígido" acima).
 - **O que foi pouco aplicado no lote 2** — tudo que o lote 2 só aplicou
   parcialmente (ex.: enriquecimento de `pt_br` por fontes secundárias,
   ordenação por popularidade), para ser completado na rechecagem.
