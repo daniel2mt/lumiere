@@ -1,0 +1,160 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796756845849,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796756845849,
+      "tag": "0002_lumiere_catalog_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796759288841,
+      "tag": "0003_add_backup_location_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796760294864,
+      "tag": "0004_anime_titles_and_episode_alt_titles",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796760294864,
+      "tag": "0005_transitions_and_gradient_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796761129031,
+      "tag": "0006_watch_cache_and_forced_offline_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796762702586,
+      "tag": "0007_backdrop_key_and_age_rating_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796763163586,
+      "tag": "0008_countries_and_true_original_title",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796763163586,
+      "tag": "0009_settings_interests_for_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796763492260,
+      "tag": "0010_items_drama_kind_for_novelas_tab",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796763492260,
+      "tag": "0011_items_special_kind_standup_kids",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796763914326,
+      "tag": "0012_items_short_override_for_shorts_tab",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796764168872,
+      "tag": "0013_settings_color_theme",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796766168180,
+      "tag": "0014_settings_optional_extras_roulette_collections",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796766972646,
+      "tag": "0015_episode_watched_at_timestamp",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796769476610,
+      "tag": "0016_add_kv_cache_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796771918641,
+      "tag": "0017_background_jobs_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796771918641,
+      "tag": "0018_backup_schedule_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796774230464,
+      "tag": "0019_add_poster_color_to_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796776029930,
+      "tag": "0020_settings_cache_limit_mb",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796777464082,
+      "tag": "0021_settings_artwork_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796779378785,
+      "tag": "0022_settings_tmdb_synced_at",
+      "breakpoints": true
+    }
+  ]
+}

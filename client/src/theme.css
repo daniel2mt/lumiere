@@ -1,0 +1,1080 @@
+@import url('https://fonts.googleapis.com/css2?family=Marcellus&family=Archivo:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-display: "Marcellus", Georgia, serif;
+  --font-sans: "Archivo", system-ui, sans-serif;
+}
+
+/* Lumière palette — cinema black, projector gold, soft off-white.
+   Dark is the signature look; light uses the off-white Daniel approved. */
+:root {
+  color-scheme: light;
+  --bg: #f5f1e8;
+  --surface: #fffdf7;
+  --surface2: #ece5d5;
+  --text: #17171c;
+  --dim: #6f6a5e;
+  --border: #ddd3bd;
+  --accent: #a97e22;
+  --on-accent: #fffdf7;
+  --gold: #a97e22;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  --radius: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0e0e11;
+    --surface: #17171c;
+    --surface2: #1f1f26;
+    --text: #f5f1e8;
+    --dim: #8a8a93;
+    --border: #2b2b33;
+    --accent: #d4a94e;
+    --on-accent: #171205;
+    --gold: #d4a94e;
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0e11;
+  --surface: #17171c;
+  --surface2: #1f1f26;
+  --text: #f5f1e8;
+  --dim: #8a8a93;
+  --border: #2b2b33;
+  --accent: #d4a94e;
+  --on-accent: #171205;
+  --gold: #d4a94e;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f1e8;
+  --surface: #fffdf7;
+  --surface2: #ece5d5;
+  --text: #17171c;
+  --dim: #6f6a5e;
+  --border: #ddd3bd;
+  --accent: #a97e22;
+  --on-accent: #fffdf7;
+  --gold: #a97e22;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Welcome screen: no app-icon tile and no black contour — the
+   symbol itself (Daniel's icon art) floats on the page, its dark
+   ground dissolving into the background through a soft radial
+   mask, while a golden light breathes behind it, like a projector
+   lighting the symbol rather than a framed icon. Organic, not a
+   badge sitting in the middle of the screen. */
+/* The welcome (introduction) screen's own ground: PURE WHITE in
+   light mode — Daniel's ruling. He likes the off-white page, but
+   the cut-out icon's pale window in the middle all but vanished
+   against it (only the window's outline showed); on pure white
+   the whole drawing stays visible, light as it is. Dark mode
+   keeps the normal page background — the ruling is about the
+   light reading only. The rest of the app keeps the off-white
+   light palette; only this screen changes. */
+.welcome-screen {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .welcome-screen {
+    background: var(--bg);
+  }
+}
+
+[data-theme="dark"] .welcome-screen {
+  background: var(--bg);
+}
+
+[data-theme="light"] .welcome-screen {
+  background: #ffffff;
+}
+
+.welcome-stage {
+  position: relative;
+  width: 248px;
+  height: 248px;
+  display: grid;
+  place-items: center;
+}
+
+/* The light sits BEHIND the symbol, never on it — and so far
+   behind that it ERASES the symbol's edges (Daniel's ruling,
+   after the hollow-ring version read as a candle flame: a ring
+   is an outline, and an outline is the opposite of backlight).
+   So there is no ring here. The bloom is gentle where
+   the symbol's own rim dissolves (the mask below fades the disc
+   from ~44% out), so a soft light shines THROUGH that fading rim
+   and loosens it — the edge almost disappears into the light,
+   the way a projector behind someone eats the outline of their
+   shoulders — and from the rim it falls off in one long, soft
+   spill, weaker and weaker, with no band edge anywhere. A second,
+   faint ambient layer melts the bloom into the page so the light
+   never ends in a visible circle either. It is also the ONLY
+   thing that moves on this screen: the symbol itself stays
+   perfectly still (Daniel's ruling) while the light breathes
+   behind it. The stage is 248px wide and this layer overflows
+   it by 92px on every side, so the disc's rim sits ~124px from
+   this layer's centre and the layer's own edge is ~216px out.
+   The spill reaches below the stage, behind the "Lumière" name —
+   the name always paints in front of it (relative + z-10 in the
+   markup): the light stays behind the text, never over it. */
+.welcome-glow {
+  position: absolute;
+  inset: -92px;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 50% 50%,
+      transparent 0,
+      transparent 96px,
+      color-mix(in srgb, var(--gold) 10%, transparent) 112px,
+      color-mix(in srgb, var(--gold) 22%, transparent) 128px,
+      color-mix(in srgb, var(--gold) 26%, transparent) 142px,
+      color-mix(in srgb, var(--gold) 16%, transparent) 162px,
+      color-mix(in srgb, var(--gold) 7%, transparent) 188px,
+      transparent 214px),
+    radial-gradient(circle at 50% 50%,
+      color-mix(in srgb, var(--gold) 5%, transparent) 0,
+      color-mix(in srgb, var(--gold) 3%, transparent) 150px,
+      transparent 216px);
+  filter: blur(26px);
+  animation: lumiere-welcome-glow 11s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* The breathing is a full fade cycle, not a pulse between two lit
+   states: the light goes ALL the way out — 100% dark, the symbol
+   alone on the page — holds in the dark a moment, then climbs
+   back up slowly and softly to its gentle peak, rests there a
+   moment, and fades out again. Slow and subtle on purpose: a
+   projector warming up and cooling down, never a blink. */
+@keyframes lumiere-welcome-glow {
+  0% { opacity: 0; transform: scale(0.99); }
+  14% { opacity: 0; transform: scale(0.99); }
+  52% { opacity: 0.85; transform: scale(1.02); }
+  68% { opacity: 0.85; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(0.99); }
+}
+
+/* The welcome symbol — Daniel's final choice: the symbol CUT OUT
+   of the icon's black ground (lumiere-icon-cut.png is his same
+   art with the dark ground extracted as real transparency: alpha
+   from the art's own light, colours un-premultiplied, stray
+   tile-border fragments removed). No mask and no disc at all:
+   the reel, the screen and the beam float straight on the page
+   background, and the same breathing backlight (.welcome-glow)
+   shines from behind the silhouette itself. In light mode the
+   screen behind it is pure white (.welcome-screen above), so the
+   pale window in the middle of the drawing stays visible instead
+   of dissolving into the off-white. The cut art is 800x780, so at
+   stage size it renders ~248px wide, ~242 tall, centred by the
+   stage's grid. The symbol is perfectly still; only the light
+   behind it moves. */
+.welcome-symbol-cut {
+  position: relative;
+  width: 250px;
+  height: 250px;
+  object-fit: contain;
+}
+
+/* No .welcome-icon animation on purpose: the symbol is still;
+   only the golden light behind it moves. */
+
+[data-transitions="off"] .welcome-glow {
+  animation: none;
+}
+
+/* Background-work progress: a slim gold bar that keeps sliding
+   while a search or an import runs behind the app (the top notice
+   and the add sheet's background strip share it). Determinate
+   progress uses the same bar as a filling width instead. */
+@keyframes lumiere-progress-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(340%); }
+}
+
+.bg-progress-bar {
+  animation: lumiere-progress-slide 1.15s ease-in-out infinite;
+}
+
+[data-transitions="off"] .bg-progress-bar {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-progress-bar {
+    animation: none;
+  }
+}
+
+@keyframes lumiere-spin {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.06); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.roulette-spinning {
+  animation: lumiere-spin 0.9s ease-in-out;
+}
+
+/* The draw itself: posters shuffle past with the same soft
+   fade-and-settle as the view transitions (fast, subtle), and the
+   winning card lands with one quiet gold ring that dissolves —
+   a breath, not a show. */
+@keyframes lumiere-shuffle {
+  from { opacity: 0.3; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.roulette-shuffle-card {
+  animation: lumiere-shuffle 0.18s ease-out both;
+}
+
+@keyframes lumiere-landed {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--gold) 55%, transparent), 0 25px 50px -12px rgb(0 0 0 / 0.25); }
+  100% { box-shadow: 0 0 0 20px transparent, 0 25px 50px -12px rgb(0 0 0 / 0.25); }
+}
+
+.roulette-landed {
+  animation: lumiere-landed 0.9s ease-out both;
+}
+
+[data-transitions="off"] .roulette-shuffle-card,
+[data-transitions="off"] .roulette-landed {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .roulette-shuffle-card,
+  .roulette-landed {
+    animation: none;
+  }
+}
+
+/* Subtle, fast transitions: full-screen views fade in with a small
+   rise, and tappable tiles answer with a gentle press. A touch of
+   sophistication — nothing slow, nothing showy. The user can turn
+   them off in Ajustes (data-transitions="off" on the app root), and
+   reduced-motion devices always get the still version. */
+@keyframes lumiere-view-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.view-enter {
+  animation: lumiere-view-in 0.22s ease-out both;
+}
+
+.tile-press {
+  transition: transform 0.15s ease-out;
+}
+
+.tile-press:active {
+  transform: scale(0.98);
+}
+
+/* Test transitions (Daniel is trying these two before deciding):
+   1) Opening a title's detail — the poster grows a touch while the
+   screen behind darkens softly, like the detail is opening up.
+   The dim animates the overlay's own background from transparent
+   to --bg, so the catalog underneath darkens as the detail fades
+   in over it; it runs alongside the usual view fade-and-rise.
+   2) Marking an episode watched — the checkbox eases into its gold
+   fill, the tick pops in once, and the season progress bar slides
+   to its new width instead of jumping. */
+@keyframes lumiere-detail-dim {
+  from { background-color: transparent; }
+  to { background-color: var(--bg); }
+}
+
+.detail-open {
+  animation:
+    lumiere-view-in 0.22s ease-out both,
+    lumiere-detail-dim 0.38s ease-out both;
+}
+
+@keyframes lumiere-poster-grow {
+  from { transform: scale(0.93); opacity: 0.55; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.detail-poster-in {
+  animation: lumiere-poster-grow 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ep-checkbox {
+  transition:
+    background-color 0.3s ease-out,
+    border-color 0.3s ease-out,
+    color 0.2s ease-out,
+    transform 0.15s ease-out;
+}
+
+@keyframes lumiere-tick-pop {
+  0% { transform: scale(0.3); opacity: 0; }
+  60% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.ep-tick {
+  animation: lumiere-tick-pop 0.3s ease-out both;
+}
+
+.season-progress-bar {
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-transitions="off"] .detail-open,
+[data-transitions="off"] .detail-poster-in,
+[data-transitions="off"] .ep-tick {
+  animation: none;
+}
+
+[data-transitions="off"] .ep-checkbox,
+[data-transitions="off"] .season-progress-bar {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-open,
+  .detail-poster-in,
+  .ep-tick {
+    animation: none;
+  }
+  .ep-checkbox,
+  .season-progress-bar {
+    transition: none;
+  }
+}
+
+/* No cheap-browser squares ANYWHERE in the app — Daniel's ruling,
+   restated after the square kept coming back on his phone: NO tap
+   and NO focus ever draws anything around an element, in any
+   state, on any element — no outline (white, grey, smoked or even
+   theme-coloured), no ring box-shadow (Tailwind ring / focus:ring
+   / ring-1 in a state), no tap highlight. Three independent
+   mechanisms are shut, so no engine or webview quirk can revive
+   the square:
+   1) the tap highlight is transparent on EVERY element
+      (!important, universal selector — not just the usual tags);
+   2) outline is none !important on every focus/active state of
+      every element, which also beats any utility that tries to
+      set one;
+   3) in focus/active states the Tailwind ring variables are
+      zeroed, so a ring utility applied in those states composes
+      to no shadow at all (resting-state rings — the gold ring of
+      a SELECTED poster — are not tap/focus feedback and stay).
+   Text fields lost their focus ring too (it was the last designed
+   exception; Daniel revoked it by name): while typing, the caret
+   itself is the cue. The ONLY press/focus feedback a word or
+   name ever gives is its LETTERS lighting up in the applied
+   theme's colour — .person-link, .name-toggle and
+   .collection-toggle below. */
+*,
+*::before,
+*::after {
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+*:focus,
+*:focus-visible,
+*:focus-within,
+*:active {
+  outline: none !important;
+  outline-offset: 0 !important;
+  outline-color: transparent !important;
+  outline-style: none !important;
+  outline-width: 0 !important;
+  -webkit-focus-ring-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+/* Fourth mechanism, added after the yellow contour survived the
+   three above on Daniel's phone: some Android webviews paint the
+   tap/focus rectangle from the platform focus-ring colour and the
+   double-tap behaviour, not from the outline the rules above kill.
+   The ring colour is forced transparent on EVERY element in its
+   resting state too (not just focus states), taps are declared
+   manipulation-only (no double-tap zoom flash), and the app root
+   blurs any element a finger tap leaves focused (see App), so no
+   focused rectangle can linger around a name after the touch. */
+* {
+  -webkit-focus-ring-color: transparent !important;
+}
+
+button,
+a,
+summary,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+}
+
+/* Word/name toggles (season headers, the Temas button, expandable
+   names): on tap — and while expanded — only the letters light up
+   in the theme colour. No box, no ring, no smoked square. */
+.name-toggle {
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+  transition: color 0.15s ease-out;
+}
+
+.name-toggle:active,
+.name-toggle:focus-visible {
+  outline: none;
+  color: var(--gold);
+}
+
+.name-toggle:active span,
+.name-toggle:focus-visible span,
+.name-toggle[aria-expanded="true"] span {
+  color: var(--gold);
+}
+
+/* A person's name lights up gold while the finger is on it — ONLY
+   the letters turn gold. No box, no smoked square, no outline
+   around the name, ever. Keyboard focus gets the same treatment:
+   gold letters instead of the browser's white square. */
+.person-link {
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.15s ease-out;
+}
+
+.person-link:active {
+  color: var(--gold);
+}
+
+.person-link:active span {
+  color: var(--gold);
+}
+
+.person-link:focus-visible {
+  outline: none;
+  color: var(--gold);
+}
+
+/* Expanding a collection: no white square outline either. The
+   feedback is the collection's own name turning gold (and staying
+   gold while open) while the chevron turns and the titles fade in
+   — the expansion itself is the sophistication. */
+.collection-toggle {
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+
+.collection-toggle .collection-name {
+  transition: color 0.18s ease-out;
+}
+
+.collection-toggle:active .collection-name,
+.collection-toggle:focus-visible .collection-name,
+.collection-toggle[aria-expanded="true"] .collection-name {
+  color: var(--gold);
+}
+
+/* Tela de Prata (silver) is the exception: its accent is almost
+   white, so lighting the letters UP would flash them white.
+   Instead, a press DARKENS the letters — the word sinks like a
+   pressed button. Every other theme lights the letters in its own
+   colour through --gold (gold in the gold theme, red in the red
+   one, blue in the blue one…), which is exactly what the rules
+   above already do, since --gold follows the chosen theme. */
+[data-look="silver"] .person-link:active,
+[data-look="silver"] .person-link:active span,
+[data-look="silver"] .person-link:focus-visible,
+[data-look="silver"] .name-toggle:active,
+[data-look="silver"] .name-toggle:active span,
+[data-look="silver"] .name-toggle:focus-visible,
+[data-look="silver"] .name-toggle:focus-visible span,
+[data-look="silver"] .name-toggle[aria-expanded="true"] span,
+[data-look="silver"] .collection-toggle:active .collection-name,
+[data-look="silver"] .collection-toggle:focus-visible .collection-name,
+[data-look="silver"] .collection-toggle[aria-expanded="true"] .collection-name {
+  color: color-mix(in srgb, var(--gold) 42%, #000);
+}
+
+
+
+/* Degradê desligado na tela do título: o fundo é a melhor imagem
+   de backdrop/screenshot encontrada nos bancos de dados, NÍTIDA —
+   desfocar ou escurecer a imagem já seria um degradê. Sem backdrop
+   em nenhum banco, o fundo é o próprio pôster do título (regra do
+   Daniel: nunca um cabeçalho vazio). Legibilidade sem balão e sem
+   tratar a imagem: sobre a foto, as letras ganham só sombras
+   suaves e difusas em camadas (o halo das legendas bem-feitas). */
+.detail-art-text h2,
+.detail-art-text > div > button {
+  color: #fdfcf9;
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.72),
+    0 2px 6px rgb(0 0 0 / 0.55),
+    0 4px 18px rgb(0 0 0 / 0.5),
+    0 0 38px rgb(0 0 0 / 0.35);
+}
+
+.detail-art-text p {
+  color: rgb(253 252 249 / 0.9);
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.72),
+    0 2px 6px rgb(0 0 0 / 0.55),
+    0 3px 14px rgb(0 0 0 / 0.48),
+    0 0 28px rgb(0 0 0 / 0.32);
+}
+
+.detail-art-text .person-link {
+  color: #fdfcf9;
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.72),
+    0 2px 6px rgb(0 0 0 / 0.55),
+    0 3px 14px rgb(0 0 0 / 0.48);
+}
+
+/* Bottom nav: the gold indicator slides smoothly from tab to tab
+   (fast and subtle) while transitions are on; with them off — or on
+   reduced-motion devices — it jumps straight to the active tab. */
+.nav-indicator {
+  position: absolute;
+  top: 0;
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--gold);
+  transform: translateX(-50%);
+  transition: left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.nav-btn {
+  transition: color 0.2s ease-out;
+}
+
+[data-transitions="off"] .nav-indicator {
+  transition: none;
+}
+
+[data-transitions="off"] .nav-btn {
+  transition: none;
+}
+
+[data-transitions="off"] .view-enter {
+  animation: none;
+}
+
+[data-transitions="off"] .tile-press {
+  transition: none;
+}
+
+[data-transitions="off"] .tile-press:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-glow {
+    animation: none;
+  }
+  .roulette-spinning {
+    animation: none;
+  }
+  .view-enter {
+    animation: none;
+  }
+  .nav-indicator {
+    transition: none;
+  }
+  .nav-btn {
+    transition: none;
+  }
+  .tile-press {
+    transition: none;
+  }
+  .tile-press:active {
+    transform: none;
+  }
+}
+
+/* Colour themes (Ajustes → Temas): the accent carries each
+   theme's colour; the background family stays in the cinema-black
+   family with only a faint lean toward the accent hue — never a
+   coloured background. `data-look` sits on the app root next to
+   `data-theme`; the plain selector is the light reading, the media
+   query covers System in dark mode, and the [data-theme=...]
+   selectors cover the explicit Escuro/Claro choices. Luz de
+   Projetor (projector) is the default palette above, so it needs
+   no block. */
+
+[data-look="curtain"] {
+  color-scheme: light;
+  --bg: #f6eeec;
+  --surface: #fffaf8;
+  --surface2: #eee0dc;
+  --text: #1c1414;
+  --dim: #75645f;
+  --border: #e2cdc8;
+  --accent: #9e2b25;
+  --on-accent: #fffaf8;
+  --gold: #9e2b25;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="curtain"] {
+    color-scheme: dark;
+    --bg: #0f0d0e;
+    --surface: #171315;
+    --surface2: #201a1c;
+    --text: #f6efec;
+    --dim: #9a8f8f;
+    --border: #2e2427;
+    --accent: #c4453c;
+    --on-accent: #fff7f2;
+    --gold: #c4453c;
+  }
+}
+
+[data-theme="dark"][data-look="curtain"] {
+  color-scheme: dark;
+  --bg: #0f0d0e;
+  --surface: #171315;
+  --surface2: #201a1c;
+  --text: #f6efec;
+  --dim: #9a8f8f;
+  --border: #2e2427;
+  --accent: #c4453c;
+  --on-accent: #fff7f2;
+  --gold: #c4453c;
+}
+
+[data-theme="light"][data-look="curtain"] {
+  color-scheme: light;
+  --bg: #f6eeec;
+  --surface: #fffaf8;
+  --surface2: #eee0dc;
+  --text: #1c1414;
+  --dim: #75645f;
+  --border: #e2cdc8;
+  --accent: #9e2b25;
+  --on-accent: #fffaf8;
+  --gold: #9e2b25;
+}
+
+[data-look="midnight"] {
+  color-scheme: light;
+  --bg: #edf0f6;
+  --surface: #fbfcff;
+  --surface2: #dde4f0;
+  --text: #131722;
+  --dim: #5f6a7d;
+  --border: #c3cede;
+  --accent: #2f5da8;
+  --on-accent: #fbfcff;
+  --gold: #2f5da8;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="midnight"] {
+    color-scheme: dark;
+    --bg: #0b0e13;
+    --surface: #131720;
+    --surface2: #1b212d;
+    --text: #edf1f8;
+    --dim: #8f97a6;
+    --border: #29303e;
+    --accent: #5e8fe0;
+    --on-accent: #0a1220;
+    --gold: #5e8fe0;
+  }
+}
+
+[data-theme="dark"][data-look="midnight"] {
+  color-scheme: dark;
+  --bg: #0b0e13;
+  --surface: #131720;
+  --surface2: #1b212d;
+  --text: #edf1f8;
+  --dim: #8f97a6;
+  --border: #29303e;
+  --accent: #5e8fe0;
+  --on-accent: #0a1220;
+  --gold: #5e8fe0;
+}
+
+[data-theme="light"][data-look="midnight"] {
+  color-scheme: light;
+  --bg: #edf0f6;
+  --surface: #fbfcff;
+  --surface2: #dde4f0;
+  --text: #131722;
+  --dim: #5f6a7d;
+  --border: #c3cede;
+  --accent: #2f5da8;
+  --on-accent: #fbfcff;
+  --gold: #2f5da8;
+}
+
+[data-look="film"] {
+  color-scheme: light;
+  --bg: #eef3ec;
+  --surface: #fbfdf8;
+  --surface2: #dde7da;
+  --text: #141a14;
+  --dim: #64715f;
+  --border: #c2d2bd;
+  --accent: #2f6b3c;
+  --on-accent: #fbfdf8;
+  --gold: #2f6b3c;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="film"] {
+    color-scheme: dark;
+    --bg: #0c0f0c;
+    --surface: #151815;
+    --surface2: #1e221e;
+    --text: #eef4ec;
+    --dim: #929c92;
+    --border: #2b332b;
+    --accent: #57a773;
+    --on-accent: #0a140c;
+    --gold: #57a773;
+  }
+}
+
+[data-theme="dark"][data-look="film"] {
+  color-scheme: dark;
+  --bg: #0c0f0c;
+  --surface: #151815;
+  --surface2: #1e221e;
+  --text: #eef4ec;
+  --dim: #929c92;
+  --border: #2b332b;
+  --accent: #57a773;
+  --on-accent: #0a140c;
+  --gold: #57a773;
+}
+
+[data-theme="light"][data-look="film"] {
+  color-scheme: light;
+  --bg: #eef3ec;
+  --surface: #fbfdf8;
+  --surface2: #dde7da;
+  --text: #141a14;
+  --dim: #64715f;
+  --border: #c2d2bd;
+  --accent: #2f6b3c;
+  --on-accent: #fbfdf8;
+  --gold: #2f6b3c;
+}
+
+[data-look="velvet"] {
+  color-scheme: light;
+  --bg: #f2eef7;
+  --surface: #fcfaff;
+  --surface2: #e4dcf0;
+  --text: #181422;
+  --dim: #6d6280;
+  --border: #cfc2e2;
+  --accent: #6b4fa8;
+  --on-accent: #fcfaff;
+  --gold: #6b4fa8;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="velvet"] {
+    color-scheme: dark;
+    --bg: #0e0c11;
+    --surface: #16141a;
+    --surface2: #201c26;
+    --text: #f2edf8;
+    --dim: #9a92a8;
+    --border: #2f2a3a;
+    --accent: #9d84d8;
+    --on-accent: #140e20;
+    --gold: #9d84d8;
+  }
+}
+
+[data-theme="dark"][data-look="velvet"] {
+  color-scheme: dark;
+  --bg: #0e0c11;
+  --surface: #16141a;
+  --surface2: #201c26;
+  --text: #f2edf8;
+  --dim: #9a92a8;
+  --border: #2f2a3a;
+  --accent: #9d84d8;
+  --on-accent: #140e20;
+  --gold: #9d84d8;
+}
+
+[data-theme="light"][data-look="velvet"] {
+  color-scheme: light;
+  --bg: #f2eef7;
+  --surface: #fcfaff;
+  --surface2: #e4dcf0;
+  --text: #181422;
+  --dim: #6d6280;
+  --border: #cfc2e2;
+  --accent: #6b4fa8;
+  --on-accent: #fcfaff;
+  --gold: #6b4fa8;
+}
+
+[data-look="burgundy"] {
+  color-scheme: light;
+  --bg: #f6eeee;
+  --surface: #fffaf8;
+  --surface2: #eddddd;
+  --text: #1c1214;
+  --dim: #756264;
+  --border: #e0c6c6;
+  --accent: #7e2233;
+  --on-accent: #fffaf8;
+  --gold: #7e2233;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="burgundy"] {
+    color-scheme: dark;
+    --bg: #100c0d;
+    --surface: #181214;
+    --surface2: #22181b;
+    --text: #f7efec;
+    --dim: #9c8e91;
+    --border: #332227;
+    --accent: #a93e54;
+    --on-accent: #fff5f2;
+    --gold: #a93e54;
+  }
+}
+
+[data-theme="dark"][data-look="burgundy"] {
+  color-scheme: dark;
+  --bg: #100c0d;
+  --surface: #181214;
+  --surface2: #22181b;
+  --text: #f7efec;
+  --dim: #9c8e91;
+  --border: #332227;
+  --accent: #a93e54;
+  --on-accent: #fff5f2;
+  --gold: #a93e54;
+}
+
+[data-theme="light"][data-look="burgundy"] {
+  color-scheme: light;
+  --bg: #f6eeee;
+  --surface: #fffaf8;
+  --surface2: #eddddd;
+  --text: #1c1214;
+  --dim: #756264;
+  --border: #e0c6c6;
+  --accent: #7e2233;
+  --on-accent: #fffaf8;
+  --gold: #7e2233;
+}
+
+[data-look="amber"] {
+  color-scheme: light;
+  --bg: #f7f0e2;
+  --surface: #fffcf4;
+  --surface2: #eee1c8;
+  --text: #1d1710;
+  --dim: #77683f;
+  --border: #dfcda6;
+  --accent: #9a6b14;
+  --on-accent: #fffcf4;
+  --gold: #9a6b14;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="amber"] {
+    color-scheme: dark;
+    --bg: #0f0d0a;
+    --surface: #171410;
+    --surface2: #211c15;
+    --text: #f8f1e4;
+    --dim: #9d9484;
+    --border: #33291a;
+    --accent: #e8a33d;
+    --on-accent: #1c1204;
+    --gold: #e8a33d;
+  }
+}
+
+[data-theme="dark"][data-look="amber"] {
+  color-scheme: dark;
+  --bg: #0f0d0a;
+  --surface: #171410;
+  --surface2: #211c15;
+  --text: #f8f1e4;
+  --dim: #9d9484;
+  --border: #33291a;
+  --accent: #e8a33d;
+  --on-accent: #1c1204;
+  --gold: #e8a33d;
+}
+
+[data-theme="light"][data-look="amber"] {
+  color-scheme: light;
+  --bg: #f7f0e2;
+  --surface: #fffcf4;
+  --surface2: #eee1c8;
+  --text: #1d1710;
+  --dim: #77683f;
+  --border: #dfcda6;
+  --accent: #9a6b14;
+  --on-accent: #fffcf4;
+  --gold: #9a6b14;
+}
+
+[data-look="retro"] {
+  color-scheme: light;
+  --bg: #f7efee;
+  --surface: #fffafa;
+  --surface2: #efdfdc;
+  --text: #1e1516;
+  --dim: #7d6668;
+  --border: #e2c8c4;
+  --accent: #a05c6e;
+  --on-accent: #fffafa;
+  --gold: #a05c6e;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="retro"] {
+    color-scheme: dark;
+    --bg: #100d0e;
+    --surface: #181315;
+    --surface2: #211a1d;
+    --text: #f8efec;
+    --dim: #a29598;
+    --border: #33262a;
+    --accent: #d08c9e;
+    --on-accent: #1d0d12;
+    --gold: #d08c9e;
+  }
+}
+
+[data-theme="dark"][data-look="retro"] {
+  color-scheme: dark;
+  --bg: #100d0e;
+  --surface: #181315;
+  --surface2: #211a1d;
+  --text: #f8efec;
+  --dim: #a29598;
+  --border: #33262a;
+  --accent: #d08c9e;
+  --on-accent: #1d0d12;
+  --gold: #d08c9e;
+}
+
+[data-theme="light"][data-look="retro"] {
+  color-scheme: light;
+  --bg: #f7efee;
+  --surface: #fffafa;
+  --surface2: #efdfdc;
+  --text: #1e1516;
+  --dim: #7d6668;
+  --border: #e2c8c4;
+  --accent: #a05c6e;
+  --on-accent: #fffafa;
+  --gold: #a05c6e;
+}
+
+[data-look="silver"] {
+  color-scheme: light;
+  --bg: #f1f1f2;
+  --surface: #fefefe;
+  --surface2: #e4e4e6;
+  --text: #17181a;
+  --dim: #6e7076;
+  --border: #cbccd0;
+  --accent: #6e7278;
+  --on-accent: #fefefe;
+  --gold: #6e7278;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look="silver"] {
+    color-scheme: dark;
+    --bg: #0d0e10;
+    --surface: #16181b;
+    --surface2: #202327;
+    --text: #f2f3f4;
+    --dim: #9a9da2;
+    --border: #31353c;
+    --accent: #e8eaed;
+    --on-accent: #101114;
+    --gold: #e8eaed;
+  }
+}
+
+[data-theme="dark"][data-look="silver"] {
+  color-scheme: dark;
+  --bg: #0d0e10;
+  --surface: #16181b;
+  --surface2: #202327;
+  --text: #f2f3f4;
+  --dim: #9a9da2;
+  --border: #31353c;
+  --accent: #e8eaed;
+  --on-accent: #101114;
+  --gold: #e8eaed;
+}
+
+[data-theme="light"][data-look="silver"] {
+  color-scheme: light;
+  --bg: #f1f1f2;
+  --surface: #fefefe;
+  --surface2: #e4e4e6;
+  --text: #17181a;
+  --dim: #6e7076;
+  --border: #cbccd0;
+  --accent: #6e7278;
+  --on-accent: #fefefe;
+  --gold: #6e7278;
+}
