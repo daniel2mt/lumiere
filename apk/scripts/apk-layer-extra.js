@@ -7,18 +7,24 @@
      - identifyFromPhoto / identifyFromFrames: a identificação por IA
        do servidor (ctx.inference) vira uma chamada direta do aparelho
        à API do Google Gemini, com a chave do próprio usuário — o
-       mesmo modelo da chave do TMDB: a chave fica só no aparelho, em
-       Ajustes → "Identificação por foto e vídeo (APK)", e sem ela o
-       app avisa em vez de fingir que identificou.
+       mesmo modelo da chave do TMDB. A chave NÃO é embutida no APK
+       (é a chave pessoal do usuário, criada no Google AI Studio, e
+       fica só no aparelho, guardada em localStorage): sem ela o app
+       avisa em vez de fingir que identificou. Em Ajustes, o campo
+       da chave some quando ela já está salva (2026-12-09, pedido do
+       Daniel) e fica só uma linha "configurada" com "Trocar chave";
+       sem chave salva, o campo aparece para poder configurar.
      - extractTitlesFromFile: TXT, PDF (pdf.js), CBZ/EPUB (JSZip) e
        CBR (unrar-js) lidos no próprio aparelho, sem servidor; a
        classificação das obras e o OCR das páginas em imagem usam a
        mesma chave do Gemini; sem ela, vale a leitura de linhas.
-     - Microfone nativo: o WebView do Android não tem
-       window.SpeechRecognition, então o botão do microfone só piscava
-       (a correção resistente da Web só embrulha a API quando ela
-       existe). O APK entrega a mesma superfície por cima do
-       reconhecimento de voz nativo do Android (plugin
+     - Microfone nativo: o WebView do Android expõe
+       window.webkitSpeechRecognition, mas ele é quebrado na prática
+       (o pedido de microfone é negado pelo host), e o envoltório da
+       Web o capturava antes do polyfill existir — por isso o plugin
+       nativo nunca era usado e o botão só piscava. No APK o
+       envoltório é removido no build e o polyfill é instalado sempre,
+       por cima do reconhecimento de voz nativo do Android (plugin
        @capacitor-community/speech-recognition), sem chave e sem
        servidor — busca por voz e ditado das notas.
      - Mídia do detalhe sem chave: quando a coleta original volta
@@ -56,101 +62,144 @@
   function lxApkGet(k) { return lxApkStore()[k]; }
 
   /* ---- Microfone nativo (SpeechRecognition) ----
-     O app usa window.SpeechRecognition / webkitSpeechRecognition
-     (função lb() do bundle: new SpeechRecognition(), lang, onresult
-     com results[0][0].transcript, onend/onerror, start/stop). No
-     WebView do Android essa API NÃO EXISTE — o wrapper resistente da
-     Web só embrulha a API nativa quando ela existe, então no APK o
-     tb() do app devolvia null, lb() retornava null e o botão só
-     piscava, sem ouvir nada. É o mesmo bug do microfone que já foi
-     corrigido nas outras versões, mas lá a API existia (Chrome); aqui
-     ela não existe, então o APK entrega a mesma superfície por cima
-     do reconhecimento de voz nativo do Android (plugin
-     @capacitor-community/speech-recognition, SpeechRecognizer do
-     Google, sem chave e sem servidor). A sessão é uma só por vez e
-     fala a língua do app: onresult com results[0][0].transcript.
-     Sem o plugin (nunca deveria acontecer no APK), o microfone
-     devolve erro "not-allowed" em vez de piscar sem fazer nada. */
+     CAUSA REAL do "só pisca" no aparelho (2026-12-09): o WebView do
+     Android EXPÕE window.webkitSpeechRecognition — uma função — mas
+     ela é quebrada na prática: o pedido de microfone vai para o host
+     do WebView (o app) e é negado, então start() morre na hora com
+     "not-allowed". A camada da Web embrulhava essa API quebrada
+     (o envoltório resistente da Web) antes do polyfill do APK existir, e o polyfill só
+     instalava quando NENHUMA das duas existia — ou seja, no aparelho
+     de verdade o plugin nativo NUNCA era usado. Os testes em Node
+     passavam porque lá não existe webkitSpeechRecognition nenhum.
+     Correção: o envoltório da Web é removido no build (passo 9 de
+     build-apk-layer.js) e este polyfill é instalado SEMPRE no APK,
+     por cima das duas propriedades, usando o reconhecimento de voz
+     nativo do Android (plugin @capacitor-community/speech-recognition,
+     SpeechRecognizer do Google, sem chave e sem servidor). A sessão é
+     uma só por vez e fala a língua do app: onresult com
+     results[0][0].transcript. O app (lb()) já tem a sua própria lógica
+     resistente por cima: sessão única + retentativas de no-speech e
+     network. Sem o plugin, o microfone devolve erro "not-allowed" em
+     vez de piscar sem fazer nada.
+     Diagnóstico: window.__lxMicState ("idle"/"listening") e
+     window.__lxMicLastError ({error, detail, at}) guardam o último
+     estado/erro, para conferir no aparelho o que aconteceu. */
   function lxSpeechPlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SpeechRecognition; } catch (e) { return null; } }
+  function lxMicSetState(s) { try { window.__lxMicState = s; } catch (e) { /* só o diagnóstico */ } }
+  /* O plugin nativo rejeita com a MENSAGEM do Android ("No match",
+     "Insufficient permissions", "Network error"...), não com um
+     código — o erro do Capacitor chega como Error com message. Sem
+     este mapa, tudo virava "network" e o app retentava 4 vezes até
+     um erro de permissão, em vez de desligar na hora. */
+  function lxMicErrorCode(err) {
+    var msg = "";
+    if (typeof err === "string") msg = err;
+    else if (err && typeof err.message === "string") msg = err.message;
+    else if (err && typeof err.code === "string") msg = err.code;
+    if (/insufficient permissions|permission|not[- ]allowed|denied/i.test(msg)) return "not-allowed";
+    if (/no match|no speech|didn.t understand/i.test(msg)) return "no-speech";
+    if (/not available|unavailable/i.test(msg)) return "not-allowed";
+    if (/network|timeout|server/i.test(msg)) return "network";
+    return "network";
+  }
   try {
-    if (typeof window.SpeechRecognition !== "function" && typeof window.webkitSpeechRecognition !== "function") {
-      var LX_SPEECH_ACTIVE = null;
-      function LxSpeechRecognition() {
-        var self = this;
-        self.lang = ""; self.interimResults = false; self.continuous = false; self.maxAlternatives = 1;
-        self.onresult = null; self.onend = null; self.onerror = null; self.onstart = null;
-        var listeners = {};
-        var running = false, ended = false, wantStop = false, aborted = false, stopTimer = null;
-        function emit(name, ev) {
-          var fn = self["on" + name];
-          if (typeof fn === "function") { try { fn(ev); } catch (e) { /* handler do app */ } }
-          (listeners[name] || []).slice().forEach(function (f) { try { f(ev); } catch (e) { /* handler do app */ } });
-        }
-        function finish(ev, isError) {
-          if (ended) return;
-          ended = true; running = false;
-          if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
-          if (LX_SPEECH_ACTIVE === self) LX_SPEECH_ACTIVE = null;
-          if (isError) emit("error", ev);
-          emit("end", ev);
-        }
-        function resultEvent(transcript) {
-          var alt = { transcript: transcript, confidence: 1 };
-          var res = [alt]; res.isFinal = true;
-          var results = [res]; results.resultIndex = 0;
-          return { results: results, resultIndex: 0 };
-        }
-        self.addEventListener = function (n, f) { (listeners[n] = listeners[n] || []).push(f); };
-        self.removeEventListener = function (n, f) { var l = listeners[n] || []; var i = l.indexOf(f); if (i >= 0) l.splice(i, 1); };
-        self.start = function () {
-          if (running) return;
-          var plugin = lxSpeechPlugin();
-          if (!plugin || typeof plugin.start !== "function") {
-            setTimeout(function () { finish({ error: "not-allowed" }, true); }, 0);
-            return;
-          }
-          running = true; ended = false; wantStop = false; aborted = false;
-          LX_SPEECH_ACTIVE = self;
-          emit("start", null);
-          Promise.resolve().then(function () { return plugin.available(); }).then(function (r) {
-            if (!r || r.available === false) { var e = new Error("speech unavailable"); e.code = "not-allowed"; throw e; }
-            return plugin.requestPermissions();
-          }).then(function (p) {
-            if (p && p.speechRecognition === "denied") { var e2 = new Error("speech denied"); e2.code = "not-allowed"; throw e2; }
-            return plugin.start({ language: self.lang || "pt-BR", maxResults: self.maxAlternatives || 1, partialResults: false, popup: false });
-          }).then(function (res) {
-            var matches = (res && res.matches) || [];
-            if (aborted) { finish(null, false); return; }
-            if (matches.length && matches[0]) emit("result", resultEvent(matches[0]));
-            else if (!wantStop) emit("error", { error: "no-speech" });
-            finish(null, false);
-          }).catch(function (err) {
-            var code = (err && err.code) ? String(err.code) : "network";
-            if (typeof err === "string" && /permission/i.test(err)) code = "not-allowed";
-            else if (typeof err === "string" && /not available|unavailable/i.test(err)) code = "not-allowed";
-            if (wantStop || aborted) { finish(null, false); return; }
-            finish({ error: code }, true);
-          });
-        };
-        function lxStopSession(abort) {
-          if (abort) aborted = true;
-          wantStop = true;
-          var plugin = lxSpeechPlugin();
-          if (plugin && running && typeof plugin.stop === "function") {
-            try { plugin.stop(); } catch (e) { /* o fim vem pela promessa do start */ }
-            /* Segurança: se o nativo nunca responder, a luz não pode
-               ficar acesa para sempre. */
-            if (!stopTimer) stopTimer = setTimeout(function () { finish(null, false); }, 3000);
-          } else if (!running) finish(null, false);
-        }
-        self.stop = function () { lxStopSession(false); };
-        self.abort = function () { lxStopSession(true); };
+    var LX_SPEECH_ACTIVE = null;
+    function LxSpeechRecognition() {
+      var self = this;
+      self.lang = ""; self.interimResults = false; self.continuous = false; self.maxAlternatives = 1;
+      self.onresult = null; self.onend = null; self.onerror = null; self.onstart = null;
+      var listeners = {};
+      var running = false, ended = false, wantStop = false, aborted = false, stopTimer = null;
+      function emit(name, ev) {
+        var fn = self["on" + name];
+        if (typeof fn === "function") { try { fn(ev); } catch (e) { /* handler do app */ } }
+        (listeners[name] || []).slice().forEach(function (f) { try { f(ev); } catch (e) { /* handler do app */ } });
       }
-      window.SpeechRecognition = LxSpeechRecognition;
-      window.webkitSpeechRecognition = LxSpeechRecognition;
-      /* Gancho para os testes da camada (harness Node). */
-      try { window.__lxSpeechRecognition = LxSpeechRecognition; } catch (e) { /* só o gancho */ }
+      function finish(ev, isError) {
+        if (ended) return;
+        ended = true; running = false;
+        lxMicSetState("idle");
+        if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+        if (LX_SPEECH_ACTIVE === self) LX_SPEECH_ACTIVE = null;
+        if (isError) emit("error", ev);
+        emit("end", ev);
+      }
+      function resultEvent(transcript) {
+        var alt = { transcript: transcript, confidence: 1 };
+        var res = [alt]; res.isFinal = true;
+        var results = [res]; results.resultIndex = 0;
+        return { results: results, resultIndex: 0 };
+      }
+      self.addEventListener = function (n, f) { (listeners[n] = listeners[n] || []).push(f); };
+      self.removeEventListener = function (n, f) { var l = listeners[n] || []; var i = l.indexOf(f); if (i >= 0) l.splice(i, 1); };
+      self.start = function () {
+        /* Segundo toque, em qualquer área: desliga a sessão que está
+           ouvindo em vez de abrir outra por cima dela (o plugin
+           nativo tem um SpeechRecognizer só; uma segunda sessão
+           mataria a primeira sem resolver a promessa dela). O app
+           (lb()) já faz isto com o Go dele; aqui é a rede de
+           segurança para qualquer outro chamador. */
+        if (LX_SPEECH_ACTIVE && LX_SPEECH_ACTIVE !== self) {
+          try { LX_SPEECH_ACTIVE.stop(); } catch (e) { /* já acabou */ }
+          return;
+        }
+        if (running) return;
+        var plugin = lxSpeechPlugin();
+        if (!plugin || typeof plugin.start !== "function") {
+          setTimeout(function () { finish({ error: "not-allowed" }, true); }, 0);
+          return;
+        }
+        running = true; ended = false; wantStop = false; aborted = false;
+        LX_SPEECH_ACTIVE = self;
+        lxMicSetState("listening");
+        emit("start", null);
+        Promise.resolve().then(function () { return plugin.available(); }).then(function (r) {
+          if (!r || r.available === false) { var e = new Error("speech unavailable"); e.code = "not-allowed"; throw e; }
+          return plugin.requestPermissions();
+        }).then(function (p) {
+          if (p && p.speechRecognition === "denied") { var e2 = new Error("speech denied"); e2.code = "not-allowed"; throw e2; }
+          return plugin.start({ language: self.lang || "pt-BR", maxResults: self.maxAlternatives || 1, partialResults: false, popup: false });
+        }).then(function (res) {
+          var matches = (res && res.matches) || [];
+          if (aborted) { finish(null, false); return; }
+          if (matches.length && matches[0]) emit("result", resultEvent(matches[0]));
+          else if (!wantStop) emit("error", { error: "no-speech" });
+          finish(null, false);
+        }).catch(function (err) {
+          var code = lxMicErrorCode(err);
+          try { window.__lxMicLastError = { error: code, detail: (err && err.message) || String(err), at: Date.now() }; } catch (e) { /* só o diagnóstico */ }
+          if (wantStop || aborted) { finish(null, false); return; }
+          finish({ error: code }, true);
+        });
+      };
+      function lxStopSession(abort) {
+        if (abort) aborted = true;
+        wantStop = true;
+        var plugin = lxSpeechPlugin();
+        if (plugin && running && typeof plugin.stop === "function") {
+          /* O stop() nativo nunca resolve a promessa dele (o Java não
+             chama resolve), então não se espera por ele: o fim vem
+             pela promessa do start() (onResults/onError) ou pelo
+             temporizador abaixo. A rejeição, se houver, é engolida
+             para não virar "unhandled rejection". */
+          try { var sr = plugin.stop(); if (sr && typeof sr.catch === "function") sr.catch(function () {}); } catch (e) { /* o fim vem pela promessa do start */ }
+          /* Segurança: se o nativo nunca responder, a luz não pode
+             ficar acesa para sempre. */
+          if (!stopTimer) stopTimer = setTimeout(function () { finish(null, false); }, 3000);
+        } else if (!running) finish(null, false);
+      }
+      self.stop = function () { lxStopSession(false); };
+      self.abort = function () { lxStopSession(true); };
     }
+    /* SEMPRE no APK: por cima do webkitSpeechRecognition quebrado do
+       WebView e de qualquer SpeechRecognition que ele exponha. Sem
+       isto, o envoltório da Web (removido no build) ou a API quebrada
+       voltariam a ganhar do plugin nativo. */
+    window.SpeechRecognition = LxSpeechRecognition;
+    window.webkitSpeechRecognition = LxSpeechRecognition;
+    /* Gancho para os testes da camada (harness Node). */
+    try { window.__lxSpeechRecognition = LxSpeechRecognition; } catch (e) { /* só o gancho */ }
+    lxMicSetState("idle");
   } catch (e) { /* sem o polyfill, o microfone segue como antes */ }
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */

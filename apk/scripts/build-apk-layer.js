@@ -127,21 +127,16 @@ src = src.slice(0, adjStart)
   + "        o texto por script (altura = conteúdo, sem rolagem interna) e,\n"
   + "        fora da edição, um arrastar vertical sobre o campo é repassado\n"
   + "        para a rolagem da ficha.\n"
-  + "     2) O microfone (busca por voz e ditado das notas) falhava em todas\n"
-  + "        as áreas por dois motivos somados. Primeiro: cada toque no botão\n"
-  + "        criava uma sessão nova de reconhecimento de voz sem encerrar a\n"
-  + "        anterior — as sessões brigavam entre si e os avisos de fim/erro\n"
-  + "        de uma apagavam a luz da outra, e no segundo toque o botão\n"
-  + "        piscava fora de sincronia. Segundo: o reconhecimento do\n"
-  + "        navegador encerra sozinho depois de poucos segundos de silêncio\n"
-  + "        (\"no-speech\") ou numa oscilação do serviço de voz (\"network\"),\n"
-  + "        e o app entende qualquer fim/erro como \"desligou\" — a pessoa\n"
-  + "        mal tinha começado a falar e o microfone já tinha morrido. O\n"
-  + "        reconhecimento passa a ser uma sessão só e resistente: tocar de\n"
-  + "        novo com uma sessão ativa encerra a que está ouvindo\n"
-  + "        (liga/desliga de verdade), e os fins passageiros reabrem a\n"
-  + "        escuta por dentro, sem apagar a luz do botão, até vir um\n"
-  + "        resultado, um erro de permissão ou acabarem as tentativas.\n"
+  + "     2) O microfone (busca por voz e ditado das notas): o WebView do\n"
+  + "        Android expõe window.webkitSpeechRecognition, mas ele é\n"
+  + "        quebrado na prática — o pedido de microfone vai para o host\n"
+  + "        do WebView e é negado, então o botão só pisca e morre. Por\n"
+  + "        isso o envoltório resistente da Web (que embrulha essa API)\n"
+  + "        é REMOVIDO no passo 9, e o polyfill de\n"
+  + "        scripts/apk-layer-extra.js entrega window.SpeechRecognition\n"
+  + "        por cima do reconhecimento de voz nativo do Android (plugin\n"
+  + "        @capacitor-community/speech-recognition), sem chave e sem\n"
+  + "        servidor — busca por voz e ditado das notas.\n"
   + "     A câmera NÃO é escondida aqui: no APK ela é nativa (a original\n"
   + "     tira a foto e o vídeo no aparelho) e a identificação usa a chave\n"
   + "     do Gemini do próprio usuário (ver apk-layer-extra.js). */"
@@ -193,6 +188,23 @@ src = src.replace("  loadDb();",
 must(src.trimEnd().endsWith("})();"), "fechamento do IIFE não encontrado");
 src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
 
+// 9) Envoltório resistente de microfone da Web: fora. No APK ele é o
+//    próprio bug: o WebView do Android expõe window.webkitSpeechRecognition
+//    (quebrado — o pedido de microfone é negado pelo host), então o
+//    envoltório capturava essa API quebrada e a usava para sempre; e o
+//    polyfill nativo de apk-layer-extra.js só instalava quando NENHUMA
+//    das duas existia — ou seja, no aparelho de verdade o plugin nativo
+//    nunca era usado e o microfone só piscava (foi o que o Daniel
+//    continuou vendo depois da "correção" com o plugin). Sem o
+//    envoltório, o polyfill do extra assume window.SpeechRecognition
+//    e window.webkitSpeechRecognition incondicionalmente. O app já tem
+//    a sua própria lógica resistente (lb(): sessão única + retentativas
+//    de no-speech/network), então nada se perde.
+src = cut(src,
+  "  /* Reconhecimento de voz: sessão única e resistente (item 3 acima).",
+  "  /* Campo de notas: cresce com o texto e não prende a rolagem (item 2). */",
+  "envoltório de microfone da Web");
+
 // Checagens finais: nada só-da-Web pode sobreviver.
 ["lx-ext", "lu-updates", "luFetchLatest", "luAutoCheck", "lumiere-web-db-v1",
   "precisa da versão com servidor", "não está ligado nesta versão",
@@ -201,9 +213,10 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
 });
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
   "identifyFromFrames", "extractTitlesFromFile", "syncDriveBackup", "unlinkDrive",
-  "luHideInstall", "getExternalSuggestions"].forEach(function (good) {
+  "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
+must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, src);
