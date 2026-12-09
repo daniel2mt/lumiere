@@ -1,0 +1,175 @@
+# Build + Release do APK da Lumière (GitHub Actions)
+#
+# Publica o APK como GitHub Release no repositório daniel2mt/lumiere,
+# com o arquivo .apk anexado (tag lumiere-apk-vX.Y). Nada de Play Store:
+# o usuário baixa o APK direto da página da release.
+#
+# Este arquivo vai na RAIZ do repositório: .github/workflows/build-apk.yml
+# (não dentro de apk/).
+#
+# Segredos necessários (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64  — conteúdo de keystore/lumiere-release.keystore.b64
+#   KEYSTORE_PASSWORD        — senha do keystore (ver keystore/PASSWORDS.txt)
+#   KEY_ALIAS                — lumiere
+#   KEY_PASSWORD             — senha da chave (igual à do keystore; ver PASSWORDS.txt)
+#
+# NENHUMA senha ou chave aparece neste arquivo: tudo vem dos segredos.
+name: Build APK Lumière
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'apk/**'
+      - 'web/**'
+
+permissions:
+  contents: write # necessário para criar a Release e anexar o APK
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ler versão (apk/version.json)
+        id: version
+        run: |
+          echo "tag=$(node -p "require('./version.json').tag")" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./version.json').version")" >> "$GITHUB_OUTPUT"
+          echo "version_code=$(node -p "require('./version.json').versionCode")" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apk/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Gerar camada local do APK + vendors
+        # O www/ com o dist da Lumière ORIGINAL já vem versionado (o
+        # dist não pode ser refeito no CI); aqui só são gerados a camada
+        # local (transporte + recursos nativos, a partir de web/) e as
+        # bibliotecas de leitura de arquivos (PDF/CBZ/CBR).
+        run: |
+          node scripts/build-apk-layer.js
+          node scripts/build-vendor.js
+          node --check www/assets/lumiere-local-apk.js
+          node --check www/assets/vendor/unrar.js
+          node scripts/test-apk-layer.js
+
+      - name: Copiar ícones de boas-vindas para www/assets
+        # Os ícones são binários e não vão no push de snapshot; eles já
+        # estão no repositório em web/assets/, com os mesmos nomes com
+        # hash que o bundle do app referencia. Sem eles o APK abriria
+        # sem o ícone da tela de boas-vindas.
+        run: |
+          cp ../web/assets/lumiere-icon-* www/assets/
+          for f in $(grep -o 'lumiere-icon-[A-Za-z0-9_.-]*' www/assets/index-*.js | sort -u); do
+            test -f "www/assets/$f" || { echo "ERRO: ícone referenciado ausente: $f" >&2; exit 1; }
+          done
+          ls www/assets/lumiere-icon-*
+
+      - name: Criar projeto Android (se ausente) e sincronizar
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Aplicar manifesto Android (câmera + retorno OAuth do Drive)
+        # O android/ é gerado aqui e não é versionado, então o manifesto
+        # nasce sem a permissão de câmera e sem o intent-filter do
+        # Drive; este script aplica os dois de forma idempotente.
+        run: bash scripts/apply-android-manifest.sh
+
+      - name: Aplicar ícones do Daniel
+        # O android/ gerado não é versionado (tem binários) e é recriado
+        # aqui; os ícones vêm dos arquivos que já estão no repositório.
+        run: bash scripts/apply-icons.sh
+
+      - name: Alinhar versionCode/versionName com version.json
+        run: |
+          sed -i "s/versionCode .*/versionCode ${{ steps.version.outputs.version_code }}/" android/app/build.gradle
+          sed -i "s/versionName \".*\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
+          grep -E 'versionCode|versionName' android/app/build.gradle
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 36
+          build-tools: 36.0.0
+          cmdline-tools-version: 12266719
+
+      - name: Setup Gradle 8.14.3
+        # O android/ é gerado aqui pelo `cap add` e NÃO é versionado
+        # (contém binários como o gradle-wrapper.jar), então não há
+        # ./gradlew no repositório: usamos o Gradle instalado aqui.
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build APK release (não assinado)
+        run: |
+          cd android
+          gradle :app:assembleRelease --stacktrace
+
+      - name: Assinar APK (zipalign + apksigner)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED="android/app/build/outputs/apk/release/app-release-aligned.apk"
+          SIGNED="android/app/build/outputs/apk/release/app-release-signed.apk"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/lumiere-release.keystore
+          "$BT/zipalign" -f -v 4 "$UNSIGNED" "$ALIGNED"
+          "$BT/apksigner" sign \
+            --ks /tmp/lumiere-release.keystore \
+            --ks-type PKCS12 \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" \
+            --key-pass "pass:$KEY_PASSWORD" \
+            --out "$SIGNED" "$ALIGNED"
+          "$BT/apksigner" verify --verbose --print-certs "$SIGNED"
+          rm -f /tmp/lumiere-release.keystore
+          ls -lh "$SIGNED"
+
+      - name: Upload APK como artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumiere-apk-${{ steps.version.outputs.tag }}
+          path: apk/android/app/build/outputs/apk/release/app-release-signed.apk
+          if-no-files-found: error
+
+      - name: Criar GitHub Release com o APK anexado
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Lumière APK ${{ steps.version.outputs.version }}
+          # Patch notes: o corpo da release é o CHANGELOG.md da raiz do
+          # repositório (regra: toda atualização, a partir dos bancos de
+          # dados, ganha entrada com versão, mudanças e bugs corrigidos).
+          body_path: CHANGELOG.md
+          files: apk/android/app/build/outputs/apk/release/app-release-signed.apk
+          draft: false
+          prerelease: false
