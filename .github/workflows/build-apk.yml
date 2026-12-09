@@ -8,7 +8,15 @@
 # (não dentro de apk/).
 #
 # Segredos necessários (Settings > Secrets and variables > Actions):
-#   ANDROID_KEYSTORE_BASE64  — conteúdo de keystore/lumiere-release.keystore.b64
+#   ANDROID_KEYSTORE_BASE64_PART1 — primeira metade do base64 do keystore
+#     (arquivo keystore/keystore-b64-part1.txt, 1.762 caracteres)
+#   ANDROID_KEYSTORE_BASE64_PART2 — segunda metade do base64 do keystore
+#     (arquivo keystore/keystore-b64-part2.txt, 1.762 caracteres)
+#     O valor foi dividido em 2 porque a colagem pelo navegador corta
+#     por volta de 2.000 caracteres e o valor completo tem 3.524; o
+#     workflow junta as duas partes antes de decodificar. O segredo
+#     antigo ANDROID_KEYSTORE_BASE64 (único) continua aceito como
+#     fallback, caso esteja completo.
 #   KEYSTORE_PASSWORD        — senha do keystore (ver keystore/PASSWORDS.txt)
 #   KEY_ALIAS                — lumiere
 #   KEY_PASSWORD             — senha da chave (igual à do keystore; ver PASSWORDS.txt)
@@ -141,6 +149,8 @@ jobs:
 
       - name: Assinar APK (zipalign + apksigner)
         env:
+          ANDROID_KEYSTORE_BASE64_PART1: ${{ secrets.ANDROID_KEYSTORE_BASE64_PART1 }}
+          ANDROID_KEYSTORE_BASE64_PART2: ${{ secrets.ANDROID_KEYSTORE_BASE64_PART2 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -151,6 +161,14 @@ jobs:
           ALIGNED="android/app/build/outputs/apk/release/app-release-aligned.apk"
           SIGNED="android/app/build/outputs/apk/release/app-release-signed.apk"
           BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+          # Junta as duas metades do keystore (builds #5/#6 falharam
+          # aqui: o segredo único chegava truncado em 2.081 caracteres
+          # porque a colagem pelo navegador corta por volta de 2.000;
+          # o valor completo tem 3.524, dividido em 2 x 1.762).
+          if [ -n "${ANDROID_KEYSTORE_BASE64_PART1:-}" ] && [ -n "${ANDROID_KEYSTORE_BASE64_PART2:-}" ]; then
+            ANDROID_KEYSTORE_BASE64="${ANDROID_KEYSTORE_BASE64_PART1}${ANDROID_KEYSTORE_BASE64_PART2}"
+            echo "keystore em 2 partes: $(printf '%s' "$ANDROID_KEYSTORE_BASE64_PART1" | wc -c) + $(printf '%s' "$ANDROID_KEYSTORE_BASE64_PART2" | wc -c) caracteres"
+          fi
           # Decodificação robusta do keystore (build #5 falhou aqui com
           # "base64: invalid input"): o valor colado no segredo pode
           # chegar com quebras de linha, espaços separadores ou '+'
@@ -180,7 +198,7 @@ jobs:
             rm -f /tmp/lumiere-release.keystore
           done
           if [ -z "$decoded" ]; then
-            echo "ERRO: nenhum modo decodificou um keystore PKCS12 válido (verifique o segredo ANDROID_KEYSTORE_BASE64)" >&2
+            echo "ERRO: nenhum modo decodificou um keystore PKCS12 válido (verifique os segredos ANDROID_KEYSTORE_BASE64_PART1 e PART2)" >&2
             exit 1
           fi
           echo "keystore decodificado (modo $decoded): $(wc -c < /tmp/lumiere-release.keystore) bytes"
