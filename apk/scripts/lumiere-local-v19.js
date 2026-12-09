@@ -2748,6 +2748,90 @@
       return { status: "unreachable", synced: 0, total: d.items.length, syncedAt: 0 };
     });
   };
+  /* Onde assistir pelo JustWatch, sem chave: a API GraphQL pública que
+     o próprio site justwatch.com usa — sem chave, sem login — responde
+     direto do aparelho e aceita chamadas da origem do APK
+     (https://localhost). A página HTML do JustWatch NÃO serve aqui: ela
+     não manda cabeçalho CORS, então o WebView bloquearia a leitura.
+     O servidor da original pesquisava a página + busca na web + IA;
+     no APK não há servidor nem IA, então o GraphQL é o equivalente sem
+     servidor: busca por título, confere a identidade por imdbId ou por
+     ano + título parecido, e devolve as ofertas do Brasil por tipo
+     (assinatura, grátis, aluguel, compra). Nada é inventado: sem título
+     identificado, volta null e nada é gravado em cache, para tentar de
+     novo na próxima abertura. */
+  var JW_GRAPHQL_URL = "https://apis.justwatch.com/graphql";
+  var JW_SEARCH_QUERY = "query GetSearchTitles($country: Country!, $language: Language!, $first: Int!, $source: String!, $searchTitlesFilter: TitleFilter!) { searchTitles(country: $country, language: $language, first: $first, source: $source, filter: $searchTitlesFilter) { edges { node { id objectType content(country: $country, language: $language) { title fullPath originalReleaseYear externalIds { imdbId } } offers(country: $country, platform: WEB) { monetizationType package { packageId clearName } } } } } }";
+  function jwWatchProviders(item) {
+    var queries = [];
+    [item.title, item.originalTitle].forEach(function (t) { if (t && queries.indexOf(t) < 0) queries.push(t); });
+    if (!queries.length) return Promise.resolve(null);
+    function tryQuery(idx) {
+      if (idx >= queries.length) return Promise.resolve(null);
+      var ctrl = ("AbortController" in window) ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 20000) : null;
+      var body = JSON.stringify({ operationName: "GetSearchTitles",
+        variables: { country: "BR", language: "pt", first: 5, source: "web", searchTitlesFilter: { searchQuery: queries[idx] } },
+        query: JW_SEARCH_QUERY });
+      return realFetch(JW_GRAPHQL_URL, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" }, body: body, signal: ctrl ? ctrl.signal : undefined })
+        .then(function (r) { if (timer) clearTimeout(timer); if (!r.ok) throw new Error("jw http " + r.status); return r.json(); })
+        .catch(function (e) { if (timer) clearTimeout(timer); throw e; })
+        .then(function (d) {
+          var edges = (d && d.data && d.data.searchTitles && d.data.searchTitles.edges) || [];
+          var wantType = item.kind === "film" ? "MOVIE" : "SHOW";
+          var qn = stripLeadArticle(normTitle(queries[idx]));
+          var best = null, bestScore = -1;
+          edges.forEach(function (e) {
+            var n = e && e.node; if (!n) return;
+            var c = n.content || {};
+            var score = 0;
+            if (item.imdbId && c.externalIds && c.externalIds.imdbId === item.imdbId) score += 10;
+            if (n.objectType === wantType) score += 2;
+            if (item.year && c.originalReleaseYear === item.year) score += 3;
+            var cn = stripLeadArticle(normTitle(c.title || ""));
+            if (cn && (cn === qn || fuzzyTitleHit(qn, cn) || fuzzyTitleHit(cn, qn))) score += 3;
+            if (score > bestScore) { bestScore = score; best = n; }
+          });
+          /* Só vale se a identidade foi confirmada: mesmo imdbId, ou
+             mesmo ano + título parecido. Sem isso, o primeiro resultado
+             da busca poderia ser outra obra com nome parecido. */
+          var identified = false;
+          if (best) {
+            var bc = best.content || {};
+            if (item.imdbId && bc.externalIds && bc.externalIds.imdbId === item.imdbId) identified = true;
+            else if (item.year && bc.originalReleaseYear === item.year && bestScore >= 5) identified = true;
+            else if (!item.year && bestScore >= 5) identified = true;
+          }
+          if (!identified) return tryQuery(idx + 1);
+          var lists = { subscription: [], free: [], rent: [], buy: [] };
+          var map = { FLATRATE: "subscription", FREE: "free", RENT: "rent", BUY: "buy" };
+          (best.offers || []).forEach(function (o) {
+            var list = map[o && o.monetizationType];
+            var name = o && o.package && o.package.clearName;
+            if (list && name && lists[list].indexOf(name) < 0) lists[list].push(name);
+          });
+          /* "Netflix Standard with Ads" e "Amazon Prime Video with
+             Ads" são o mesmo serviço com anúncio: se o plano sem
+             anúncio já está na lista, a variante só polui. */
+          Object.keys(lists).forEach(function (k) {
+            lists[k] = lists[k].filter(function (name) {
+              if (name.indexOf(" with Ads") < 0) return true;
+              for (var i = 0; i < lists[k].length; i++) {
+                var other = lists[k][i];
+                if (other !== name && name.indexOf(other) === 0) return false;
+              }
+              return true;
+            });
+          });
+          var bc2 = best.content || {};
+          return { subscription: lists.subscription, free: lists.free, rent: lists.rent, buy: lists.buy,
+            sourceUrl: bc2.fullPath ? "https://www.justwatch.com" + bc2.fullPath : null,
+            fetchedAt: Date.now(), found: !!(lists.subscription.length || lists.free.length || lists.rent.length || lists.buy.length) };
+        })
+        .catch(function () { return tryQuery(idx + 1); });
+    }
+    return tryQuery(0);
+  }
   ACTIONS.getWatchProviders = function (args) {
     var item = findItem(args.itemId);
     if (!item) throw new Error("Título não encontrado.");
@@ -2756,19 +2840,30 @@
     if (cached && !args.force) { try { return JSON.parse(cached); } catch (e) { /* refetch */ } }
     var key = (loadDb().settings.tmdbApiKey || "").trim();
     var empty = { subscription: [], free: [], rent: [], buy: [], sourceUrl: null, fetchedAt: null, found: false };
-    if (!key || !item.imdbId) return empty;
-    return tmdbFetch("/find/" + encodeURIComponent(item.imdbId) + "?external_source=imdb_id", key).then(function (d) {
-      var res = (item.kind === "film" ? d["movie_results"] : d["tv_results"]) || [];
-      if (!res.length) return empty;
-      var media = item.kind === "film" ? "movie" : "tv";
-      return tmdbFetch("/" + media + "/" + res[0]["id"] + "/watch/providers", key).then(function (w) {
-        var br = isRecord(w["results"]) ? w["results"]["BR"] : null;
-        if (!br) return empty;
-        var names = function (list) { return (list || []).map(function (p) { return p["provider_name"]; }).filter(Boolean); };
-        var out = { subscription: names(br["flatrate"]), free: names(br["free"]), rent: names(br["rent"]), buy: names(br["buy"]),
-          sourceUrl: str(br["link"]), fetchedAt: Date.now(), found: !!(br["flatrate"] || br["free"] || br["rent"] || br["buy"]) };
-        kvPut(cacheKey, JSON.stringify(out));
-        return out;
+    /* Canal 1 — TMDB (só com chave): o id do TMDB agora resolve pelo
+       imdbId OU por título+ano, então títulos sem imdbId (importação em
+       massa, cadastro manual) também passam por aqui. */
+    var tmdbJob = Promise.resolve(null);
+    if (key) {
+      tmdbJob = tmdbResolve(item.kind, item.imdbId, item.originalTitle || item.title, item.year).then(function (ref) {
+        if (!ref) return null;
+        return tmdbFetch("/" + ref.media + "/" + ref.id + "/watch/providers", key).then(function (w) {
+          var br = isRecord(w["results"]) ? w["results"]["BR"] : null;
+          if (!br) return null;
+          var names = function (list) { return (list || []).map(function (p) { return p["provider_name"]; }).filter(Boolean); };
+          return { subscription: names(br["flatrate"]), free: names(br["free"]), rent: names(br["rent"]), buy: names(br["buy"]),
+            sourceUrl: str(br["link"]), fetchedAt: Date.now(), found: !!(br["flatrate"] || br["free"] || br["rent"] || br["buy"]) };
+        });
+      }).catch(function () { return null; });
+    }
+    return tmdbJob.then(function (tmdbOut) {
+      if (tmdbOut && tmdbOut.found) { kvPut(cacheKey, JSON.stringify(tmdbOut)); return tmdbOut; }
+      /* Canal 2 — JustWatch (sem chave): cobre quem não sincronizou o
+         TMDB e os títulos que o TMDB não tem no Brasil. */
+      return jwWatchProviders(item).then(function (jwOut) {
+        if (jwOut) { kvPut(cacheKey, JSON.stringify(jwOut)); return jwOut; }
+        if (tmdbOut) { kvPut(cacheKey, JSON.stringify(tmdbOut)); return tmdbOut; }
+        return empty;
       });
     }).catch(function () { return empty; });
   };

@@ -48,8 +48,14 @@ global.Capacitor = undefined;
 let githubReleases = [];
 let tmdbMock = null;
 let wikiMock = null;
+let jwMock = null;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  if (url.indexOf("apis.justwatch.com/graphql") >= 0 && jwMock) {
+    let body = {};
+    try { body = JSON.parse((init && init.body) || "{}"); } catch (e) {}
+    return new Response(JSON.stringify(jwMock(body)), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   if (url.indexOf("api.themoviedb.org/3") >= 0 && tmdbMock) {
     return new Response(JSON.stringify(tmdbMock(url)), { status: 200, headers: { "Content-Type": "application/json" } });
   }
@@ -304,6 +310,60 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     it1b && it1b.ageRatingBr === 16 && it1b.ageRatingState === "ok"
     && it2b && it2b.ageRatingBr === 14 && it2b.ageRatingState === "ok", stRated.data.items);
   tmdbMock = null;
+
+  // Onde assistir (JustWatch): antes o APK só consultava o TMDB — sem
+  // chave sincronizada no APK, ou sem imdbId no título, voltava vazio
+  // e a seção ficava em "Não encontrei disponibilidade...". Agora há
+  // o canal do JustWatch (GraphQL público, sem chave, direto do
+  // aparelho), e o TMDB resolve o id por título+ano quando não há
+  // imdbId. Nada é inventado: sem título identificado, volta vazio e
+  // não grava cache.
+  let jwCalls = 0;
+  jwMock = (body) => {
+    jwCalls++;
+    const q = (body.variables && body.variables.searchTitlesFilter && body.variables.searchTitlesFilter.searchQuery) || "";
+    if (q === "Clube da Luta") return { data: { searchTitles: { edges: [{ node: { id: "tm42409", objectType: "MOVIE",
+      content: { title: "Clube de Combate", fullPath: "/br/filme/clube-da-luta", originalReleaseYear: 1999, externalIds: { imdbId: "tt0137523" } },
+      offers: [{ monetizationType: "FLATRATE", package: { packageId: 8, clearName: "Netflix" } },
+        { monetizationType: "FLATRATE", package: { packageId: 8, clearName: "Netflix" } },
+        { monetizationType: "FLATRATE", package: { packageId: 119, clearName: "Amazon Prime Video" } },
+        { monetizationType: "FLATRATE", package: { packageId: 2100, clearName: "Amazon Prime Video with Ads" } },
+        { monetizationType: "RENT", package: { packageId: 2, clearName: "Apple TV Store" } }] } }] } } };
+    return { data: { searchTitles: { edges: [] } } };
+  };
+  // A chave "TESTKEY" ficou no banco do sync, mas o TMDB está sem
+  // mock (404) — o canal do TMDB falha e o JustWatch assume.
+  const watch1 = await callAction("getWatchProviders", { itemId: 1 });
+  check("onde assistir sem TMDB vem do JustWatch (assinatura + aluguel)",
+    watch1.data && watch1.data.found === true
+    && watch1.data.subscription.join(",") === "Netflix,Amazon Prime Video"
+    && watch1.data.rent.join(",") === "Apple TV Store"
+    && watch1.data.sourceUrl === "https://www.justwatch.com/br/filme/clube-da-luta", watch1);
+  const watch1b = await callAction("getWatchProviders", { itemId: 1 });
+  check("onde assistir usa o cache de 7 dias (sem nova chamada)",
+    watch1b.data && watch1b.data.found === true && jwCalls === 1, { jwCalls });
+  // TMDB respondendo vence o JustWatch (força a releitura).
+  tmdbMock = (url) => {
+    if (url.indexOf("/configuration") >= 0) return {};
+    if (url.indexOf("/find/tt0137523") >= 0) return { movie_results: [{ id: 550 }], tv_results: [] };
+    if (url.indexOf("/movie/550/watch/providers") >= 0) return { results: { BR: { flatrate: [{ provider_name: "HBO Max" }], link: "https://www.themoviedb.org/movie/550-clube-da-luta/watch" } } };
+    return {};
+  };
+  const watchTmdb = await callAction("getWatchProviders", { itemId: 1, force: true });
+  check("onde assistir prefere o TMDB quando ele responde",
+    watchTmdb.data && watchTmdb.data.found === true
+    && watchTmdb.data.subscription.join(",") === "HBO Max" && jwCalls === 1, watchTmdb);
+  tmdbMock = null;
+  // Sem título identificado no JustWatch, volta vazio e NÃO grava
+  // cache — a próxima abertura tenta de novo.
+  const watch2 = await callAction("getWatchProviders", { itemId: 2, force: true });
+  check("onde assistir sem identificação volta vazio",
+    watch2.data && watch2.data.found === false && watch2.data.subscription.length === 0, watch2);
+  const callsBefore = jwCalls;
+  await callAction("getWatchProviders", { itemId: 2 });
+  check("vazio sem identificação não grava cache (tenta de novo)",
+    jwCalls > callsBefore, { jwCalls, callsBefore });
+  jwMock = null;
 
   // Mídia do detalhe sem chave: sem TMDB, filmes voltavam vazios e as
   // abas Imagens/Vídeo nem apareciam. O fallback resolve o trailer

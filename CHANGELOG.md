@@ -246,6 +246,24 @@ arquivo `.apk` anexado. Não é Play Store.
   do título — nada é inventado e nada sem verificação aparece. Com
   a chave do TMDB sincronizada no APK, a coleta original já devolve
   tudo e este caminho nem roda.
+- O detalhe no APK não mostrava onde assistir (streaming, aluguel,
+  compra): a camada local só consultava o TMDB — sem chave do TMDB
+  sincronizada no APK, ou sem imdbId no título, voltava vazio e a
+  seção ficava em "Não encontrei disponibilidade...". Na original, a
+  pesquisa é feita no servidor (página do JustWatch + busca na web +
+  IA), e esse caminho não existe no APK. Agora há dois canais no
+  aparelho, sem servidor: 1) TMDB com chave (o id agora resolve por
+  título+ano quando não há imdbId) e 2) JustWatch pela API GraphQL
+  pública que o próprio justwatch.com usa — sem chave, sem login —
+  que aceita chamadas da origem do APK (a página HTML do JustWatch
+  não serve: sem cabeçalho CORS, o WebView bloquearia a leitura).
+  A identidade é conferida por imdbId ou por ano + título parecido,
+  antes de mostrar qualquer oferta; sem título identificado, volta
+  vazio e não grava cache. Variantes "with Ads" do mesmo serviço não
+  poluem a lista. Verificado ao vivo: Clube da Luta volta Netflix,
+  Amazon Prime Video e aluguel na Apple TV Store; O Senhor dos Anéis
+  volta assinatura, aluguel e compra. O resultado fica em cache por
+  7 dias, como na original.
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 
