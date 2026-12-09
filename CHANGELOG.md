@@ -110,6 +110,18 @@ arquivo `.apk` anexado. Não é Play Store.
   WebView recusar o áudio sem gesto do usuário, o retry no primeiro
   toque agora se rearma a cada recusa, até tocar (antes, armava uma
   única vez). Com a intro desligada, o replay não é gasto.
+- Bug da intro no menu corrigido (2026-12-09): o replay da v7 fazia
+  a musiquinha tocar uma vez ao abrir um app já salvo, direto no
+  menu — fora do boas-vindas. Agora a intro toca SOMENTE na
+  primeira abertura do app ou depois de formatar/resetar: ela só
+  toca quando o app abre no boas-vindas (onboarding ainda não
+  concluído); num app já salvo, que abre direto no menu, ela não
+  toca nunca. O marcador da intro passou a viver dentro do banco
+  do app, que o reset apaga — então, depois de formatar, a
+  primeira abertura volta a tocar a intro, mesmo que o reset tenha
+  sido feito ainda no APK antigo. O replay da v7 foi removido e o
+  marcador velho é apagado ao abrir no menu. Com a intro ou os sons
+  desligados, continua sem tocar.
 - Transições do onboarding no APK: as páginas da introdução
   (bem-vindo → categorias → extras) agora entram com deslize
   direcional — para a frente, da direita; voltando, da esquerda —

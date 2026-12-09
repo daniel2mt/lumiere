@@ -457,24 +457,51 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   lxS.playIntro();
   await new Promise((res) => setTimeout(res, 20));
   check("intro não toca de novo", audioPlays2.length === introBefore + 1, { plays: audioPlays2.length });
-  // BUG da intro (2026-12-09): marcador antigo gasto (APK da V6, em
-  // que a intro vinha ligada junto com todos os sons) não pode calar
-  // a intro — ela toca de novo uma única vez depois da correção,
-  // mesmo para quem já abriu o app antes, sem apagar nada.
-  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true }));
-  const legacyBefore = audioPlays2.length;
+  // BUG da intro no menu (2026-12-09): o app já salvo abria tocando a
+  // intro no menu — a intro só pode tocar na primeira abertura, isto
+  // é, quando o onboarding ainda não foi concluído (interests vazio,
+  // o mesmo sinal que o app usa para mostrar o boas-vindas). O replay
+  // único da v7 foi removido: ele fazia a intro tocar uma vez no menu.
+  // O marcador vive dentro do banco do app (kv "lx:introPlayed"), que
+  // o reset apaga — então o reset volta a tocar a intro mesmo que
+  // tenha sido feito ainda no APK antigo (marcador velho ignorado).
+  async function setAppInterests(list) {
+    await callAction("updateSettings", { interests: list });
+  }
+  // App já salvo (abre no menu): a intro NÃO toca, mesmo com o
+  // marcador gasto da v6/v7 — e o marcador velho é limpo na abertura.
+  await setAppInterests(["film", "series"]);
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true, introReplayV7: true }));
+  const savedBefore = audioPlays2.length;
+  check("app já salvo: intro não toca no menu",
+    lxS.playIntro() === false && audioPlays2.length === savedBefore, { plays: audioPlays2.length });
+  check("app já salvo: abrir no menu limpa o marcador velho da intro",
+    lxS.introPlayed() === false && !JSON.parse(store.get("lumiere-apk-v1") || "{}").introPlayed, { played: lxS.introPlayed() });
+  check("app já salvo sem marcador: intro também não toca",
+    lxS.playIntro() === false && audioPlays2.length === savedBefore, { plays: audioPlays2.length });
+  // Depois de formatar/resetar (interests vazio de novo): a intro
+  // volta a tocar na primeira abertura, mesmo com marcador velho de
+  // um reset feito ainda no APK antigo.
+  await setAppInterests([]);
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true, introReplayV7: true }));
+  const resetBefore = audioPlays2.length;
   lxS.playIntro();
   await new Promise((res) => setTimeout(res, 20));
-  check("intro com marcador antigo toca de novo uma vez (replay v7)",
-    audioPlays2.length === legacyBefore + 1 && String(audioPlays2[audioPlays2.length - 1].src).indexOf("intro-projetor.mp3") >= 0 && lxS.introPlayed() === true, { plays: audioPlays2.length });
+  check("depois do reset: intro toca de novo na primeira abertura",
+    audioPlays2.length === resetBefore + 1 && String(audioPlays2[audioPlays2.length - 1].src).indexOf("intro-projetor.mp3") >= 0 && lxS.introPlayed() === true, { plays: audioPlays2.length });
   lxS.playIntro();
   await new Promise((res) => setTimeout(res, 20));
-  check("depois do replay, a intro não toca de novo",
-    audioPlays2.length === legacyBefore + 1, { plays: audioPlays2.length });
-  // Com a intro desligada, o replay não é gasto: fica para a
-  // primeira abertura com a intro ligada.
-  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true, soundOn: { intro: false } }));
-  check("intro desligada não toca nem gasta o replay",
+  check("depois do reset, a intro não toca de novo",
+    audioPlays2.length === resetBefore + 1, { plays: audioPlays2.length });
+  // Com a intro desligada, a primeira abertura passa em silêncio e
+  // o marcador não é gasto: fica para a primeira abertura com a
+  // intro ligada. (Volta ao menu primeiro, para limpar o marcador
+  // da abertura anterior, e volta à primeira abertura.)
+  await setAppInterests(["film", "series"]);
+  lxS.playIntro(); // abertura no menu: limpa o marcador
+  await setAppInterests([]);
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { intro: false } }));
+  check("intro desligada não toca nem marca como tocada",
     lxS.playIntro() === false && lxS.introPlayed() === false, { played: lxS.introPlayed() });
   // Autoplay bloqueado: play recusado não marca como tocada e o
   // retry no primeiro toque toca a intro (e rearma se recusar de novo).

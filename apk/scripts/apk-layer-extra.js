@@ -448,10 +448,20 @@
        abertura depois de ligar os sons. Sem autoplay enganado: o
        WebView bloqueia áudio sem gesto do usuário, então se o play
        inicial for recusado, tenta de novo no primeiro toque na tela
-       (e rearma a cada recusa, até tocar). Correção 2026-12-09: o
-       marcador antigo é ignorado uma única vez (introReplayV7), para
-       a intro tocar de novo na primeira abertura depois da correção
-       mesmo para quem já abriu o app antes — sem apagar o catálogo.
+       (e rearma a cada recusa, até tocar). Correção 2026-12-09: a
+       intro toca SÓ quando o app abre no boas-vindas — isto é,
+       quando o onboarding ainda não foi concluído (settings.interests
+       vazio, o mesmo sinal que o app usa para mostrar o boas-vindas
+       em vez do menu). Num app já salvo, que abre direto no menu, a
+       intro NÃO toca — o replay único da v7 (introReplayV7), que
+       fazia a intro tocar uma vez no menu depois da correção, foi
+       removido. O marcador da intro vive DENTRO do banco do app
+       (kv "lx:introPlayed"), não na chave separada do APK: o reset
+       do app ("Redefinir o app") zera o banco e, com ele, o
+       marcador — então, depois de formatar, a primeira abertura
+       volta a tocar a intro, mesmo que o reset tenha sido feito
+       ainda no APK antigo. O marcador velho da chave do APK é
+       ignorado e apagado quando o app abre no menu.
      - V7 (2026-12-09): tirando a intro (intocada, pico 0,45), os
        outros 5 sons ficaram bem mais sutis — arquivo com pico 0,15
        (v6 era 0,38) e volume de reprodução 0,6 (roleta 0,7), quase
@@ -560,29 +570,46 @@
     lxVibrateOnce(12);
   }
   /* A intro toca uma vez só, na primeira abertura com os sons
-     ligados. O marcador só é gravado quando o play é aceito: se o
-     WebView recusar o áudio sem gesto do usuário, tenta de novo no
-     primeiro toque na tela (e rearma a cada recusa, até tocar).
-     BUG da intro (2026-12-09): no aparelho do Daniel o marcador
-     introPlayed já estava gasto — ele veio do APK da V6, em que a
-     intro vinha ligada junto com todos os sons — então a v7, com
-     "só a intro ligada", nunca tocava a intro de novo: o primeiro
-     `if` devolvia false antes de qualquer play. Correção: o
-     marcador antigo é ignorado uma única vez (introReplayV7): na
-     primeira abertura depois desta correção a intro toca de novo,
-     mesmo para quem já abriu o app antes, e só aí os dois
-     marcadores são gravados — sem apagar o catálogo nem mexer em
-     nada guardado. Com os sons ou a intro desligados, o replay
-     não é gasto: fica para a primeira abertura com a intro ligada. */
-  var LX_INTRO_REPLAY_KEY = "introReplayV7";
+     ligados — e SÓ na primeira abertura. "Primeira abertura" aqui é
+     o mesmo que o app entende por boas-vindas: o onboarding ainda
+     não foi concluído, isto é, settings.interests está vazio no
+     banco do app (lumiere-apk-db-v1, o mesmo sinal que o app usa
+     para mostrar o boas-vindas em vez do menu). Num app já salvo,
+     que abre direto no menu (interests preenchido), a intro NÃO
+     toca, mesmo que algum marcador antigo exista. O marcador só é
+     gravado quando o play é aceito: se o WebView recusar o áudio
+     sem gesto do usuário, tenta de novo no primeiro toque na tela
+     (e rearma a cada recusa, até tocar).
+     O marcador vive DENTRO do banco do app (kv "lx:introPlayed"),
+     e não na chave separada do APK: o reset do app ("Redefinir o
+     app") zera o banco — e com ele o marcador — então, depois de
+     formatar, a primeira abertura volta a tocar a intro, mesmo que
+     o reset tenha sido feito ainda no APK antigo. O replay único da
+     v7 (introReplayV7) e o marcador velho da chave do APK
+     (introPlayed em lumiere-apk-v1) são ignorados: abrir no menu
+     apaga os dois, para não ficar lixo no aparelho de quem já
+     tinha a v7. "Limpar cache" também zera o kv — mas o portão
+     (interests) continua bloqueando a intro no menu, então nada
+     toca fora da primeira abertura. */
+  var LX_INTRO_KV_KEY = "lx:introPlayed";
+  function lxIsFirstOpening() {
+    try { var s = loadDb().settings; var it = s && s.interests; return !(Array.isArray(it) && it.length > 0); } catch (e) { return true; }
+  }
   var lxIntroRetryArmed = false;
   function lxIntroAlreadyPlayed() {
-    if (!lxApkGet(LX_INTRO_REPLAY_KEY)) return false;
-    return !!lxApkGet("introPlayed");
+    try { var kv = loadDb().kv; return !!(kv && kv[LX_INTRO_KV_KEY]); } catch (e) { return false; }
   }
   function lxMarkIntroPlayed() {
-    lxApkSet("introPlayed", true);
-    lxApkSet(LX_INTRO_REPLAY_KEY, true);
+    try { kvPut(LX_INTRO_KV_KEY, "1"); } catch (e) { /* sem marcar, a intro pode tocar de novo na próxima abertura */ }
+    lxClearLegacyIntroMarkers();
+  }
+  function lxClearLegacyIntroMarkers() {
+    lxApkSet("introPlayed", null);
+    lxApkSet("introReplayV7", null);
+  }
+  function lxClearIntroMarkers() {
+    try { var d = loadDb(); if (d.kv) delete d.kv[LX_INTRO_KV_KEY]; saveDb(); } catch (e) { /* sem limpar, o portão do menu já bloqueia a intro */ }
+    lxClearLegacyIntroMarkers();
   }
   function lxArmIntroRetry() {
     if (lxIntroRetryArmed) return;
@@ -597,6 +624,10 @@
     try { document.addEventListener("touchstart", retry); } catch (e) { /* idem */ }
   }
   function lxMaybePlayIntro() {
+    /* App já salvo (abre no menu): nunca toca a intro — e limpa o
+       marcador, para que um reset futuro volte a tocar a intro na
+       primeira abertura (o reset não apaga esta chave). */
+    if (!lxIsFirstOpening()) { lxClearIntroMarkers(); return false; }
     if (lxIntroAlreadyPlayed()) return false;
     if (!lxSoundOn("intro")) return false;
     var p = lxPlaySoundFile("intro", 1);
@@ -804,7 +835,7 @@
   try { lxMaybePlayIntro(); } catch (e) { /* sem a intro, o app segue */ }
   window.__lxSounds = {
     play: lxPlaySound, haptic: lxHaptic, classify: lxClassifyActionBtn,
-    playIntro: lxMaybePlayIntro, introPlayed: lxIntroAlreadyPlayed, sounds: LX_SOUND_DEFS,
+    playIntro: lxMaybePlayIntro, introPlayed: lxIntroAlreadyPlayed, firstOpening: lxIsFirstOpening, sounds: LX_SOUND_DEFS,
     soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn,
     soundSetting: lxSoundSetting, rouletteSpinCheck: lxRouletteSpinCheck
   };
