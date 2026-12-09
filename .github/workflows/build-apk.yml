@@ -81,7 +81,14 @@ jobs:
         # sem o ícone da tela de boas-vindas.
         run: |
           cp ../web/assets/lumiere-icon-* www/assets/
-          for f in $(grep -o 'lumiere-icon-[A-Za-z0-9_.-]*' www/assets/index-*.js | sort -u); do
+          # -h: sem o nome do arquivo na frente de cada ocorrência. Com
+          # dois bundles em www/assets (o rebase 0af21b8 deixou o antigo
+          # index-nmazj602.js parado no repo, porque o push de snapshot
+          # não apaga arquivos), o grep prefixava
+          # "www/assets/index-XXX.js:" a cada nome e o teste abaixo
+          # procurava um arquivo inexistente — foi o que quebrou as runs
+          # 16 e 17 em menos de 1 s, sem faltar ícone nenhum.
+          for f in $(grep -h -o 'lumiere-icon-[A-Za-z0-9_.-]*' www/assets/index-*.js | sort -u); do
             test -f "www/assets/$f" || { echo "ERRO: ícone referenciado ausente: $f" >&2; exit 1; }
           done
           ls www/assets/lumiere-icon-*
