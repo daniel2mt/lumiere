@@ -65,6 +65,15 @@ arquivo `.apk` anexado. Não é Play Store.
   GitHub Actions); a camada local e as bibliotecas são geradas no CI.
 
 ### Bugs corrigidos
+- O APK instalado mostrava o ícone genérico do Capacitor, e não o ícone
+  do Daniel: o script `apk/scripts/apply-icons.sh` procurava
+  `lumiere-icon-512.png` e os adaptativos 432 em `client/src/assets/` e
+  `web/assets/`, onde esses arquivos não existem no repositório, e saía
+  em silêncio mantendo os ícones padrão. Os cortes exatos do Daniel
+  agora vão vendados em `apk/assets/icons/` (512 e adaptativos 432) e o
+  script usa esses arquivos primeiro — com o recorte
+  `lumiere-icon-cut.png` como reserva — e falha o build se não achar
+  nenhum ícone, em vez de embarcar o genérico em silêncio.
 - Primeiro build no GitHub Actions falhava no passo "Gerar camada local
   do APK + vendors" (`ENOENT` em `lumiere-local-v19.js`): o script
   procurava a camada em `~/workspace/ts-spaces/lumiere-web/assets`,
