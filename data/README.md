@@ -4,8 +4,10 @@ Banco de dados do app Lumière, construído aos poucos, em lotes, a partir de
 fontes oficiais públicas — **sem chave de API e sem nomes traduzidos por IA**.
 
 **Regra do Daniel (2026-12-09): o banco só é aplicado no app depois que
-estiver pronto.** Até lá, ele vive aqui, crescendo lote a lote. Nada deste
-banco é consumido pelo app ou pelo APK enquanto estiver incompleto.
+estiver pronto — e depois de uma rechecagem final de todos os lotes.**
+Até lá, ele vive aqui, crescendo lote a lote. Nada deste banco é consumido
+pelo app ou pelo APK enquanto estiver incompleto. Ver `PROGRESS.md`, seção
+"Rechecagem final obrigatória".
 
 ## Meta
 

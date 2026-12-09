@@ -49,6 +49,33 @@ pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
 4. **Novelas e doramas ainda não têm lote próprio** — entram nos próximos
    lotes (TVMaze cobre parte; Wikidata, o resto).
 
+## Rechecagem final obrigatória — antes de aplicar no app (regra do Daniel, 2026-12-09)
+
+**Depois que todos os lotes estiverem prontos, e antes de transformar o
+banco numa atualização do app, o Daniel vai pedir para rechecar os lotes.**
+Nenhum lote é aplicado no app sem passar por essa rechecagem. Ela cobre:
+
+- **O que não foi aplicado no lote 1** — tudo que ficou pendente, ausente
+  ou incompleto no primeiro lote (ex.: `pt_br` ausente em séries e animes,
+  novelas/doramas sem lote próprio, filmes sem ordem de popularidade).
+- **O que foi pouco aplicado no lote 2** — tudo que o lote 2 só aplicou
+  parcialmente (ex.: enriquecimento de `pt_br` por fontes secundárias,
+  ordenação por popularidade), para ser completado na rechecagem.
+- **Todos os lotes, de novo** — conferir cada lote contra as regras atuais
+  (nomes oficiais, nunca IA; anime com japonês + inglês + pt-BR oficial;
+  sem duplicatas de `id`), e atualizar da melhor forma possível antes de
+  aplicar.
+
+Só depois dessa rechecagem o banco vira atualização do app.
+
+**Popularidade por fonte independente (regra do Daniel, 2026-12-09):** caso
+não se consiga achar no mesmo lugar a fonte e a popularidade, procura-se a
+popularidade num lugar e faz-se o dado em outro — ou num terceiro, num
+quarto, independente. Tanto faz quantas fontes forem preciso: a popularidade
+pode vir de uma fonte, o registro de outra, e o complemento (ex.: o `pt_br`)
+de uma terceira ou quarta fonte oficial. Ver `SCHEMA.md`, seção
+"Popularidade: consulta dupla/tripla".
+
 ## Próximos lotes
 
 Lote 2 em diante: repetir `data/scripts/fetch_batch.py <n>` (500 filmes + 500

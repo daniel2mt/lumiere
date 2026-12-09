@@ -74,6 +74,14 @@ registro construído no Wikidata. Nunca usar a fonte de popularidade como
 desculpa para inventar nome: a lista só diz *o que* buscar; os nomes vêm
 sempre de fontes oficiais.
 
+**Fonte independente (regra do Daniel, 2026-12-09):** caso não se consiga
+achar no mesmo lugar a fonte e a popularidade, procura-se a popularidade num
+lugar e faz-se o dado em outro — ou num terceiro, num quarto, independente.
+Tanto faz quantas fontes forem preciso: a popularidade pode vir de uma
+fonte, o registro de outra, e o complemento (ex.: o `pt_br`) de uma terceira
+ou quarta fonte oficial. O que importa é que cada pedaço venha de uma fonte
+oficial, não que venham todos do mesmo lugar.
+
 ## Pessoa / bio (`data/people/`, ainda não iniciado)
 
 - Guardar **só a bio** da pessoa (texto curto oficial).
