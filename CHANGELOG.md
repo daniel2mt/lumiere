@@ -30,6 +30,73 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 Primeira versão do APK (Capacitor), publicada como GitHub Release com o
 arquivo `.apk` anexado. Não é Play Store.
 
+### Correções do teste do Daniel no run 44 (2026-12-09, 3ª rodada)
+
+- Adicionar na busca não abre mais a ficha: a telinha do item
+  adicionado abre depois do clique (a adição é assíncrona), e a
+  correção anterior desarmava a supressão antes de a telinha existir —
+  por isso ela ficava aberta. Agora a supressão só desarma depois de
+  já ter visto a telinha e ela ter sumido de verdade. Clicar no nome
+  ou na capa continua abrindo a ficha normalmente.
+- Toque longo no pôster (novo): segurar o dedo num filme, série ou
+  anime do menu abre um balãozinho com apagar da lista, marcar como
+  assistido, marcar para assistir em breve, favoritar, adicionar a uma
+  coleção, ver detalhes e compartilhar. O toque longo não abre a ficha
+  junto.
+- Aba Coleções: a trava de 350 ms na troca de exibição foi removida —
+  era ela que às vezes descartava o clique e deixava a troca presa, com
+  uma capa em zoom gigante ocupando a tela. O carrossel agora só
+  aplica o tamanho grande nos cartões das coleções (antes aplicava em
+  qualquer filho da lista), as capas têm altura máxima, e se alguma
+  capa mesmo assim ficar maior que a tela o app volta sozinho para
+  Lista em vez de travar.
+- Tamanho P/M/G nas Coleções: os botões Pôster/Grade/Lista não
+  aplicavam nada (a classe aplicada não batia com a do CSS). Agora são
+  P/M/G e mudam de verdade o tamanho: P deixa as capas menores (4 por
+  linha), M é o padrão (3 por linha) e G deixa maiores (2 por linha),
+  na Pasta, no Carrossel e dentro da coleção aberta.
+- Notificação duplicada na filmografia: quando o balão da coleção
+  abre, o aviso de cima some junto — fica só uma notificação.
+- ✓, ✕ e ✎ das coleções: estavam dentro do próprio botão da coleção
+  (botão dentro de botão não clica no Android) e o ✓ era pequeno e
+  mal colocado. Saíram para o cabeçalho do cartão, fora do botão,
+  com 44 px de área de toque, o ✓ em círculo dourado no padrão
+  Lumière, e o cartão da coleção continua clicável.
+- Tag da busca mostra o tipo de verdade: na aba Filmes, One Piece
+  aparecia com a tag de filme. Agora a sugestão é verificada na fonte
+  e a tag mostra Filme, Série ou Anime conforme a obra é.
+- Sugestões em ordem de popularidade: "filmografia Tarantino" mostrava
+  vários Tarantinos sem o mais famoso. Os candidatos agora são
+  ordenados pelo número de links no Wikidata, e o mais famoso vem
+  primeiro.
+- Filmografia que adiciona de verdade: clicar em "Adicionar
+  filmografia" só carregava e não adicionava nada. Causa: as obras do
+  TVMaze vêm como "série" mesmo quando são filmes (Pulp Fiction é um
+  "show" lá), e em modo massa o tipo diferente vira dúvida e a adição
+  é rejeitada. Agora o tipo é verificado antes e a adição já pede o
+  tipo certo. Se o primeiro nome achado não tem obras, os outros
+  candidatos com o mesmo sobrenome são tentados em ordem de fama.
+- Sombreado da descrição: continua legível, agora com bordas
+  arredondadas, um pouco maior (com espaço para as letras) e halo mais
+  forte, no conceito Lumière.
+- Remover do catálogo na ficha: ao abrir um filme, série ou anime
+  agora há um botão "Remover do catálogo" (com confirmação em dois
+  toques) logo abaixo de "Adicionar a uma coleção".
+- Notificação dura 1 segundo (antes 2 s), com uma listrinha dourada
+  na cor do tema diminuindo de fora para dentro, como um contador — a
+  listrinha some junto com a notificação. Entrada e saída mais fluidas
+  e bonitas, ainda rápidas.
+- Transições mais encorpadas: a introdução (boas-vindas) estava muito
+  rápida e parecia barata — agora entra com mais presença (0,65 s,
+  com os elementos em cascata), sem ficar lenta. O mesmo vale para
+  abrir a ficha de um filme, série ou pôster.
+- Botão "Não detectados": não aparecia mesmo quando a importação não
+  achava algo, porque ele só nascia das linhas "Não encontrado" da
+  tela. Agora, com a detecção parada, as linhas da caixa que não
+  viraram título detectado também contam como não detectadas — o botão
+  aparece sempre que houver pendência. A importação continua sem
+  travar.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,

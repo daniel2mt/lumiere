@@ -351,19 +351,19 @@
     try {
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
-      st.textContent = "@keyframes lx-ob-in-fwd{0%{opacity:0;transform:translateX(22px)}to{opacity:1;transform:translateX(0)}}"
-        + "@keyframes lx-ob-in-back{0%{opacity:0;transform:translateX(-22px)}to{opacity:1;transform:translateX(0)}}"
-        + "@keyframes lx-ob-child{0%{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}"
-        + ".lx-ob-fwd.view-enter{animation:.38s cubic-bezier(.22,.8,.3,1) both lx-ob-in-fwd}"
-        + ".lx-ob-back.view-enter{animation:.38s cubic-bezier(.22,.8,.3,1) both lx-ob-in-back}"
-        + ".lx-ob-fwd>*,.lx-ob-back>*{animation:lx-ob-child .45s cubic-bezier(.22,.8,.3,1) both}"
-        + ".lx-ob-fwd>:nth-child(1),.lx-ob-back>:nth-child(1){animation-delay:.02s}"
-        + ".lx-ob-fwd>:nth-child(2),.lx-ob-back>:nth-child(2){animation-delay:.05s}"
-        + ".lx-ob-fwd>:nth-child(3),.lx-ob-back>:nth-child(3){animation-delay:.08s}"
-        + ".lx-ob-fwd>:nth-child(4),.lx-ob-back>:nth-child(4){animation-delay:.11s}"
+      st.textContent = "@keyframes lx-ob-in-fwd{0%{opacity:0;transform:translateX(34px) scale(.985)}to{opacity:1;transform:translateX(0)}}"
+        + "@keyframes lx-ob-in-back{0%{opacity:0;transform:translateX(-34px) scale(.985)}to{opacity:1;transform:translateX(0)}}"
+        + "@keyframes lx-ob-child{0%{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}"
+        + ".lx-ob-fwd.view-enter{animation:.65s cubic-bezier(.22,.8,.3,1) both lx-ob-in-fwd}"
+        + ".lx-ob-back.view-enter{animation:.65s cubic-bezier(.22,.8,.3,1) both lx-ob-in-back}"
+        + ".lx-ob-fwd>*,.lx-ob-back>*{animation:lx-ob-child .7s cubic-bezier(.22,.8,.3,1) both}"
+        + ".lx-ob-fwd>:nth-child(1),.lx-ob-back>:nth-child(1){animation-delay:.04s}"
+        + ".lx-ob-fwd>:nth-child(2),.lx-ob-back>:nth-child(2){animation-delay:.09s}"
+        + ".lx-ob-fwd>:nth-child(3),.lx-ob-back>:nth-child(3){animation-delay:.24s}"
+        + ".lx-ob-fwd>:nth-child(4),.lx-ob-back>:nth-child(4){animation-delay:.19s}"
         + ".lx-ob-fwd>:nth-child(5),.lx-ob-back>:nth-child(5){animation-delay:.14s}"
-        + ".lx-ob-fwd>:nth-child(6),.lx-ob-back>:nth-child(6){animation-delay:.17s}"
-        + "@media (prefers-reduced-motion:reduce){.lx-ob-fwd.view-enter,.lx-ob-back.view-enter,.lx-ob-fwd>*,.lx-ob-back>*{animation:none!important}}"
+        + ".lx-ob-fwd>:nth-child(6),.lx-ob-back>:nth-child(6){animation-delay:.28s}"
+        + "@keyframes lxDetailIn{0%{opacity:0;transform:translateY(16px) scale(.975)}to{opacity:1;transform:translateY(0) scale(1)}}.view-enter.fixed.inset-0{animation:lxDetailIn .6s cubic-bezier(.22,1,.36,1) both}@media (prefers-reduced-motion:reduce){.lx-ob-fwd.view-enter,.lx-ob-back.view-enter,.lx-ob-fwd>*,.lx-ob-back>*{animation:none!important}}"
         + "[data-transitions='off'] .lx-ob-fwd.view-enter,[data-transitions='off'] .lx-ob-back.view-enter,[data-transitions='off'] .lx-ob-fwd>*,[data-transitions='off'] .lx-ob-back>*{animation:none!important}";
       document.head.appendChild(st);
       LX_OB_CSS_DONE = true;
@@ -456,7 +456,7 @@
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
       st.textContent = ".detail-art-text,.detail-art-text *{text-shadow:0 2px 3px rgba(0,0,0,.97),0 3px 8px rgba(0,0,0,.95),0 6px 18px rgba(0,0,0,.92),0 10px 40px rgba(0,0,0,.88),0 0 70px rgba(0,0,0,.82),0 0 130px rgba(0,0,0,.68)}"
-        + ".detail-art-text{background:radial-gradient(120% 100% at 50% 40%,rgba(0,0,0,.78) 0%,rgba(0,0,0,.58) 55%,rgba(0,0,0,.2) 85%,rgba(0,0,0,0) 100%)}"
+        + ".detail-art-text{border-radius:18px;padding:12px 16px;background:radial-gradient(120% 100% at 50% 40%,rgba(0,0,0,.88) 0%,rgba(0,0,0,.72) 55%,rgba(0,0,0,.32) 85%,rgba(0,0,0,0) 100%)}"
         + "[aria-label=\"Notas dos sites\"] span{text-shadow:0 2px 3px rgba(0,0,0,.97),0 3px 8px rgba(0,0,0,.95),0 6px 18px rgba(0,0,0,.92),0 10px 40px rgba(0,0,0,.88),0 0 70px rgba(0,0,0,.82)}";
       document.head.appendChild(st);
       LX_DETAIL_SHADOW_DONE = true;
@@ -2765,6 +2765,65 @@
       ACTIONS.addFromSearch = lxWrappedAddFromSearch;
     }
   } catch (e) { /* sem o envoltório, a adição segue como a original */ }
+  /* Tag da busca com o tipo de verdade (2026-12-09, 3ª rodada):
+     a sugestão vem com o kind da aba em que se buscou ("Filme" na
+     aba Filmes, mesmo para One Piece), e é esse kind que a tela
+     mostra embaixo do título. Aqui o envoltório de searchTitles
+     verifica o tipo de verdade na fonte (o mesmo lxVerifyKind do
+     Adicionar) e guarda o rótulo certo por título — a varredura
+     da busca troca a tag na tela. O kind da sugestão em si não
+     muda (o Adicionar continua usando o envoltório de tipo). */
+  var LX_SEARCH_TRUE_KIND = {};
+  var lxOrigSearchTitles = null;
+  try {
+    lxOrigSearchTitles = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitles === "function" && !ACTIONS.searchTitles.__lxTrueKind) {
+      var lxWrappedSearchTitles = function (args) {
+        return lxOrigSearchTitles(args).then(function (res) {
+          var list = (res && Array.isArray(res.suggestions)) ? res.suggestions : [];
+          var jobs = list.map(function (sg) {
+            var a = { kind: sg.kind, imdbId: sg.imdbId, tvmazeId: sg.tvmazeId, displayTitle: sg.title };
+            return lxVerifyKind(a).then(function (v) {
+              if (!v) return;
+              var label = v === "film" ? "Filme" : v === "series" ? "Série" : "Anime";
+              LX_SEARCH_TRUE_KIND[lxFold(sg.title) + "|" + (sg.year || "")] = label;
+            }).catch(function () {});
+          });
+          return Promise.all(jobs).then(function () { return res; });
+        });
+      };
+      lxWrappedSearchTitles.__lxTrueKind = true;
+      ACTIONS.searchTitles = lxWrappedSearchTitles;
+    }
+  } catch (e) { /* sem o envoltório, a tag segue como a da aba */ }
+  function lxSearchFixTags() {
+    try {
+      if (!document.querySelectorAll) return;
+      var rows = document.querySelectorAll("li.tile-press");
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var btns = row.querySelectorAll ? row.querySelectorAll('button[aria-label^="Ver detalhes"]') : [];
+        if (!btns.length) continue;
+        var txt = String(row.textContent || "");
+        var m = /\b(Filme|Série|Anime)\b/.exec(txt);
+        if (!m) continue;
+        var title = "";
+        var spans = row.querySelectorAll ? row.querySelectorAll("span") : [];
+        for (var j = 0; j < spans.length; j++) {
+          var t = String(spans[j].textContent || "").trim();
+          if (t && t !== m[0] && t.length > 1) { title = t; break; }
+        }
+        if (!title) continue;
+        var key = null;
+        Object.keys(LX_SEARCH_TRUE_KIND).forEach(function (k) { if (k.indexOf(lxFold(title)) === 0) key = k; });
+        if (!key || LX_SEARCH_TRUE_KIND[key] === m[0]) continue;
+        for (var k2 = 0; k2 < btns.length; k2++) {
+          var btxt = String(btns[k2].textContent || "");
+          if (btxt.indexOf(m[0]) >= 0) btns[k2].textContent = btxt.replace(m[0], LX_SEARCH_TRUE_KIND[key]);
+        }
+      }
+    } catch (e) {}
+  }
   window.__lxKind = { verify: lxVerifyKind, candidates: lxKindCandidates, decisions: lxKindDecisions,
     activeKinds: lxActiveInterests, filterKinds: lxFilterKinds,
     doubts: lxKindDoubts, setBulk: function (b) { LX_BULK_ACTIVE = !!b; }, isBulk: function () { return LX_BULK_ACTIVE; },
@@ -2791,6 +2850,32 @@
     var parts = lxFold(name).split(" ").filter(Boolean);
     return parts.length ? parts[parts.length - 1] : "";
   }
+  function lxRankByPopularity(cands) {
+    /* Popularidade (2026-12-09, 3ª rodada): vários "Tarantino" e o
+       mais famoso, Quentin Tarantino, não aparecia primeiro. O nº de
+       sitelinks no Wikidata é o termômetro de fama que dá para medir
+       no aparelho: ordena os candidatos por ele, sem inventar nada.
+       Se a fonte falhar, vale a ordem do TVMaze, como antes. */
+    if (!cands || cands.length < 2) return Promise.resolve(cands || []);
+    var values = cands.map(function (c) { return "\"" + String(c.name).replace(/"/g, "") + "\"@en"; }).join(" ");
+    var sparql = "SELECT ?person ?personLabel (COUNT(?sl) AS ?n) WHERE { VALUES ?lab { " + values + " } "
+      + "?person rdfs:label ?lab; wdt:P31 wd:Q5. OPTIONAL { ?sl schema:about ?person. } "
+      + "SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } } GROUP BY ?person ?personLabel ORDER BY DESC(?n)";
+    return fetchJson("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(sparql), 8000)
+      .then(function (res) {
+        var counts = {};
+        var bindings = isRecord(res) && isRecord(res["results"]) && Array.isArray(res["results"]["bindings"]) ? res["results"]["bindings"] : [];
+        bindings.forEach(function (b) {
+          var nm = isRecord(b["personLabel"]) ? b["personLabel"]["value"] : null;
+          var n = isRecord(b["n"]) ? Number(b["n"]["value"]) || 0 : 0;
+          if (nm) counts[lxFold(nm)] = n;
+        });
+        if (!Object.keys(counts).length) return cands;
+        var ranked = cands.slice();
+        ranked.sort(function (a, b) { return (counts[lxFold(b.name)] || 0) - (counts[lxFold(a.name)] || 0); });
+        return ranked;
+      }).catch(function () { return cands; });
+  }
   function lxResolvePersonSurname(query) {
     return fetchJson("https://api.tvmaze.com/search/people?q=" + encodeURIComponent(query))
       .then(function (data) {
@@ -2806,7 +2891,7 @@
             if (!out.some(function (o) { return o.name === name; })) out.push({ name: name, id: e["person"]["id"] || null });
           }
         });
-        return out.slice(0, 4);
+        return lxRankByPopularity(out.slice(0, 4));
       }).catch(function () { return []; });
   }
   function lxAmbiguityStore(key) { var o = lxApkGet(key); return isRecord(o) ? o : {}; }
@@ -2839,6 +2924,17 @@
             if (cands.length > 1) {
               lxAmbiguityPut("personAmbiguity", normTitle(subject), { concept: "filmography", subject: subject,
                 candidates: cands.map(function (c) { return c.name; }), at: Date.now() });
+              /* As sugestões vêm do mais popular (cands[0], já
+                 ordenado por fama) — o balão continua perguntando,
+                 mas a lista não fica vazia nem com o Tarantino
+                 errado. */
+              return personWorks(cands[0].name, "any", args.lang, null, "", null, []).then(function (works) {
+                return { suggestions: works.slice(0, 12).map(function (w) {
+                  return { sourceKey: w.imdbId ? "imdb:" + w.imdbId : (w.tvmazeId ? "maze:" + w.tvmazeId : "local:" + normTitle(w.title)),
+                    kind: w.kind, title: w.title, titleLocal: w.titleLocal, year: w.year, posterUrl: w.posterUrl,
+                    imdbId: w.imdbId, tvmazeId: w.tvmazeId, via: cands[0].name };
+                }), note: null };
+              }).catch(function () { return lxOrigExpandConcept(args); });
             }
             return lxOrigExpandConcept(args);
           }).catch(function () { return lxOrigExpandConcept(args); });
@@ -2863,19 +2959,44 @@
   function lxAddFilmography(name) {
     var prevBulk = LX_BULK_ACTIVE;
     LX_BULK_ACTIVE = true;
-    return personWorks(name, "any", "pt", null, "", null, []).then(function (works) {
+    function worksFor(nm) { return personWorks(nm, "any", "pt", null, "", null, []).catch(function () { return []; }); }
+    return worksFor(name).then(function (works) {
+      if (works && works.length) return works;
+      /* O nome pode ser só o sobrenome, ou a primeira pessoa achada
+         não tem obras: tenta os outros candidatos com o mesmo
+         sobrenome, em ordem de fama, até um dar obras. */
+      return lxResolvePersonSurname(name).then(function (cands) {
+        var chain = Promise.resolve([]);
+        (cands || []).forEach(function (c) {
+          chain = chain.then(function (got) {
+            if (got && got.length) return got;
+            return worksFor(c.name);
+          });
+        });
+        return chain;
+      });
+    }).then(function (works) {
       var chain = Promise.resolve(0);
       works.slice(0, 12).forEach(function (w) {
         chain = chain.then(function (n) {
-          return ACTIONS.addFromSearch({ kind: w.kind, imdbId: w.imdbId, tvmazeId: w.tvmazeId, displayTitle: null })
-            .then(function () { return n + 1; }).catch(function () { return n; });
+          /* As obras do TVMaze vêm como "series" mesmo quando são
+             filmes (Pulp Fiction é um "show" lá) — e em modo massa o
+             envoltório de tipo rejeita a adição quando o tipo pedido
+             difere do verificado, virando dúvida. Era o bug da 3ª
+             rodada: "só carrega e não adiciona nada". Aqui o tipo é
+             verificado antes, e a adição já pede o tipo certo. */
+          return lxVerifyKind({ kind: w.kind, imdbId: w.imdbId, tvmazeId: w.tvmazeId, displayTitle: null }).then(function (v) {
+            var k = v === "anime-movie" ? "film" : (v || w.kind);
+            return ACTIONS.addFromSearch({ kind: k, imdbId: w.imdbId, tvmazeId: w.tvmazeId, displayTitle: null })
+              .then(function () { return n + 1; }).catch(function () { return n; });
+          }).catch(function () { return n; });
         });
       });
       return chain;
     }).then(function (n) { LX_BULK_ACTIVE = prevBulk; return n; },
       function (e) { LX_BULK_ACTIVE = prevBulk; throw e; });
   }
-  window.__lxConcepts = { fold: lxFold, surname: lxSurnameOf, resolveSurname: lxResolvePersonSurname,
+  window.__lxConcepts = { fold: lxFold, surname: lxSurnameOf, resolveSurname: lxResolvePersonSurname, rankByPopularity: lxRankByPopularity,
     ambiguity: lxAmbiguityGet, disambiguatedName: lxSagaDisambiguatedName, addFilmography: lxAddFilmography };
 
   /* ---- Tela de importar: não detectados, dúvidas de tipo e coleção (2026-12-09)
@@ -3310,6 +3431,9 @@
       acts.appendChild(ok); acts.appendChild(no);
       bal.appendChild(acts);
       try { g.block.appendChild(bal); } catch (e) {}
+      /* Notificação duplicada (3ª rodada): o balão da coleção já é
+         a notificação — o aviso de cima some junto com ele. */
+      try { var tb = document.querySelector ? document.querySelector(".lx-toast-anim") : null; if (tb && typeof lxToastHideVisual === "function") lxToastHideVisual(tb); } catch (e) {}
     });
   }
   function lxRefreshApp() {
@@ -3320,6 +3444,244 @@
       }
     } catch (e) {}
   }
+  /* Balão de toque longo no pôster + remover da ficha (2026-12-09, 3ª rodada):
+     segurar o dedo num filme/série/anime do menu abre um balão com
+     apagar, assistido, assistir em breve, favoritar, coleção,
+     detalhes e compartilhar. Na ficha, um botão "Remover do catálogo"
+     com confirmação em dois toques. */
+  var LX_LP_DONE = false, LX_LP_TIMER = null, LX_LP_TILE = null, LX_LP_SUPPRESS_UNTIL = 0;
+  function lxLpCss() {
+    try {
+      if (document.getElementById && document.getElementById("lx-lp-css")) return;
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style"); st.id = "lx-lp-css";
+      st.textContent = "@keyframes lxLpIn{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}"
+        + ".lx-lp-wrap{position:fixed;z-index:120;min-width:230px;max-width:min(86vw,300px);border:1px solid var(--border);background:var(--surface);border-radius:18px;padding:10px;box-shadow:0 18px 44px rgba(0,0,0,.55);animation:lxLpIn .28s cubic-bezier(.22,1,.36,1) both}"
+        + ".lx-lp-title{font-family:var(--font-display,inherit);font-size:16px;font-weight:500;color:var(--text);padding:4px 8px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-lp-wrap button{display:flex;width:100%;align-items:center;gap:10px;text-align:left;border-radius:12px;padding:11px 10px;font-size:14px;color:var(--text);background:transparent}"
+        + ".lx-lp-wrap button:active{background:var(--surface2)}"
+        + ".lx-lp-wrap button .lx-lp-ic{width:22px;text-align:center;color:#D4A94E;font-size:15px}"
+        + ".lx-lp-wrap button.lx-lp-danger{color:#E5484D}.lx-lp-wrap button.lx-lp-danger .lx-lp-ic{color:#E5484D}"
+        + ".lx-lp-sub{border-top:1px solid var(--border);margin-top:4px;padding-top:4px}"
+        + ".lx-lp-sub button{padding:9px 10px 9px 32px;font-size:13.5px;color:var(--dim)}"
+        + ".lx-lp-toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-remove-btn{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(229,72,77,.45);color:#E5484D;border-radius:999px;padding:11px 14px;font-size:14px;font-weight:600;margin-top:10px;background:transparent}"
+        + ".lx-remove-btn.lx-remove-arm{border-color:#E5484D;background:rgba(229,72,77,.14);font-weight:700}";
+      document.head.appendChild(st);
+    } catch (e) {}
+  }
+  function lxLpToast(text) {
+    try {
+      lxLpCss();
+      var old = document.querySelector ? document.querySelector(".lx-lp-toast") : null;
+      if (old && old.parentElement) old.parentElement.removeChild(old);
+      var t = lxEl("div", "lx-lp-toast", text);
+      document.body.appendChild(t);
+      setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, 1400);
+    } catch (e) {}
+  }
+  function lxLpClose() {
+    try {
+      var w = document.querySelector ? document.querySelector(".lx-lp-wrap") : null;
+      if (w && w.parentElement) w.parentElement.removeChild(w);
+    } catch (e) {}
+  }
+  function lxLpTileItem(tile) {
+    try {
+      var al = tile.getAttribute ? tile.getAttribute("aria-label") || "" : "";
+      var title = al.replace(/,\s*\d{4}\s*$/, "").trim();
+      if (!title) title = String(tile.textContent || "").trim().split("\n")[0];
+      return lxFindItemByTitle(title);
+    } catch (e) { return null; }
+  }
+  function lxLpOpen(tile, x, y) {
+    try {
+      lxLpCss(); lxLpClose();
+      var item = lxLpTileItem(tile);
+      if (!item) { lxLpToast("Não achei este título no catálogo."); return; }
+      var wrap = lxEl("div", "lx-lp-wrap");
+      wrap.appendChild(lxEl("div", "lx-lp-title", item.title + (item.year ? " (" + item.year + ")" : "")));
+      function row(icon, label, danger, fn) {
+        var b = lxEl("button", danger ? "lx-lp-danger" : null);
+        b.type = "button";
+        b.appendChild(lxEl("span", "lx-lp-ic", icon));
+        b.appendChild(lxEl("span", null, label));
+        b.addEventListener("click", function (ev) { ev.stopPropagation(); fn(b); });
+        wrap.appendChild(b);
+        return b;
+      }
+      row("🗑", "Apagar da lista", true, function () {
+        lxLpClose();
+        try { ACTIONS.deleteItem({ id: item.id }); } catch (e) {}
+        lxRefreshApp(); lxLpToast("Removido do catálogo.");
+      });
+      var watched = item.status === "watched";
+      row("✓", watched ? "Desmarcar como assistido" : "Marcar como assistido", false, function () {
+        lxLpClose();
+        try { ACTIONS.updateItem({ id: item.id, status: watched ? "someday" : "watched" }); } catch (e) {}
+        lxRefreshApp(); lxLpToast(watched ? "Desmarcado como assistido." : "Marcado como assistido.");
+      });
+      row("◷", "Marcar para assistir em breve", false, function () {
+        lxLpClose();
+        try { ACTIONS.updateItem({ id: item.id, status: "soon" }); } catch (e) {}
+        lxRefreshApp(); lxLpToast("Na lista de assistir em breve.");
+      });
+      var fav = !!item.favorite;
+      row("★", fav ? "Desfavoritar" : "Favoritar", false, function () {
+        lxLpClose();
+        try { ACTIONS.updateItem({ id: item.id, favorite: !fav }); } catch (e) {}
+        lxRefreshApp(); lxLpToast(fav ? "Removido dos favoritos." : "Adicionado aos favoritos.");
+      });
+      var collRow = row("▣", "Adicionar a uma coleção", false, function () {
+        var sub = wrap.querySelector(".lx-lp-sub");
+        if (sub) { sub.style.display = sub.style.display === "none" ? "" : "none"; return; }
+        sub = lxEl("div", "lx-lp-sub");
+        var colls = [];
+        try { colls = (loadDb().collections || []).slice(); } catch (e) {}
+        if (!colls.length) sub.appendChild(lxEl("div", "lx-lp-title", "Nenhuma coleção ainda"));
+        colls.forEach(function (c) {
+          var b = lxEl("button", null, "＋ " + c.name);
+          b.type = "button";
+          b.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            try {
+              var d = loadDb();
+              var ids = (d.links || []).filter(function (l) { return l.collectionId === c.id; }).map(function (l) { return l.itemId; });
+              if (ids.indexOf(item.id) < 0) ids.push(item.id);
+              ACTIONS.setCollectionItems({ collectionId: c.id, itemIds: ids });
+            } catch (e) {}
+            lxLpClose(); lxRefreshApp(); lxLpToast("Adicionado à coleção “" + c.name + "”.");
+          });
+          sub.appendChild(b);
+        });
+        wrap.appendChild(sub);
+      });
+      row("⤢", "Ver detalhes", false, function () {
+        lxLpClose();
+        LX_LP_SUPPRESS_UNTIL = 0;
+        try { tile.click(); } catch (e) {}
+      });
+      row("↗", "Compartilhar", false, function () {
+        lxLpClose();
+        var text = item.title + (item.year ? " (" + item.year + ")" : "") + " — no meu catálogo Lumière";
+        try {
+          var sh = lxSharePlugin && lxSharePlugin();
+          if (sh && sh.share) { sh.share({ title: "Lumière", text: text, dialogTitle: "Compartilhar" }); return; }
+        } catch (e) {}
+        try {
+          if (navigator && navigator.share) { navigator.share({ title: "Lumière", text: text }); return; }
+        } catch (e) {}
+        try {
+          if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { lxLpToast("Copiado para compartilhar."); });
+            return;
+          }
+        } catch (e) {}
+        lxLpToast(text);
+      });
+      document.body.appendChild(wrap);
+      var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+      var ww = wrap.offsetWidth || 260, wh = wrap.offsetHeight || 300;
+      var left = Math.max(8, Math.min(x - ww / 2, vw - ww - 8));
+      var top = Math.max(8, Math.min(y - 24, vh - wh - 8));
+      wrap.style.left = left + "px"; wrap.style.top = top + "px";
+      setTimeout(function () {
+        document.addEventListener("pointerdown", function h(ev) {
+          if (wrap.contains(ev.target)) return;
+          document.removeEventListener("pointerdown", h);
+          lxLpClose();
+        });
+      }, 50);
+    } catch (e) {}
+  }
+  function lxLongPressInstall() {
+    if (LX_LP_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.addEventListener) return;
+      LX_LP_DONE = true;
+      var startX = 0, startY = 0;
+      function isMenuTile(el) {
+        if (!el || !el.closest) return null;
+        var tile = el.closest("button.tile-press");
+        if (!tile) return null;
+        if (tile.closest("li")) return null;
+        if (tile.closest('[role="dialog"]')) return null;
+        if (tile.closest('section[aria-label="Coleções"]')) return null;
+        return tile;
+      }
+      document.addEventListener("pointerdown", function (ev) {
+        var tile = isMenuTile(ev.target);
+        if (!tile) return;
+        LX_LP_TILE = tile; startX = ev.clientX || 0; startY = ev.clientY || 0;
+        clearTimeout(LX_LP_TIMER);
+        LX_LP_TIMER = setTimeout(function () {
+          LX_LP_SUPPRESS_UNTIL = Date.now() + 900;
+          lxLpOpen(tile, startX, startY);
+          try { if (navigator && navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+        }, 550);
+      }, true);
+      document.addEventListener("pointermove", function (ev) {
+        if (!LX_LP_TIMER) return;
+        if (Math.abs((ev.clientX || 0) - startX) > 12 || Math.abs((ev.clientY || 0) - startY) > 12) clearTimeout(LX_LP_TIMER);
+      }, true);
+      document.addEventListener("pointerup", function () { clearTimeout(LX_LP_TIMER); }, true);
+      document.addEventListener("pointercancel", function () { clearTimeout(LX_LP_TIMER); }, true);
+      document.addEventListener("click", function (ev) {
+        if (Date.now() < LX_LP_SUPPRESS_UNTIL && LX_LP_TILE && LX_LP_TILE.contains(ev.target)) {
+          ev.stopPropagation(); ev.preventDefault();
+        }
+      }, true);
+      document.addEventListener("contextmenu", function (ev) {
+        if (isMenuTile(ev.target) && Date.now() < LX_LP_SUPPRESS_UNTIL) ev.preventDefault();
+      }, true);
+    } catch (e) {}
+  }
+  function lxDetailRemoveScan() {
+    try {
+      lxLpCss();
+      if (!document.querySelectorAll) return;
+      var btns = document.querySelectorAll('button[aria-label="Voltar"]');
+      for (var i = 0; i < btns.length; i++) {
+        if (!lxSearchIsCatalogDetail(btns[i])) continue;
+        var el = btns[i], guard = 0, container = null;
+        while (el && guard < 12) { guard++; if (String(el.className || "").indexOf("view-enter") >= 0) { container = el; break; } el = el.parentElement; }
+        if (!container) continue;
+        if (container.querySelector && container.querySelector(".lx-remove-btn")) continue;
+        var titleEl = container.querySelector ? container.querySelector(".font-display") : null;
+        var title = titleEl ? String(titleEl.textContent || "").trim() : "";
+        if (!title) continue;
+        var item = lxFindItemByTitle(title);
+        if (!item) continue;
+        var anchorBtn = null;
+        var all = container.querySelectorAll ? container.querySelectorAll("button") : [];
+        for (var j = 0; j < all.length; j++) {
+          if (String(all[j].textContent || "").indexOf("Adicionar a uma coleção") >= 0) { anchorBtn = all[j]; break; }
+        }
+        var rm = lxEl("button", "lx-remove-btn", "🗑  Remover do catálogo");
+        rm.type = "button";
+        rm.addEventListener("click", function () {
+          if (rm.getAttribute("data-arm") !== "1") {
+            rm.setAttribute("data-arm", "1");
+            rm.classList.add("lx-remove-arm");
+            rm.textContent = "Tocar de novo para confirmar a remoção";
+            setTimeout(function () { try { rm.setAttribute("data-arm", "0"); rm.classList.remove("lx-remove-arm"); rm.textContent = "🗑  Remover do catálogo"; } catch (e) {} }, 3000);
+            return;
+          }
+          try { ACTIONS.deleteItem({ id: item.id }); } catch (e) {}
+          lxLpToast("Removido do catálogo.");
+          lxCloseCatalogDetail();
+          lxRefreshApp();
+        });
+        try {
+          if (anchorBtn && anchorBtn.parentElement) anchorBtn.parentElement.appendChild(rm);
+          else container.appendChild(rm);
+        } catch (e) {}
+        break;
+      }
+    } catch (e) {}
+  }
+
+  window.__lxLp = { install: lxLongPressInstall, open: lxLpOpen, close: lxLpClose, toast: lxLpToast, detailRemoveScan: lxDetailRemoveScan };
   function lxImportScanSoon() {
     /* Debounce: a detecção mexe no DOM o tempo todo (barra de
        progresso, linhas aparecendo) — varrer a tela inteira a cada
@@ -3355,6 +3717,24 @@
       }
       var rows = lxImportRows();
       var raws = rows.map(function (r) { return r.raw; });
+      /* Botão "Não detectados" sumia (3ª rodada): se o app não mostra
+         nenhuma linha "Não encontrado", o raws ficava vazio e o botão
+         nunca nascia. Agora, com a detecção parada (sem barra de
+         progresso), as linhas da caixa que não viraram título
+         detectado também contam como não detectadas. */
+      if (ta) {
+        var busy = false;
+        try { busy = !!(document.querySelector && document.querySelector('[role="progressbar"]')); } catch (e) {}
+        if (!busy) {
+          var visible2 = lxVisibleLineTitles();
+          String(ta.value || "").split("\n").forEach(function (line) {
+            var l = line.trim(); if (!l) return;
+            var nl = lxNormTitleLoose(l);
+            var seen = visible2.some(function (v) { return lxNormTitleLoose(v) === nl; });
+            if (!seen && raws.indexOf(l) < 0) raws.push(l);
+          });
+        }
+      }
       var merged = lxNdMerge(lxNdState(), raws);
       if (JSON.stringify(merged.items) !== JSON.stringify(lxNdState().items)) lxNdSave(merged);
       var anchor = lxFindAfterListAnchor();
@@ -3430,6 +3810,7 @@
      window.__lxSearch {arm, isArmed, closeDetail}. */
   var LX_SUPPRESS_DETAIL_UNTIL = 0;
   var LX_SUPPRESS_CLOSED = false;
+  var LX_SUPPRESS_SEEN = false;
   var LX_SEARCH_QUERY = "";
   var LX_SEARCH_LAST_TRY = 0;
   var LX_SEARCH_RESTORED = false;
@@ -3447,7 +3828,7 @@
   function lxSearchIsCatalogDetail(btn) {
     try {
       var el = btn, guard = 0, txt = "";
-      while (el && guard < 6) { guard++; txt = String(el.textContent || ""); if (txt.indexOf("Adicionar ao catálogo") >= 0) return false; if (txt.indexOf("Assistir em breve") >= 0 || txt.indexOf("Adicionar a uma coleção") >= 0) return true; el = el.parentElement; }
+      while (el && guard < 10) { guard++; txt = String(el.textContent || ""); if (txt.indexOf("Adicionar ao catálogo") >= 0) return false; if (txt.indexOf("Assistir em breve") >= 0 || txt.indexOf("Adicionar a uma coleção") >= 0) return true; el = el.parentElement; }
     } catch (e) {}
     return false;
   }
@@ -3472,7 +3853,7 @@
            era o que fechava a busca (run 43). Em dúvida, pega o
            ÚLTIMO Voltar de detalhe (o mais acima na tela). */
         var el = btns[i], guard = 0, score = 0;
-        while (el && guard < 8) {
+        while (el && guard < 10) {
           guard++;
           var t = String(el.textContent || "");
           if (t.indexOf("Adicionar a uma coleção") >= 0) { score = 2; break; }
@@ -3512,12 +3893,17 @@
   }
   function lxSearchSuppressCheck() {
     if (Date.now() > LX_SUPPRESS_DETAIL_UNTIL || LX_SUPPRESS_CLOSED) return;
-    /* Não para na primeira tentativa: a telinha pode abrir depois do
-       clique (a adição é assíncrona) e o primeiro Voltar pode ser o
-       errado. Tenta de novo a cada passada enquanto houver detalhe;
-       só marca como fechado quando o detalhe sumiu de verdade. */
-    if (!lxSearchDetailPresent()) { LX_SUPPRESS_CLOSED = true; lxSearchRestore(); return; }
-    if (Date.now() - LX_SEARCH_LAST_TRY < 300) return;
+    /* A telinha abre DEPOIS do clique (a adição é assíncrona): nas
+       primeiras passadas ela ainda não existe, e isso NÃO é motivo
+       para desarmar — o run 44 desarmava aqui e a telinha abria
+       depois, sem ninguém para fechá-la. Só desarma depois de já
+       ter visto a telinha e ela ter sumido de verdade. */
+    if (!lxSearchDetailPresent()) {
+      if (LX_SUPPRESS_SEEN) { LX_SUPPRESS_CLOSED = true; lxSearchRestore(); }
+      return;
+    }
+    LX_SUPPRESS_SEEN = true;
+    if (Date.now() - LX_SEARCH_LAST_TRY < 120) return;
     LX_SEARCH_LAST_TRY = Date.now();
     lxCloseCatalogDetail();
   }
@@ -3534,6 +3920,7 @@
             try { var inp = lxSearchInputEl(); LX_SEARCH_QUERY = inp ? String(inp.value || "") : ""; } catch (e) { LX_SEARCH_QUERY = ""; }
             LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000;
             LX_SUPPRESS_CLOSED = false;
+            LX_SUPPRESS_SEEN = false;
             LX_SEARCH_RESTORED = false;
             return;
           }
@@ -3551,8 +3938,9 @@
       lxSearchObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
-  try { setInterval(function () { lxSearchSuppressCheck(); }, 400); } catch (e) {}
-  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SEARCH_RESTORED = false; },
+  try { setInterval(function () { lxSearchSuppressCheck(); lxSearchFixTags(); }, 400); } catch (e) {}
+  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SUPPRESS_SEEN = false; LX_SEARCH_RESTORED = false; },
+    suppressCheck: lxSearchSuppressCheck, seenDetail: function () { return LX_SUPPRESS_SEEN; },
     isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
     closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent };
 
@@ -3567,8 +3955,8 @@
      o clique chegar ao app. Avisos de trabalho em andamento (barra de
      progresso) e o do backup pronto não encurtam: eles esperam o trabalho
      ou o toque do Daniel. Diagnóstico: window.__lxToast {durationMs, ...}. */
-  var LX_TOAST_MS = 2000;
-  var LX_TOAST_OUT_MS = 450;
+  var LX_TOAST_MS = 1000;
+  var LX_TOAST_OUT_MS = 350;
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
   var LX_TOAST_TIMER = null;
@@ -3578,9 +3966,11 @@
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
       st.id = "lx-toast-css";
-      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}"
-        + ".lx-toast-anim{animation:lxToastIn .55s cubic-bezier(.22,1,.36,1) both}"
-        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .45s cubic-bezier(.22,1,.36,1),transform .45s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
+      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-24px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}"
+        + "@keyframes lxToastBar{from{width:100%}to{width:0}}"
+        + ".lx-toast-anim{position:relative;animation:lxToastIn .7s cubic-bezier(.22,1,.36,1) both}"
+        + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 1s linear both;pointer-events:none}"
+        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .35s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -3636,6 +4026,9 @@
       LX_TOAST_EL = banner;
       var cls = String(banner.className || "");
       if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
+      if (lxToastShouldShorten(banner) && banner.querySelector && !banner.querySelector(".lx-toast-bar")) {
+        try { var bar = document.createElement("div"); bar.className = "lx-toast-bar"; banner.appendChild(bar); } catch (e) {}
+      }
       if (lxToastShouldShorten(banner)) {
         LX_TOAST_TIMER = setTimeout(function () { lxToastHideVisual(banner); }, LX_TOAST_MS);
       }
@@ -3670,6 +4063,7 @@
     }
   } catch (e) {}
   try { setInterval(function () { lxToastScan(); }, 700); } catch (e) {}
+  try { setInterval(function () { lxLongPressInstall(); lxDetailRemoveScan(); }, 700); } catch (e) {}
   try { lxToastScan(); } catch (e) {}
   window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
     hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan };
@@ -3730,10 +4124,10 @@
   function lxCollTypesSave(st) { try { lxApkSet("collectionTypes", st); } catch (e) {} }
   function lxCollViewState() {
     var o = lxApkGet("collView");
-    var v = { layout: "lista", grid: "poster" };
+    var v = { layout: "lista", size: "medium" };
     if (isRecord(o)) {
       if (o.layout === "pasta" || o.layout === "carrossel") v.layout = o.layout;
-      if (o.grid === "quadrado" || o.grid === "texto") v.grid = o.grid;
+      if (o.size === "small" || o.size === "large") v.size = o.size;
     }
     return v;
   }
@@ -3766,10 +4160,10 @@
         + ".lx-coll-chip{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 12px;font-size:12.5px;font-weight:500;white-space:nowrap}"
         + ".lx-coll-chip[aria-pressed=true]{background:#D4A94E;color:#171205;font-weight:700}"
         + ".lx-coll-mini{border-radius:999px;background:var(--surface2);color:var(--dim);padding:6px 10px;font-size:12px;white-space:nowrap}"
-        + ".lx-autocoll-ctrl{display:flex;gap:4px;align-items:center;flex-shrink:0}"
-        + ".lx-autocoll-ctrl button{border-radius:999px;width:28px;height:28px;font-size:14px;line-height:1;color:var(--dim);background:var(--surface2)}"
-        + ".lx-autocoll-ctrl button.lx-ok{background:#D4A94E;color:#171205;font-weight:700}"
-        + ".lx-autocoll-ctrl button.lx-ok[aria-pressed=true]{box-shadow:inset 0 0 0 2px rgba(23,18,5,.35)}"
+        + ".lx-autocoll-ctrl{display:flex;gap:8px;align-items:center;flex-shrink:0;position:relative;z-index:5}"
+        + ".lx-autocoll-ctrl button{display:flex;align-items:center;justify-content:center;border-radius:999px;width:44px;height:44px;font-size:17px;line-height:1;color:var(--dim);background:var(--surface2);border:1px solid var(--border);pointer-events:auto;position:relative;z-index:5}"
+        + ".lx-autocoll-ctrl button.lx-ok{background:#D4A94E;color:#171205;font-weight:700;border-color:#D4A94E;box-shadow:0 2px 10px rgba(212,169,78,.35)}"
+        + ".lx-autocoll-ctrl button.lx-ok[aria-pressed=true]{box-shadow:inset 0 0 0 2px rgba(23,18,5,.4),0 2px 10px rgba(212,169,78,.35)}"
         + ".lx-sugg-card{overflow:hidden;border-radius:16px;background:var(--surface);margin-bottom:8px}"
         + ".lx-sugg-head{display:flex;align-items:center;gap:8px;padding:12px}"
         + ".lx-sugg-name{flex:1;min-width:0;text-align:left}"
@@ -3778,10 +4172,14 @@
         + ".lx-sugg-titles{padding:0 12px 12px;font-size:13px;color:var(--text)}"
         + ".lx-sugg-titles div{padding:5px 0;border-top:1px solid var(--border)}"
         + ".lx-rm{position:absolute;top:4px;right:4px;z-index:2;width:22px;height:22px;border-radius:999px;background:rgba(14,14,17,.75);color:#F5F1E8;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center}"
-        + ".lx-coll-grid--quadrado img{aspect-ratio:1/1 !important;object-fit:cover !important}"
-        + ".lx-coll-grid--texto img{display:none !important}"
-        + ".lx-coll-grid--texto{display:block !important}"
-        + ".lx-coll-grid--texto>*{display:block !important;width:100% !important}"
+        + ".lx-coll-size-small{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
+        + ".lx-coll-size-large{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
+        + ".lx-layout-pasta.lx-coll-size-small .lx-coll-list{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
+        + ".lx-layout-pasta.lx-coll-size-large .lx-coll-list{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
+        + ".lx-layout-carrossel.lx-coll-size-small .lx-coll-list>.lx-coll-card{flex-basis:56% !important}"
+        + ".lx-layout-carrossel.lx-coll-size-large .lx-coll-list>.lx-coll-card{flex-basis:92% !important}"
+        + ".lx-coll-list img{max-width:100% !important}"
+        + ".lx-layout-carrossel .lx-coll-list img{max-height:62vh !important}"
         + ".lx-layout-pasta .lx-coll-list{display:grid !important;grid-template-columns:repeat(3,1fr);gap:10px}"
         + ".lx-layout-pasta .lx-coll-list>*{margin-bottom:0 !important}"
         + ".lx-folder{position:relative;border-radius:14px;overflow:hidden;background:var(--surface2);aspect-ratio:1/1;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;padding:2px}"
@@ -3789,7 +4187,7 @@
         + ".lx-folder .lx-fb{display:flex;align-items:center;justify-content:center;background:#1a1a1e;color:#D4A94E;font-size:20px;font-weight:700;border-radius:8px}"
         + ".lx-layout-pasta .lx-coll-list .lx-coll-open-card{grid-column:1/-1}"
         + ".lx-layout-carrossel .lx-coll-list{display:flex !important;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;padding-bottom:6px}"
-        + ".lx-layout-carrossel .lx-coll-list>*{flex:0 0 78%;scroll-snap-align:start;margin-bottom:0 !important}"
+        + ".lx-layout-carrossel .lx-coll-list>.lx-coll-card{flex:0 0 78%;scroll-snap-align:start;margin-bottom:0 !important}"
         + ".lx-layout-carrossel .lx-coll-list .lx-coll-open-card{flex-basis:100%}"
         + ".lx-car-bg{position:absolute;inset:0;background-size:cover;background-position:center}"
         + ".lx-car-bg:after{content:\"\";position:absolute;inset:0;background:linear-gradient(180deg,rgba(14,14,17,.15),rgba(14,14,17,.82))}"
@@ -4182,22 +4580,20 @@
     return list;
   }
   var LX_COLL_SWITCH_AT = 0;
-  var LX_COLL_APPLIED = { layout: null, grid: null };
+  var LX_COLL_APPLIED = { layout: null, size: null };
   function lxCollSwitchLayout(layout) {
-    /* Trava de troca (run 43): clicar em Carrossel e logo em outro
-       trocava no meio da troca — a parte de cima sumia e a exibição
-       ficava presa na antiga. Agora um clique só vale 350 ms depois
-       do anterior, e trocar para a exibição atual não faz nada. */
-    if (Date.now() - LX_COLL_SWITCH_AT < 350) return;
-    LX_COLL_SWITCH_AT = Date.now();
+    /* Trava de troca removida (3ª rodada): o bloqueio de 350 ms
+       descartava o segundo clique e a exibição às vezes não trocava
+       — e a troca que já tinha começado ficava presa, com uma capa
+       em zoom gigante ocupando a tela. A troca é idempotente e o
+       lxCollScan é barato: trocar para a exibição atual não faz
+       nada, e qualquer outro clique vale na hora. */
     var v = lxCollViewState(); if (v.layout === layout) return;
     v.layout = layout; lxCollViewSave(v); lxCollScan();
   }
-  function lxCollSwitchGrid(grid) {
-    if (Date.now() - LX_COLL_SWITCH_AT < 350) return;
-    LX_COLL_SWITCH_AT = Date.now();
-    var v = lxCollViewState(); if (v.grid === grid) return;
-    v.grid = grid; lxCollViewSave(v); lxCollScan();
+  function lxCollSwitchSize(size) {
+    var v = lxCollViewState(); if (v.size === size) return;
+    v.size = size; lxCollViewSave(v); lxCollScan();
   }
   function lxCollScan() {
     try {
@@ -4213,12 +4609,24 @@
       var view = lxCollViewState();
       var types = lxCollTypesState();
       section.classList ? null : null;
-      if (LX_COLL_APPLIED.layout !== view.layout || LX_COLL_APPLIED.grid !== view.grid) {
+      /* Trava anti-zoom (3ª rodada): se alguma capa dentro das
+         Coleções estiver maior que a tela (o bug do zoom gigante),
+         volta sozinha para Lista em vez de travar o app. */
+      try {
+        var vw = window.innerWidth || 360, vh = window.innerHeight || 640, zoomed = false;
+        var cimgs = section.querySelectorAll ? section.querySelectorAll("img") : [];
+        for (var zi = 0; zi < cimgs.length; zi++) {
+          var r = cimgs[zi].getBoundingClientRect ? cimgs[zi].getBoundingClientRect() : null;
+          if (r && r.width > vw * 0.98 && r.height > vh * 0.55) { zoomed = true; break; }
+        }
+        if (zoomed && view.layout === "carrossel") { view.layout = "lista"; lxCollViewSave(view); }
+      } catch (e) {}
+      if (LX_COLL_APPLIED.layout !== view.layout || LX_COLL_APPLIED.size !== view.size) {
         var cls = String(section.className || "");
         ["lx-layout-lista", "lx-layout-pasta", "lx-layout-carrossel"].forEach(function (c) { cls = cls.replace(c, ""); });
-        ["lx-grid-poster", "lx-grid-quadrado", "lx-grid-texto"].forEach(function (c) { cls = cls.replace(c, ""); });
-        section.className = (cls + " lx-layout-" + view.layout + " lx-grid-" + view.grid).replace(/\s+/g, " ").trim();
-        LX_COLL_APPLIED = { layout: view.layout, grid: view.grid };
+        ["lx-coll-size-small", "lx-coll-size-medium", "lx-coll-size-large"].forEach(function (c) { cls = cls.replace(c, ""); });
+        section.className = (cls + " lx-layout-" + view.layout + " lx-coll-size-" + view.size).replace(/\s+/g, " ").trim();
+        LX_COLL_APPLIED = { layout: view.layout, size: view.size };
       }
       var head = section.querySelector ? section.querySelector(".lx-coll-ctrls") : null;
       if (!head) {
@@ -4265,12 +4673,12 @@
           b.addEventListener("click", function () { lxCollSwitchLayout(pair[0]); });
           vrow.appendChild(b);
         });
-        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Capas"));
-        [["poster", "Pôster"], ["quadrado", "Quadrado"], ["texto", "Texto"]].forEach(function (pair) {
+        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Tamanho"));
+        [["small", "P"], ["medium", "M"], ["large", "G"]].forEach(function (pair) {
           var b2 = lxEl("button", "lx-coll-chip", pair[1]);
-          b2.type = "button"; b2.setAttribute("aria-pressed", view.grid === pair[0] ? "true" : "false");
-          b2.setAttribute("data-grid", pair[0]);
-          b2.addEventListener("click", function () { lxCollSwitchGrid(pair[0]); });
+          b2.type = "button"; b2.setAttribute("aria-pressed", view.size === pair[0] ? "true" : "false");
+          b2.setAttribute("data-size", pair[0]);
+          b2.addEventListener("click", function () { lxCollSwitchSize(pair[0]); });
           vrow.appendChild(b2);
         });
         viewPanel.appendChild(vrow);
@@ -4310,10 +4718,10 @@
         for (var ci = 0; ci < chips.length; ci++) {
           var ch = chips[ci];
           var lay = ch.getAttribute ? ch.getAttribute("data-layout") : null;
-          var gr = ch.getAttribute ? ch.getAttribute("data-grid") : null;
+          var sz = ch.getAttribute ? ch.getAttribute("data-size") : null;
           var ty = ch.getAttribute ? ch.getAttribute("data-type") : null;
           if (lay) ch.setAttribute("aria-pressed", view.layout === lay ? "true" : "false");
-          else if (gr) ch.setAttribute("aria-pressed", view.grid === gr ? "true" : "false");
+          else if (sz) ch.setAttribute("aria-pressed", view.size === sz ? "true" : "false");
           else if (ty) ch.setAttribute("aria-pressed", types.visible[ty] ? "true" : "false");
         }
         var vb = head.querySelector ? head.querySelector('[data-lx-view-btn="1"]') : null;
@@ -4349,6 +4757,7 @@
       var st = lxCollAutoState();
       for (var ti = 0; ti < toggles.length; ti++) {
         var tg = toggles[ti];
+        try { tg.style.pointerEvents = "auto"; } catch (e) {}
         var card = lxCollCardOf(tg);
         if (!card) continue;
         var name = lxCollToggleName(tg);
@@ -4362,6 +4771,10 @@
         if (expanded && ccls.indexOf("lx-coll-open-card") < 0) card.className = ccls + " lx-coll-open-card";
         if (!expanded) card.className = String(card.className || "").replace("lx-coll-open-card", "").replace(/\s+/g, " ").trim();
         var header = tg.parentElement;
+        /* O controle ficava dentro do próprio botão da coleção
+           (botão dentro de botão não clica no Android) — sai para
+           o cabeçalho do cartão, fora do botão. */
+        if (header && header.tagName === "BUTTON") header = header.parentElement;
         if (auto && header && !header.querySelector(".lx-autocoll-ctrl")) {
           var ctrl = lxEl("div", "lx-autocoll-ctrl");
           var okB = lxEl("button", "lx-ok", "✓");
@@ -4389,6 +4802,7 @@
             setTimeout(function () { lxCollScan(); }, 800);
           });
           ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);
+          ctrl.style.position = "relative"; ctrl.style.zIndex = "5";
           header.appendChild(ctrl);
         }
         if (expanded) {
@@ -4401,8 +4815,8 @@
             if (String(expDiv.className || "").indexOf("lx-coll-open") < 0) expDiv.className = String(expDiv.className || "") + " lx-coll-open";
             var grid = expDiv.querySelector ? expDiv.querySelector("div.grid") : null;
             if (grid) {
-              var gcls = String(grid.className || "").replace(/lx-coll-grid--\w+/g, "").trim();
-              grid.className = gcls + " lx-coll-grid--" + view.grid;
+              var gcls = String(grid.className || "").replace(/lx-coll-grid--\w+/g, "").replace(/lx-coll-size-\w+/g, "").trim();
+              grid.className = gcls + " lx-coll-size-" + view.size;
               var cells = grid.querySelectorAll ? grid.querySelectorAll("button") : [];
               var collRef = auto ? null : lxCollStoredByName(name);
               var ids = auto ? lxCollAutoItemIds(name) : (collRef ? collRef.itemIds : []);
@@ -4675,7 +5089,7 @@
     }
   } catch (e) {}
   window.__lxColl = { types: lxCollTypesState, view: lxCollViewState, suggestions: function () { return LX_COLL_SUGGESTIONS; },
-    localSuggestions: lxCollSuggestionsLocal, switchLayout: lxCollSwitchLayout, switchGrid: lxCollSwitchGrid,
+    localSuggestions: lxCollSuggestionsLocal, switchLayout: lxCollSwitchLayout, switchSize: lxCollSwitchSize,
     scan: lxCollScan, compute: lxCollBuildNetSuggestions, restoreList: lxCollRestoreList,
     autoState: lxCollAutoState, netTick: lxCollNetTick, materialize: lxCollMaterialize };
   var LX_COLL_SCAN_PENDING = false;

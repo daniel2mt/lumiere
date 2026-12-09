@@ -114,6 +114,8 @@ check("polyfill nativo do microfone presente", layerSrc.includes("LxSpeechRecogn
 check("sem esconder a câmera", !layerSrc.includes('Identificar pela câmera"]{display:none'));
 check("banco próprio do APK", layerSrc.includes("lumiere-apk-db-v1"));
 check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
+check("transições encorpadas na camada gerada (intro e pôsteres, 3ª rodada)",
+  layerSrc.includes("lxDetailIn") && layerSrc.includes("translateX(34px)") && layerSrc.includes(".65s"), null);
 check("transições do onboarding na camada gerada",
   layerSrc.includes("lx-ob-in-fwd") && layerSrc.includes("lx-ob-in-back")
   && layerSrc.includes("__lxOnboarding") && layerSrc.includes("prefers-reduced-motion")
@@ -1009,6 +1011,7 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxDetailShadow && global.__lxDetailShadow.applied() === true
     && global.document.head.children.some((el) => String(el.textContent || "").indexOf(".detail-art-text,.detail-art-text *") >= 0
       && String(el.textContent || "").indexOf("0 0 130px") >= 0
+      && String(el.textContent || "").indexOf("border-radius:18px") >= 0
       && String(el.textContent || "").indexOf("radial-gradient") >= 0
       && String(el.textContent || "").indexOf("Notas dos sites") >= 0), null);
   // Nomes: a fonte devolve entidades HTML ("Shin&apos;ichiro") e o app
@@ -1046,12 +1049,25 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("coleções: trocar para Carrossel funciona",
     global.__lxColl.view().layout === "carrossel", global.__lxColl.view());
   global.__lxColl.switchLayout("pasta");
-  check("coleções: clique rápido em seguida é ignorado pela trava",
-    global.__lxColl.view().layout === "carrossel", global.__lxColl.view());
-  await new Promise((r) => setTimeout(r, 400));
+  check("coleções: trocar rápido em seguida funciona (trava removida na 3ª rodada)",
+    global.__lxColl.view().layout === "pasta", global.__lxColl.view());
   global.__lxColl.switchLayout("lista");
-  check("coleções: depois da trava, volta para Lista",
+  check("coleções: volta para Lista",
     global.__lxColl.view().layout === "lista", global.__lxColl.view());
+  // Tamanho P/M/G no lugar do Pôster/Grade/Lista que não aplicava.
+  global.__lxColl.switchSize("small");
+  check("coleções: tamanho P aplica",
+    global.__lxColl.view().size === "small", global.__lxColl.view());
+  global.__lxColl.switchSize("large");
+  check("coleções: tamanho G aplica",
+    global.__lxColl.view().size === "large", global.__lxColl.view());
+  global.__lxColl.switchSize("medium");
+  check("coleções: tamanho M volta ao padrão",
+    global.__lxColl.view().size === "medium", global.__lxColl.view());
+  check("coleções: CSS de tamanho e carrossel só nos cartões (sem zoom gigante)",
+    global.document.head.children.some((el) => String(el.textContent || "").indexOf(".lx-coll-size-small") >= 0
+      && String(el.textContent || "").indexOf("repeat(4") >= 0
+      && String(el.textContent || "").indexOf(".lx-layout-carrossel .lx-coll-list>.lx-coll-card") >= 0), null);
   const ndMerge = global.__lxImport.merge;
   const m1 = ndMerge({ items: [], dismissed: [] }, ["filmografia Tarantino", "Saga Alien"]);
   check("não detectados: merge soma as linhas novas",
@@ -1067,8 +1083,8 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
     && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
   // Notificações: 2 s (não 6 s, nem 3,75 s) e só encurta o aviso descartável.
-  check("notificação dura 2 s",
-    global.__lxToast && global.__lxToast.durationMs === 2000 && global.__lxToast.outMs === 450, null);
+  check("notificação dura 1 s (3ª rodada)",
+    global.__lxToast && global.__lxToast.durationMs === 1000 && global.__lxToast.outMs === 350, null);
   const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
     textContent: text,
     querySelectorAll: (sel) => {
@@ -1107,13 +1123,29 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("busca: detalhe do catálogo presente é detectável",
     global.__lxSearch.detailPresent() === true, null);
   global.document.querySelectorAll = docQSA2;
+  // 3ª rodada: a telinha abre DEPOIS do clique — não desarmar antes.
+  global.__lxSearch.arm();
+  global.document.querySelectorAll = () => [];
+  global.__lxSearch.suppressCheck();
+  check("busca: telinha ainda não abriu não desarma a supressão",
+    global.__lxSearch.isArmed() === true, null);
+  catDetailBtn.clicked = false;
+  global.document.querySelectorAll = (sel) => (sel === 'button[aria-label="Voltar"]' ? [catDetailBtn] : []);
+  global.__lxSearch.suppressCheck();
+  check("busca: telinha aberta é fechada e a supressão continua armada",
+    catDetailBtn.clicked === true && global.__lxSearch.seenDetail() === true && global.__lxSearch.isArmed() === true, null);
+  global.document.querySelectorAll = () => [];
+  global.__lxSearch.suppressCheck();
+  check("busca: depois de ver e fechar a telinha, desarma",
+    global.__lxSearch.isArmed() === false, null);
+  global.document.querySelectorAll = docQSA2;
   // Coleções: filtro com os 5 tipos marcados por padrão e Lista como padrão.
   check("coleções: 5 tipos visíveis por padrão",
     (() => { const v = global.__lxColl.types().visible;
       return v.filmografia && v.saga && v.universo && v.tema && v.decada
         && !v.estudio && !v.pais && !v.premio && !v.adaptacao && !v.formato; })(), global.__lxColl.types().visible);
-  check("coleções: exibição padrão é Lista com pôster",
-    global.__lxColl.view().layout === "lista" && global.__lxColl.view().grid === "poster", global.__lxColl.view());
+  check("coleções: exibição padrão é Lista com tamanho M",
+    global.__lxColl.view().layout === "lista" && global.__lxColl.view().size === "medium", global.__lxColl.view());
   // OMDb mock para os testes de tipo/nomes/coleções.
   const savedOmdbMock = omdbMock;
   omdbMock = (url) => {
@@ -1197,6 +1229,55 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxColl.suggestions().some((s) => s.type === "saga" && s.name === "Trilogia O Senhor dos Anéis" && s.itemIds.length === 3), global.__lxColl.suggestions());
   check("coleções: sugestão local de saga existe",
     global.__lxColl.localSuggestions().some((s) => s.type === "saga" && s.name === "Trilogia O Senhor dos Anéis"), global.__lxColl.localSuggestions());
+  // 3ª rodada: popularidade — vários Tarantinos, o mais famoso primeiro;
+  // e a filmografia tem que adicionar as obras do mais famoso, mesmo
+  // quando o primeiro da lista do TVMaze é outro Tarantino sem obras.
+  const savedTvmaze2 = tvmazeMock; const savedWiki2 = wikiMock;
+  tvmazeMock = (url) => {
+    if (url.indexOf("search/people") >= 0) {
+      if (url.indexOf("Quentin") >= 0) return [{ person: { id: 1, name: "Quentin Tarantino" } }];
+      return [{ person: { id: 2, name: "John Tarantino" } }, { person: { id: 1, name: "Quentin Tarantino" } }];
+    }
+    if (url.indexOf("people/2/castcredits") >= 0 || url.indexOf("people/2/crewcredits") >= 0) return [];
+    if (url.indexOf("people/1/castcredits") >= 0) return [{ _embedded: { show: { id: 1, name: "Pulp Fiction", premiered: "1994-10-14", genres: ["Crime"], rating: { average: 8.9 }, type: "Scripted", status: "Ended", externals: { imdb: "tt0110912" }, image: { medium: null, original: null }, network: null, webChannel: null } } }];
+    if (url.indexOf("people/1/crewcredits") >= 0) return [];
+    return null;
+  };
+  wikiMock = (url) => {
+    if (url.indexOf("query.wikidata.org/sparql") >= 0) {
+      if (url.indexOf("COUNT") >= 0) return { results: { bindings: [
+        { personLabel: { value: "Quentin Tarantino" }, n: { value: "150" } },
+        { personLabel: { value: "John Tarantino" }, n: { value: "3" } } ] } };
+      return { results: { bindings: [] } };
+    }
+    return null;
+  };
+  const ranked = await global.__lxConcepts.resolveSurname("Tarantino");
+  check("popularidade: Quentin Tarantino vem antes dos outros Tarantinos",
+    ranked.length === 2 && ranked[0].name === "Quentin Tarantino" && ranked[1].name === "John Tarantino", ranked);
+  const addedN = await global.__lxConcepts.addFilmography("Tarantino");
+  check("filmografia: sobrenome ambíguo adiciona as obras do mais famoso",
+    addedN === 1, addedN);
+  tvmazeMock = savedTvmaze2; wikiMock = savedWiki2;
+  // Toque longo no pôster: o balão abre e fecha.
+  const fakeTile = { getAttribute: (n) => (n === "aria-label" ? "Pulp Fiction, 1994" : null), textContent: "Pulp Fiction" };
+  global.__lxLp.open(fakeTile, 100, 100);
+  check("toque longo: balão abre no pôster",
+    global.document.body.children.some((c) => String(c.className || "").indexOf("lx-lp-wrap") >= 0), null);
+  // O DOM mínimo do harness não implementa querySelector: o close
+  // procura o balão nos filhos do body, como o app faria na tela.
+  const docQS = global.document.querySelector;
+  global.document.querySelector = (sel) => (sel === ".lx-lp-wrap"
+    ? (global.document.body.children.find((c) => String(c.className || "").indexOf("lx-lp-wrap") >= 0) || null) : null);
+  // O El mínimo do harness não tem removeChild/parentElement: dá ao
+  // balão o pai real (o body) para o close() poder removê-lo.
+  const lpWrap = global.document.body.children.find((c) => String(c.className || "").indexOf("lx-lp-wrap") >= 0);
+  if (lpWrap) lpWrap.parentElement = global.document.body;
+  global.document.body.removeChild = (c) => { const i = global.document.body.children.indexOf(c); if (i >= 0) global.document.body.children.splice(i, 1); };
+  global.__lxLp.close();
+  check("toque longo: balão fecha",
+    !global.document.body.children.some((c) => String(c.className || "").indexOf("lx-lp-wrap") >= 0), null);
+  global.document.querySelector = docQS;
   omdbMock = savedOmdbMock;
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */
