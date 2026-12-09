@@ -428,6 +428,393 @@
   try { setInterval(function () { lxObScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
   try { lxObScan(); } catch (e) { /* a primeira página aparece sem a transição extra */ }
 
+  /* ---- Transição pôster → detalhe: elemento compartilhado (herói)
+     (2026-12-09, 4ª rodada — relato do Daniel no run 45) ----
+     O relato: ao clicar num pôster, a transição ficava lenta, meio
+     travando, como se ficasse a sombra dos outros pôsteres de fundo
+     e só depois transitasse para a tela atual. Causa: a transição
+     de teste da original (.detail-open) anima o fundo do detalhe de
+     transparente até --bg (lumiere-detail-dim, 0,38 s) — durante
+     esse tempo a grade aparece atrás, com a sombra de cada pôster,
+     e o pôster do detalhe só cresce de 0,93 com opacidade 0,55.
+     A correção (pesquisa de design aprovada) é um herói só do
+     pôster, por cima do app original (o bundle não é editado):
+     - ao tocar no pôster, só o pôster viaja: um clone da mesma
+       imagem (mesma URL, em cache) voa do lugar do pôster na grade
+       até o lugar do pôster no detalhe, só com transform+opacity,
+       320 ms na ida e 260 ms na volta, cubic-bezier(0.2,0,0,1),
+       raio de canto 12px (grade) → 0 (detalhe), tag única
+       poster-{título-ano};
+     - fundo opaco desde o frame 0: a animação de escurecer some e
+       o detalhe nasce já com o fundo cheio — a grade (e a sombra
+       dos outros pôsteres) nunca aparece atrás, então a grade some
+       junto com a chegada do fundo opaco, nos primeiros ~100 ms;
+     - o conteúdo do detalhe entra a partir dos ~170 ms, em cascata
+       de 25 ms por bloco (20–30 ms aprovados);
+     - sem blur nem sombra animados: o blur do fundo é só o estático
+       do detalhe, que entra por fade de opacidade, e a sombra do
+       pôster (shadow-xl) só aparece por fade depois da aterragem,
+       quando o clone some e o pôster de verdade assume;
+     - movimento reduzido: crossfade de 150 ms, sem herói; e com
+       Transições desligadas nos Ajustes, nada anima.
+     Volta: o Voltar da ficha (e a setinha do Android, que clica
+     nesse mesmo botão) guarda o retângulo do pôster do detalhe; ao
+     fechar, o clone voa de volta até o pôster na grade em 260 ms.
+     Diagnóstico: window.__lxHero {css, scan, capture, tag, flip,
+     reduced, off, pending, forward, back, applied}. */
+  var LX_HERO_FWD_MS = 320;
+  var LX_HERO_BACK_MS = 260;
+  var LX_HERO_EASE = "cubic-bezier(0.2,0,0,1)";
+  var LX_HERO_CONTENT_MS = 170;
+  var LX_HERO_STAGGER_MS = 25;
+  var LX_HERO_TILE_RADIUS = 12;
+  var LX_HERO_DETAIL_RADIUS = 0;
+  var LX_HERO_CSS =
+    ".detail-open{animation:lx-hero-view-in .18s ease-out both!important}"
+    + "@keyframes lx-hero-view-in{from{opacity:0}to{opacity:1}}"
+    + ".detail-open.lx-hero{animation:none!important}"
+    + ".detail-open.lx-hero .detail-poster-in{visibility:hidden}"
+    + ".detail-open.lx-hero.lx-hero-landed .detail-poster-in{visibility:visible;animation:lx-hero-poster-in .12s ease-out both}"
+    + "@keyframes lx-hero-poster-in{from{opacity:0}to{opacity:1}}"
+    + ".detail-open.lx-hero .lx-hero-fade{animation:lx-hero-content .26s cubic-bezier(0.2,0,0,1) both;animation-delay:var(--lx-hero-delay,170ms)}"
+    + "@keyframes lx-hero-content{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}"
+    + ".detail-open.lx-hero .lx-hero-fade-art{animation:lx-hero-art .26s cubic-bezier(0.2,0,0,1) both;animation-delay:170ms}"
+    + "@keyframes lx-hero-art{from{opacity:0}to{opacity:1}}"
+    + ".lx-hero-clone{position:fixed;z-index:200;overflow:hidden;box-shadow:none!important;will-change:transform,border-radius;pointer-events:none}"
+    + ".lx-hero-clone img{display:block;width:100%;height:100%;object-fit:cover}"
+    + "@keyframes lx-hero-crossfade{from{opacity:0}to{opacity:1}}"
+    + "@media (prefers-reduced-motion:reduce){.detail-open{animation:lx-hero-crossfade .15s ease-out both!important}.detail-open.lx-hero .lx-hero-fade,.detail-open.lx-hero .lx-hero-fade-art{animation:none!important}}"
+    + "[data-transitions='off'] .detail-open,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade-art{animation:none!important}";
+  var LX_HERO_CSS_DONE = false;
+  var lxHeroPending = null;
+  var lxHeroReturn = null;
+  var lxHeroClone = null;
+  var lxHeroDetailEl = null;
+  var lxHeroHadDetail = false;
+  var lxHeroDetailGoneAt = 0;
+  function lxHeroCss() {
+    if (LX_HERO_CSS_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.textContent = LX_HERO_CSS;
+      document.head.appendChild(st);
+      LX_HERO_CSS_DONE = true;
+    } catch (e) { /* sem o CSS, vale a transição da original */ }
+  }
+  function lxHeroReduced() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+  }
+  function lxHeroOff() {
+    try {
+      var de = document && document.documentElement;
+      return !!(de && de.getAttribute && de.getAttribute("data-transitions") === "off");
+    } catch (e) { return false; }
+  }
+  function lxHeroTag(label) {
+    var s = String(label || "");
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) { /* sem normalizar, o slug sai com acento */ }
+    s = s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+    return "poster-" + (s || "item");
+  }
+  function lxHeroFlip(from, to) {
+    try {
+      if (!from || !to || !from.width || !to.width || !from.height || !to.height) return null;
+      return { dx: to.x - from.x, dy: to.y - from.y, sx: to.width / from.width, sy: to.height / from.height };
+    } catch (e) { return null; }
+  }
+  function lxHeroRectOf(el) {
+    try {
+      if (!el || typeof el.getBoundingClientRect !== "function") return null;
+      var r = el.getBoundingClientRect();
+      if (!r || typeof r.width !== "number" || r.width <= 0 || r.height <= 0) return null;
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    } catch (e) { return null; }
+  }
+  function lxHeroVisible(el) {
+    try {
+      if (!el || typeof el.getClientRects !== "function") return true;
+      var rs = el.getClientRects();
+      return !!(rs && rs.length);
+    } catch (e) { return true; }
+  }
+  function lxHeroUp(el, test) {
+    var n = el, guard = 0;
+    while (n && guard < 14) {
+      guard++;
+      try { if (test(n)) return n; } catch (e) { return null; }
+      n = n.parentElement || n.parentNode;
+    }
+    return null;
+  }
+  function lxHeroIsTile(n) {
+    try { return n && n.tagName === "BUTTON" && String(n.className || "").indexOf("tile-press") >= 0; } catch (e) { return false; }
+  }
+  function lxHeroIsDetail(n) {
+    try { return n && String(n.className || "").indexOf("detail-open") >= 0; } catch (e) { return false; }
+  }
+  function lxHeroIsBackBtn(n) {
+    try {
+      if (!n || n.tagName !== "BUTTON") return false;
+      var label = "";
+      try { label = (n.getAttribute && n.getAttribute("aria-label")) || ""; } catch (e) { label = ""; }
+      var text = String(n.textContent || "").trim();
+      return (/^Voltar/.test(label) || /^Back/.test(label) || /^←\s*Voltar/.test(text) || /^←\s*Back/.test(text));
+    } catch (e) { return false; }
+  }
+  function lxHeroDetach(el) {
+    try {
+      if (!el) return false;
+      var p = el.parentElement || el.parentNode;
+      if (p && p.removeChild) { p.removeChild(el); return true; }
+    } catch (e) { /* sem o pai, tenta o body */ }
+    try {
+      if (document.body && document.body.removeChild) { document.body.removeChild(el); return true; }
+    } catch (e) { /* sem o body, o clone fica órfão mas invisível */ }
+    return false;
+  }
+  function lxHeroMakeClone(rect, src, tag, radius) {
+    var c = document.createElement("div");
+    c.className = "lx-hero-clone";
+    try { if (c.setAttribute) c.setAttribute("data-lx-hero-tag", tag); } catch (e) { /* sem a tag, o clone voa igual */ }
+    c.style.position = "fixed";
+    c.style.left = rect.x + "px";
+    c.style.top = rect.y + "px";
+    c.style.width = rect.width + "px";
+    c.style.height = rect.height + "px";
+    c.style.zIndex = "200";
+    c.style.borderRadius = radius + "px";
+    var img = document.createElement("img");
+    try { img.src = src; } catch (e) { /* sem a imagem, o clone voa vazio */ }
+    try { img.alt = ""; } catch (e) { /* sem o alt, segue */ }
+    c.appendChild(img);
+    return c;
+  }
+  function lxHeroStagger(detail) {
+    try {
+      if (!detail || !detail.children) return;
+      var wrap = null;
+      for (var i = 0; i < detail.children.length; i++) {
+        var k = detail.children[i];
+        if (String(k.className || "").indexOf("relative") >= 0) { wrap = k; break; }
+      }
+      if (!wrap || !wrap.children) return;
+      var content = null;
+      for (var j = 0; j < wrap.children.length; j++) {
+        var c = wrap.children[j];
+        var cn = String(c.className || "");
+        if (cn.indexOf("mx-auto") >= 0 && cn.indexOf("max-w-2xl") >= 0) { content = c; continue; }
+        try { if (c.classList) c.classList.add("lx-hero-fade-art"); } catch (e) { /* sem a classe, a arte entra direta */ }
+      }
+      if (!content || !content.children) return;
+      for (var g = 0; g < content.children.length; g++) {
+        var el = content.children[g];
+        try { if (el.classList) el.classList.add("lx-hero-fade"); } catch (e) { /* sem a classe, o bloco entra direto */ }
+        var d = LX_HERO_CONTENT_MS + Math.min(g, 7) * LX_HERO_STAGGER_MS;
+        try {
+          if (el.style && el.style.setProperty) el.style.setProperty("--lx-hero-delay", d + "ms");
+          else if (el.style) el.style["--lx-hero-delay"] = d + "ms";
+        } catch (e) { /* sem o atraso, vale o padrão de 170 ms */ }
+      }
+    } catch (e) { /* sem a cascata, o conteúdo entra junto */ }
+  }
+  function lxHeroCleanup(detail) {
+    try {
+      if (!detail) return;
+      if (detail.classList) { detail.classList.remove("lx-hero"); detail.classList.remove("lx-hero-landed"); }
+      var all = detail.querySelectorAll ? detail.querySelectorAll(".lx-hero-fade, .lx-hero-fade-art") : [];
+      for (var i = 0; i < all.length; i++) {
+        try { if (all[i].classList) { all[i].classList.remove("lx-hero-fade"); all[i].classList.remove("lx-hero-fade-art"); } } catch (e) { /* sem a classe, segue */ }
+        try { if (all[i].style && all[i].style.removeProperty) all[i].style.removeProperty("--lx-hero-delay"); } catch (e) { /* sem remover, o atraso some com a classe */ }
+      }
+    } catch (e) { /* sem a limpeza, as classes somem na próxima abertura */ }
+  }
+  function lxHeroStartForward(detail, pending) {
+    try {
+      if (lxHeroReduced() || lxHeroOff()) return false;
+      if (!detail || !pending) return false;
+      var wrap = detail.querySelector ? detail.querySelector(".detail-poster-in") : null;
+      var img = wrap && wrap.querySelector ? wrap.querySelector("img") : null;
+      if (!img) return false;
+      var src = "";
+      try { src = img.src || (img.getAttribute && img.getAttribute("src")) || ""; } catch (e) { src = ""; }
+      if (!src || src !== pending.src) return false;
+      var to = lxHeroRectOf(img);
+      if (!to) return false;
+      var flip = lxHeroFlip(pending.rect, to);
+      if (!flip) return false;
+      lxHeroDetailEl = detail;
+      try { if (detail.classList) detail.classList.add("lx-hero"); } catch (e) { /* sem a classe, o detalhe entra direto */ }
+      lxHeroStagger(detail);
+      var clone = lxHeroMakeClone(pending.rect, pending.src, pending.tag, LX_HERO_TILE_RADIUS);
+      if (!document.body || !document.body.appendChild) return false;
+      document.body.appendChild(clone);
+      lxHeroClone = clone;
+      try { void clone.offsetWidth; } catch (e) { /* sem o reflow, a transição sai do estado inicial mesmo assim */ }
+      clone.style.transition = "transform " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", border-radius " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", opacity 120ms ease-out";
+      clone.style.transform = "translate(" + flip.dx + "px, " + flip.dy + "px) scale(" + flip.sx + ", " + flip.sy + ")";
+      clone.style.borderRadius = LX_HERO_DETAIL_RADIUS + "px";
+      var landed = false;
+      function land() {
+        if (landed) return;
+        landed = true;
+        try { if (detail.classList) detail.classList.add("lx-hero-landed"); } catch (e) { /* sem a classe, o pôster aparece direto */ }
+        try { clone.style.opacity = "0"; } catch (e) { /* sem o fade, o clone some direto */ }
+        setTimeout(function () {
+          lxHeroDetach(clone);
+          if (lxHeroClone === clone) lxHeroClone = null;
+        }, 140);
+        setTimeout(function () { lxHeroCleanup(detail); }, 420);
+      }
+      try { if (clone.addEventListener) clone.addEventListener("transitionend", function (ev) { if (ev && ev.propertyName === "transform") land(); }); } catch (e) { /* sem o evento, vale o tempo */ }
+      setTimeout(land, LX_HERO_FWD_MS + 10);
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxHeroFindTileImg(src) {
+    try {
+      var list = document.querySelectorAll ? document.querySelectorAll('img[alt^="Capa de "]') : [];
+      var found = null;
+      for (var i = 0; i < list.length; i++) {
+        var im = list[i];
+        var s = "";
+        try { s = im.src || (im.getAttribute && im.getAttribute("src")) || ""; } catch (e) { s = ""; }
+        if (s !== src) continue;
+        if (!found) found = im;
+        if (lxHeroVisible(im)) return im;
+      }
+      return found;
+    } catch (e) { return null; }
+  }
+  function lxHeroStartReturn(ret) {
+    try {
+      if (lxHeroReduced() || lxHeroOff()) return false;
+      if (!ret) return false;
+      var img = lxHeroFindTileImg(ret.src);
+      if (!img) return false;
+      var to = lxHeroRectOf(img);
+      if (!to) return false;
+      var vw = 0, vh = 0;
+      try { vw = window.innerWidth || 0; vh = window.innerHeight || 0; } catch (e) { vw = 0; vh = 0; }
+      if (vw && vh && (to.y + to.height < 0 || to.y > vh || to.x + to.width < 0 || to.x > vw)) return false;
+      var flip = lxHeroFlip(ret.rect, to);
+      if (!flip) return false;
+      var prevVis = "";
+      try { prevVis = img.style ? img.style.visibility || "" : ""; if (img.style) img.style.visibility = "hidden"; } catch (e) { /* sem esconder, o pôster duplica no voo */ }
+      var clone = lxHeroMakeClone(ret.rect, ret.src, ret.tag, LX_HERO_DETAIL_RADIUS);
+      if (!document.body || !document.body.appendChild) return false;
+      document.body.appendChild(clone);
+      lxHeroClone = clone;
+      try { void clone.offsetWidth; } catch (e) { /* sem o reflow, segue */ }
+      clone.style.transition = "transform " + LX_HERO_BACK_MS + "ms " + LX_HERO_EASE + ", border-radius " + LX_HERO_BACK_MS + "ms " + LX_HERO_EASE;
+      clone.style.transform = "translate(" + flip.dx + "px, " + flip.dy + "px) scale(" + flip.sx + ", " + flip.sy + ")";
+      clone.style.borderRadius = LX_HERO_TILE_RADIUS + "px";
+      var landed = false;
+      function land() {
+        if (landed) return;
+        landed = true;
+        try { if (img.style) img.style.visibility = prevVis; } catch (e) { /* sem restaurar, o pôster some até a próxima rolagem */ }
+        setTimeout(function () {
+          lxHeroDetach(clone);
+          if (lxHeroClone === clone) lxHeroClone = null;
+        }, 40);
+      }
+      try { if (clone.addEventListener) clone.addEventListener("transitionend", function (ev) { if (ev && ev.propertyName === "transform") land(); }); } catch (e) { /* sem o evento, vale o tempo */ }
+      setTimeout(land, LX_HERO_BACK_MS + 10);
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxHeroClick(ev) {
+    try {
+      if (lxHeroReduced() || lxHeroOff()) return;
+      var t = ev && ev.target;
+      if (!t) return;
+      // Dentro do detalhe: só interessa o Voltar (a ida de volta).
+      var detail = lxHeroUp(t, lxHeroIsDetail);
+      if (detail) {
+        var btn = lxHeroUp(t, function (n) { return n && n.tagName === "BUTTON"; });
+        if (btn && lxHeroIsBackBtn(btn)) {
+          var pw = detail.querySelector ? detail.querySelector(".detail-poster-in") : null;
+          var pi = pw && pw.querySelector ? pw.querySelector("img") : null;
+          if (pi) {
+            var r = lxHeroRectOf(pi);
+            var s = "";
+            try { s = pi.src || (pi.getAttribute && pi.getAttribute("src")) || ""; } catch (e) { s = ""; }
+            if (r && s) {
+              var label = "";
+              try { label = (detail.getAttribute && detail.getAttribute("aria-label")) || ""; } catch (e) { label = ""; }
+              lxHeroReturn = { src: s, rect: r, tag: lxHeroTag(label), at: Date.now() };
+            }
+          }
+        }
+        return;
+      }
+      // Fora do detalhe: um toque num pôster da grade (ou da busca,
+      // das coleções, das sugestões) guarda o ponto de partida.
+      var tile = lxHeroUp(t, lxHeroIsTile);
+      if (!tile) return;
+      var img = tile.querySelector ? tile.querySelector('img[alt^="Capa de "]') : null;
+      if (!img) return;
+      var r2 = lxHeroRectOf(img);
+      var s2 = "";
+      try { s2 = img.src || (img.getAttribute && img.getAttribute("src")) || ""; } catch (e) { s2 = ""; }
+      if (!r2 || !s2) return;
+      var label2 = "";
+      try { label2 = (tile.getAttribute && tile.getAttribute("aria-label")) || ""; } catch (e) { label2 = ""; }
+      lxHeroPending = { src: s2, rect: r2, tag: lxHeroTag(label2), at: Date.now() };
+    } catch (e) { /* sem a captura, o detalhe abre como antes */ }
+  }
+  function lxHeroScan() {
+    try {
+      lxHeroCss();
+      if (lxHeroReduced() || lxHeroOff()) return;
+      var detail = null;
+      try { detail = document.querySelector ? document.querySelector(".detail-open") : null; } catch (e) { detail = null; }
+      if (detail) {
+        lxHeroHadDetail = true;
+        lxHeroDetailGoneAt = 0;
+        if (lxHeroPending && (Date.now() - lxHeroPending.at) > 800) lxHeroPending = null;
+        if (detail !== lxHeroDetailEl && lxHeroPending) {
+          if (lxHeroStartForward(detail, lxHeroPending)) lxHeroPending = null;
+        }
+        return;
+      }
+      if (!lxHeroHadDetail) return;
+      if (!lxHeroDetailGoneAt) {
+        lxHeroDetailGoneAt = Date.now();
+        try { setTimeout(function () { lxHeroScan(); }, 70); } catch (e) { /* sem o reagendamento, vale o intervalo */ }
+        return;
+      }
+      if ((Date.now() - lxHeroDetailGoneAt) < 60) return;
+      lxHeroHadDetail = false;
+      lxHeroDetailGoneAt = 0;
+      lxHeroDetailEl = null;
+      var ret = lxHeroReturn;
+      lxHeroReturn = null;
+      if (lxHeroClone) { lxHeroDetach(lxHeroClone); lxHeroClone = null; }
+      if (ret && (Date.now() - ret.at) <= 1500) lxHeroStartReturn(ret);
+    } catch (e) { /* sem o escaneador, o detalhe abre como antes */ }
+  }
+  window.__lxHero = {
+    css: lxHeroCss, scan: lxHeroScan, capture: lxHeroClick, tag: lxHeroTag, flip: lxHeroFlip,
+    reduced: lxHeroReduced, off: lxHeroOff, pending: function () { return lxHeroPending; },
+    forward: lxHeroStartForward, back: lxHeroStartReturn,
+    applied: function () { return LX_HERO_CSS_DONE; },
+  };
+  try {
+    if (typeof document !== "undefined" && document && document.addEventListener) {
+      document.addEventListener("click", lxHeroClick, true);
+    }
+  } catch (e) { /* sem o ouvinte, o detalhe abre como antes */ }
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxHeroObs = new MutationObserver(function () { lxHeroScan(); });
+      lxHeroObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
+  try { setInterval(function () { lxHeroScan(); }, 350); } catch (e) { /* sem o intervalo, vale o escaneador */ }
+  try { lxHeroScan(); } catch (e) { /* sem o escaneador, o detalhe abre como antes */ }
+
   /* ---- Sombra maior nas letras do detalhe com o degradê desligado
      (2026-12-09, pedido do Daniel) ----
      Com o degradê desligado, o texto do detalhe (título, ano, nomes)
@@ -3610,7 +3997,7 @@
         return tile;
       }
       document.addEventListener("pointerdown", function (ev) {
-        var tile = isMenuTile(ev.target);
+        var tile = isMenuTile(ev && ev.target);
         if (!tile) return;
         LX_LP_TILE = tile; startX = ev.clientX || 0; startY = ev.clientY || 0;
         clearTimeout(LX_LP_TIMER);

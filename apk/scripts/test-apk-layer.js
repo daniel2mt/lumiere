@@ -372,6 +372,176 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   lxOb.setDir("fwd");
   global.document.querySelectorAll = realQs2;
 
+  // Transição pôster → detalhe (herói, 2026-12-09, 4ª rodada — run 45):
+  // o clique no pôster ficava lento e com a sombra dos outros pôsteres
+  // de fundo (o fundo do detalhe animava de transparente). Agora só o
+  // pôster viaja (clone, 320 ms ida / 260 ms volta), o fundo nasce
+  // opaco e o conteúdo entra em cascata a partir de 170 ms.
+  check("herói pôster → detalhe na camada gerada",
+    layerSrc.includes("__lxHero") && layerSrc.includes("lx-hero-clone")
+    && layerSrc.includes("lx-hero-view-in") && layerSrc.includes("lx-hero-crossfade")
+    && layerSrc.includes("cubic-bezier(0.2,0,0,1)"), null);
+  const lxHero = global.__lxHero;
+  check("herói exposto para diagnóstico", !!lxHero && typeof lxHero.scan === "function"
+    && typeof lxHero.tag === "function" && typeof lxHero.flip === "function", null);
+  check("herói: tag única poster-{título-ano}",
+    lxHero.tag("Clube da Luta, 1999") === "poster-clube-da-luta-1999"
+    && lxHero.tag("O Senhor dos Anéis: A Sociedade do Anel, 2001") === "poster-o-senhor-dos-aneis-a-sociedade-do-anel-2001"
+    && lxHero.tag("") === "poster-item", [lxHero.tag("Clube da Luta, 1999")]);
+  const fl = lxHero.flip({ x: 10, y: 20, width: 100, height: 150 }, { x: 30, y: 40, width: 200, height: 300 });
+  check("herói: FLIP calcula o voo do pôster",
+    fl && fl.dx === 20 && fl.dy === 20 && fl.sx === 2 && fl.sy === 2, fl);
+  check("herói: sem movimento reduzido nem transições desligadas no harness",
+    lxHero.reduced() === false && lxHero.off() === false, null);
+  // Fakes ricos de DOM para o herói (o El mínimo do harness não tem
+  // classList nem geometria).
+  function fakeHeroEl(tag, cls) {
+    const attrs = {}; const classes = new Set((cls || "").split(" ").filter(Boolean));
+    const el = {
+      tagName: (tag || "DIV").toUpperCase(), className: cls || "", textContent: "",
+      children: [], parentElement: null, parentNode: null,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      classList: { add: (c) => { classes.add(c); el.className = [...classes].join(" "); },
+        remove: (c) => { classes.delete(c); el.className = [...classes].join(" "); },
+        contains: (c) => classes.has(c) },
+      appendChild(c) { c.parentElement = el; c.parentNode = el; el.children.push(c); return c; },
+      removeChild(c) { const i = el.children.indexOf(c); if (i >= 0) el.children.splice(i, 1); c.parentElement = null; c.parentNode = null; return c; },
+      addEventListener() {}, querySelector: () => null, querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ left: 0, top: 0, x: 0, y: 0, width: 0, height: 0 }),
+      getClientRects: () => [{ width: 10, height: 10 }],
+      _attrs: attrs, _classes: classes,
+    };
+    return el;
+  }
+  const heroPosterSrc = "https://image.tmdb.org/t/p/w500/poster.jpg";
+  const tileImg = fakeHeroEl("IMG");
+  tileImg.src = heroPosterSrc;
+  tileImg.getBoundingClientRect = () => ({ left: 20, top: 100, x: 20, y: 100, width: 110, height: 165 });
+  const tileSpan = fakeHeroEl("SPAN", "relative block w-full aspect-[2/3]");
+  tileSpan.appendChild(tileImg);
+  const tileBtn = fakeHeroEl("BUTTON", "tile-press group relative block w-full overflow-hidden rounded-xl bg-[var(--surface2)] text-left shadow-sm");
+  tileBtn.setAttribute("aria-label", "Clube da Luta, 1999");
+  tileBtn.querySelector = (sel) => (sel === 'img[alt^="Capa de "]' ? tileImg : null);
+  tileBtn.appendChild(tileSpan);
+  const detailImg = fakeHeroEl("IMG");
+  detailImg.src = heroPosterSrc;
+  detailImg.getBoundingClientRect = () => ({ left: 16, top: 120, x: 16, y: 120, width: 128, height: 192 });
+  const posterWrap = fakeHeroEl("DIV", "detail-poster-in relative w-32 shrink-0");
+  posterWrap.querySelector = (sel) => (sel === "img" ? detailImg : null);
+  posterWrap.appendChild(detailImg);
+  const titleCol = fakeHeroEl("DIV", "min-w-0 flex-1");
+  const topbar = fakeHeroEl("DIV", "flex items-center justify-between py-3");
+  const backBtn = fakeHeroEl("BUTTON", "rounded-full bg-[var(--surface)]/85 px-3.5 py-2 text-sm font-medium");
+  backBtn.setAttribute("aria-label", "Voltar");
+  backBtn.textContent = "← Voltar";
+  topbar.appendChild(backBtn);
+  const flexRow = fakeHeroEl("DIV", "flex gap-4");
+  flexRow.appendChild(posterWrap);
+  flexRow.appendChild(titleCol);
+  const synopsis = fakeHeroEl("DIV", "mt-4 text-sm");
+  const contentDiv = fakeHeroEl("DIV", "relative mx-auto max-w-2xl px-4 pb-10 pt-safe");
+  contentDiv.appendChild(topbar);
+  contentDiv.appendChild(flexRow);
+  contentDiv.appendChild(synopsis);
+  const artDiv = fakeHeroEl("DIV", "absolute inset-x-0 top-0 h-[19rem] overflow-hidden");
+  const wrapDiv = fakeHeroEl("DIV", "relative");
+  wrapDiv.appendChild(artDiv);
+  wrapDiv.appendChild(contentDiv);
+  const detailEl = fakeHeroEl("DIV", "detail-open fixed inset-0 overflow-y-auto bg-[var(--bg)]");
+  detailEl.setAttribute("aria-label", "Clube da Luta");
+  detailEl.querySelector = (sel) => (sel === ".detail-poster-in" ? posterWrap : null);
+  detailEl.querySelectorAll = (sel) => [artDiv, topbar, flexRow, synopsis].filter((e) => e._classes.has("lx-hero-fade") || e._classes.has("lx-hero-fade-art"));
+  detailEl.appendChild(wrapDiv);
+  const heroQs = global.document.querySelector;
+  const heroQsAll = global.document.querySelectorAll;
+  const heroCreateEl = global.document.createElement;
+  const heroBody = global.document.body;
+  const fakeBody = fakeHeroEl("BODY");
+  global.document.body = fakeBody;
+  global.document.createElement = (t) => fakeHeroEl(t);
+  let heroDetailOpen = null;
+  global.document.querySelector = (sel) => (sel === ".detail-open" ? heroDetailOpen : null);
+  global.document.querySelectorAll = (sel) => (sel === 'img[alt^="Capa de "]' ? [tileImg] : []);
+  lxHero.capture({ target: tileImg });
+  const heroPending = lxHero.pending();
+  check("herói: toque no pôster guarda a partida (mesma imagem, tag única)",
+    !!heroPending && heroPending.src === heroPosterSrc && heroPending.tag === "poster-clube-da-luta-1999"
+    && heroPending.rect && heroPending.rect.x === 20 && heroPending.rect.width === 110, heroPending);
+  heroDetailOpen = detailEl;
+  lxHero.scan();
+  const heroClone = fakeBody.children.find((c) => c.className === "lx-hero-clone");
+  check("herói: clone voa do pôster da grade ao pôster do detalhe (320 ms, 12px→0)",
+    !!heroClone && heroClone._attrs["data-lx-hero-tag"] === "poster-clube-da-luta-1999"
+    && heroClone.children[0] && heroClone.children[0].src === heroPosterSrc
+    && heroClone.style.left === "20px" && heroClone.style.top === "100px"
+    && heroClone.style.width === "110px" && heroClone.style.height === "165px"
+    && heroClone.style.borderRadius === "0px"
+    && String(heroClone.style.transform).indexOf("translate(-4px, 20px)") === 0
+    && String(heroClone.style.transform).indexOf("scale(1.1636") > 0
+    && String(heroClone.style.transition).indexOf("320ms") >= 0
+    && String(heroClone.style.transition).indexOf("cubic-bezier(0.2,0,0,1)") >= 0,
+    heroClone && { transform: heroClone.style.transform, transition: heroClone.style.transition, radius: heroClone.style.borderRadius });
+  check("herói: detalhe nasce opaco, pôster escondido, conteúdo em cascata a partir de 170 ms",
+    detailEl._classes.has("lx-hero") && posterWrap._classes.has("lx-hero-fade") === false
+    && artDiv._classes.has("lx-hero-fade-art")
+    && topbar._classes.has("lx-hero-fade") && topbar.style["--lx-hero-delay"] === "170ms"
+    && flexRow._classes.has("lx-hero-fade") && flexRow.style["--lx-hero-delay"] === "195ms"
+    && synopsis._classes.has("lx-hero-fade") && synopsis.style["--lx-hero-delay"] === "220ms",
+    { top: topbar.style["--lx-hero-delay"], flex: flexRow.style["--lx-hero-delay"], syn: synopsis.style["--lx-hero-delay"] });
+  await new Promise((res) => setTimeout(res, 450));
+  check("herói: na aterragem o pôster de verdade assume por fade e o clone some",
+    detailEl._classes.has("lx-hero-landed") && heroClone.style.opacity === "0", { landed: detailEl._classes.has("lx-hero-landed"), op: heroClone.style.opacity });
+  await new Promise((res) => setTimeout(res, 700));
+  check("herói: depois do voo o clone some e as classes temporárias saem",
+    !fakeBody.children.includes(heroClone) && !detailEl._classes.has("lx-hero") && !detailEl._classes.has("lx-hero-landed")
+    && !topbar._classes.has("lx-hero-fade") && !artDiv._classes.has("lx-hero-fade-art"),
+    { body: fakeBody.children.map((c) => c.className), detail: [...detailEl._classes] });
+  // Volta: o Voltar da ficha guarda o retângulo; ao fechar, o clone
+  // voa de volta até o pôster na grade em 260 ms.
+  lxHero.capture({ target: backBtn });
+  heroDetailOpen = null;
+  lxHero.scan();
+  await new Promise((res) => setTimeout(res, 200));
+  const heroBackClone = fakeBody.children.find((c) => c.className === "lx-hero-clone");
+  check("herói: na volta o clone voa do detalhe à grade (260 ms, 0→12px)",
+    !!heroBackClone && tileImg.style.visibility === "hidden"
+    && String(heroBackClone.style.transform).indexOf("translate(4px, -20px)") === 0
+    && String(heroBackClone.style.transform).indexOf("scale(0.8593") > 0
+    && String(heroBackClone.style.transition).indexOf("260ms") >= 0
+    && heroBackClone.style.borderRadius === "12px",
+    heroBackClone && { transform: heroBackClone.style.transform, transition: heroBackClone.style.transition, vis: tileImg.style.visibility });
+  await new Promise((res) => setTimeout(res, 400));
+  check("herói: na volta o pôster da grade reaparece e o clone some",
+    !fakeBody.children.includes(heroBackClone) && tileImg.style.visibility !== "hidden", { vis: tileImg.style.visibility });
+  // Sem a mesma imagem no detalhe, não há herói: o detalhe abre direto.
+  const otherDetailImg = fakeHeroEl("IMG");
+  otherDetailImg.src = "https://image.tmdb.org/t/p/w500/outro.jpg";
+  otherDetailImg.getBoundingClientRect = () => ({ left: 16, top: 120, x: 16, y: 120, width: 128, height: 192 });
+  const otherWrap = fakeHeroEl("DIV", "detail-poster-in relative w-32 shrink-0");
+  otherWrap.querySelector = (sel) => (sel === "img" ? otherDetailImg : null);
+  const otherDetail = fakeHeroEl("DIV", "detail-open fixed inset-0 overflow-y-auto bg-[var(--bg)]");
+  otherDetail.querySelector = (sel) => (sel === ".detail-poster-in" ? otherWrap : null);
+  check("herói: pôster diferente não voa",
+    lxHero.forward(otherDetail, { src: heroPosterSrc, rect: { x: 20, y: 100, width: 110, height: 165 }, tag: "poster-clube-da-luta-1999", at: Date.now() }) === false
+    && !otherDetail._classes.has("lx-hero"), null);
+  // Movimento reduzido e transições desligadas: sem herói (só o crossfade de 150 ms do CSS).
+  global.matchMedia = () => ({ matches: true });
+  check("herói: movimento reduzido não voa",
+    lxHero.reduced() === true
+    && lxHero.forward(detailEl, { src: heroPosterSrc, rect: { x: 20, y: 100, width: 110, height: 165 }, tag: "poster-clube-da-luta-1999", at: Date.now() }) === false, null);
+  delete global.matchMedia;
+  global.document.documentElement.getAttribute = (k) => (k === "data-transitions" ? "off" : null);
+  check("herói: transições desligadas não voam",
+    lxHero.off() === true
+    && lxHero.forward(detailEl, { src: heroPosterSrc, rect: { x: 20, y: 100, width: 110, height: 165 }, tag: "poster-clube-da-luta-1999", at: Date.now() }) === false, null);
+  delete global.document.documentElement.getAttribute;
+  global.document.querySelector = heroQs;
+  global.document.querySelectorAll = heroQsAll;
+  global.document.createElement = heroCreateEl;
+  global.document.body = heroBody;
+
   // Sons V6 + hápticos (2026-12-09): classificação dos botões,
   // mestre e por-som, háptico de fallback e intro uma vez só.
   global.Capacitor = undefined;

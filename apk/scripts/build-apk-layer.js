@@ -216,7 +216,7 @@ src = cut(src,
   "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition",
   "lxHandleSystemBack", "__lxInstallBackButton", "lx-mic-listening", "__lxMicUi", "microfone.mp3",
   "__lxSounds", "lxPlaySound", "lxHaptic", "intro-projetor.mp3", "adicionar.mp3",
-  "assistido.mp3", "favorito.mp3", "roleta.mp3"].forEach(function (good) {
+  "assistido.mp3", "favorito.mp3", "roleta.mp3", "__lxHero", "lx-hero-clone"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");

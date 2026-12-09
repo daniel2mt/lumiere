@@ -97,6 +97,20 @@ arquivo `.apk` anexado. Não é Play Store.
   aparece sempre que houver pendência. A importação continua sem
   travar.
 
+### Correções do teste do Daniel no run 45 (2026-12-09, 4ª rodada)
+
+- Transição do pôster para o detalhe: ao clicar num pôster, a
+  transição ficava lenta, meio travando, como se ficasse a sombra
+  dos outros pôsteres de fundo e só depois transitasse para a tela
+  atual. Causa: o fundo do detalhe animava de transparente até a cor
+  do tema (0,38 s), e durante esse tempo a grade aparecia atrás, com
+  a sombra de cada pôster. Agora só o pôster viaja: ele cresce do
+  lugar dele na grade até o lugar dele no detalhe (320 ms na ida,
+  260 ms na volta), o fundo do detalhe já nasce opaco (a grade nunca
+  aparece atrás) e o conteúdo do detalhe entra em cascata a partir
+  de 170 ms. Sem blur nem sombra animados. Com movimento reduzido,
+  vira um crossfade de 150 ms.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,
