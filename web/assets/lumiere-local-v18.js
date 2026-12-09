@@ -668,8 +668,20 @@
           for (var i = 0; i < results.length; i++) {
             if (results[i]["iso_3166_1"] !== "BR") continue;
             if (ref.media === "movie") {
+              /* Edição brasileira mais recente, como na original: o
+                 TMDB lista cada lançamento (cinema, relançamento,
+                 mídia física) e a classificação que vale é a do
+                 lançamento mais recente — a primeira da lista pode
+                 ser a antiga (ex.: O Senhor dos Anéis: 12 em 2002,
+                 14 no relançamento de 2026). */
               var rds = results[i]["release_dates"] || [];
-              for (var j = 0; j < rds.length; j++) { var v = mapBrCert(rds[j]["certification"]); if (v !== null) return v; }
+              var dated = [];
+              for (var j = 0; j < rds.length; j++) {
+                var v = mapBrCert(rds[j]["certification"]);
+                if (v !== null) dated.push({ date: String(rds[j]["release_date"] || ""), cert: v });
+              }
+              dated.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+              if (dated.length) return dated[0].cert;
             } else { var v2 = mapBrCert(results[i]["rating"]); if (v2 !== null) return v2; }
           }
           return null;
@@ -2765,14 +2777,20 @@
     });
   };
   ACTIONS.fillMissingBrRatings = function () {
-    var missing = loadDb().items.filter(function (r) { return r.ageRatingBr === null && r.ageRatingState !== "unreleased"; }).slice(0, 15);
+    /* Passe rápido pelo TMDB (barato, determinístico, sem adivinhar),
+       como na original: até 30 títulos sem classificação por
+       abertura, incluindo os carimbados "unreleased"/"notfound" —
+       um erro desses não pode ficar para sempre. Sem o TMDB, nada
+       muda aqui: a pesquisa profunda da original precisava do
+       servidor (busca na web + extração por IA), e na web ela não
+       existe — esse pedaço continua sendo um buraco conhecido. */
+    var missing = loadDb().items.filter(function (r) { return r.ageRatingBr === null; }).slice(0, 30);
     var filled = 0;
     var chain = Promise.resolve();
     missing.forEach(function (item) {
       chain = chain.then(function () {
         return tmdbBrRating(item).then(function (rating) {
           if (rating !== null) { item.ageRatingBr = rating; item.ageRatingState = "ok"; filled++; }
-          else item.ageRatingState = "notfound";
         });
       });
     });
@@ -3680,5 +3698,71 @@
     }
     setInterval(function () { try { lxScan(); } catch (e) { /* a ficha segue sem o botão */ } }, 700);
   } catch (e) { /* sem o acréscimo, a ficha segue como está */ }
+  /* Barrinha "Busca pronta" some sozinha (porte da correção da
+     original, commit 8a527ece): o app compilado não tem o
+     temporizador, então a camada local observa o DOM e dispensa a
+     barrinha depois de 6 s, ou ao trocar de aba. Só valem os
+     avisos de trabalho concluído; os que esperam uma decisão
+     (importação para revisar, backup a enviar) e os de trabalho
+     em andamento nunca são tocados.
+     - "Busca pronta: N resultados" e "Importação concluída": o X
+       faz exatamente o mesmo que o sumiço automático da
+       original, então o clique é fiel.
+     - "Busca pronta: N títulos encontrados" (importação em massa
+       detectada): o X apagaria o trabalho e a revisão se
+       perderia — na original o sumiço estaciona o trabalho para
+       revisar na próxima abertura. Aqui a barrinha só é
+       escondida: o trabalho continua salvo (saveJob/listJobs) e
+       a revisão volta a ser oferecida na próxima abertura. */
+  try {
+    var tnTimer = null, tnBar = null, tnText = "";
+    function tnFindBar() {
+      try { return document.querySelector("div.fixed.inset-x-0.top-0.z-40"); } catch (e) { return null; }
+    }
+    function tnKind(text) {
+      if (!text) return null;
+      if (text.indexOf("resultados para") >= 0 || text.indexOf("results for") >= 0) return "search";
+      if (text.indexOf("Importação concluída") >= 0 || text.indexOf("Import finished") >= 0) return "import";
+      if (text.indexOf("títulos encontrados") >= 0 || text.indexOf("titles found") >= 0) return "bulk";
+      return null;
+    }
+    function tnDismiss(bar, kind) {
+      try {
+        if (kind === "bulk") { bar.style.display = "none"; return; }
+        var btn = bar.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
+        if (btn) btn.click();
+      } catch (e) { /* a barrinha segue até o X */ }
+    }
+    function tnScan() {
+      try {
+        var bar = tnFindBar();
+        if (!bar) { tnBar = null; tnText = ""; return; }
+        var text = bar.textContent || "";
+        var kind = tnKind(text);
+        if (!kind) { if (tnTimer !== null) { clearTimeout(tnTimer); tnTimer = null; } tnBar = bar; tnText = text; return; }
+        if (bar !== tnBar || text !== tnText) {
+          if (tnTimer !== null) clearTimeout(tnTimer);
+          tnBar = bar; tnText = text;
+          tnTimer = setTimeout(function () { tnTimer = null; tnDismiss(bar, kind); }, 6000);
+        }
+      } catch (e) { /* sem o sumiço, a barrinha segue como está */ }
+    }
+    document.addEventListener("click", function (e) {
+      /* Trocar de aba é deixar a busca para trás: a barrinha vai
+         junto, em vez de acompanhar a pessoa pelo app. */
+      try {
+        if (!e.target || !e.target.closest || !e.target.closest("nav")) return;
+        var bar = tnFindBar();
+        if (!bar) return;
+        var kind = tnKind(bar.textContent || "");
+        if (kind === "search" || kind === "bulk") { if (tnTimer !== null) { clearTimeout(tnTimer); tnTimer = null; } tnDismiss(bar, kind); }
+      } catch (err) { /* a barrinha segue até o X */ }
+    }, true);
+    if (typeof MutationObserver !== "undefined") {
+      var tnObs = new MutationObserver(function () { tnScan(); });
+      tnObs.observe(document.documentElement || document.body, { childList: true, subtree: true, characterData: true });
+    }
+    setInterval(tnScan, 700);
+  } catch (e) { /* sem o sumiço, a barrinha segue como está */ }
   loadDb();
 })();
