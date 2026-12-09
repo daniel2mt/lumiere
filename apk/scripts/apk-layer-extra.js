@@ -95,6 +95,29 @@
   function lxApkSet(k, v) { try { var o = lxApkStore(); if (v === null || v === undefined) delete o[k]; else o[k] = v; window.localStorage.setItem(LX_APK_STORE_KEY, JSON.stringify(o)); } catch (e) { /* sem guardar, o recurso pede a chave de novo */ } }
   function lxApkGet(k) { return lxApkStore()[k]; }
 
+  /* ---- Agendador coalescido (2026-12-09, 4ª rodada — busca travando) ----
+     Nove observadores de mutação no body inteiro, cada um varrendo o
+     DOM a cada lote de mutações, mais intervalos de 350–1000 ms: ao
+     digitar na busca, cada tecla redesenha as sugestões e dispara
+     todos eles de uma vez — e algumas varreduras MEXEM no DOM
+     (trocar texto, anexar barra), o que dispara os observadores de
+     novo. É a tempestade que congelava o app até crachar. Daqui em
+     diante nenhuma varredura roda dentro do callback do observador:
+     tudo passa por aqui, que junta os chamados e roda no máximo uma
+     vez por janela. O herói do pôster NÃO passa por aqui — ele
+     precisa ver o detalhe no mesmo quadro em que monta, e a varredura
+     dele é só um querySelector barato. */
+  var LX_SOON_TIMERS = {};
+  function lxSoon(key, fn, ms) {
+    try {
+      if (LX_SOON_TIMERS[key]) return;
+      LX_SOON_TIMERS[key] = setTimeout(function () {
+        LX_SOON_TIMERS[key] = null;
+        try { fn(); } catch (e) { /* a varredura segue no próximo intervalo */ }
+      }, ms || 150);
+    } catch (e) { try { fn(); } catch (e2) {} }
+  }
+
   /* ---- Microfone nativo (SpeechRecognition) ----
      CAUSA REAL do "só pisca" no aparelho (2026-12-09): o WebView do
      Android EXPÕE window.webkitSpeechRecognition — uma função — mas
@@ -317,7 +340,7 @@
   window.__lxMicUi = { scan: lxMicScan, play: lxPlayMicSound };
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxMicObs = new MutationObserver(function () { lxMicScan(); });
+      var lxMicObs = new MutationObserver(function () { lxSoon("mic", lxMicScan, 150); });
       lxMicObs.observe(document.body, { attributes: true, childList: true, subtree: true });
     }
   } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
@@ -421,7 +444,7 @@
   } catch (e) { /* sem o ouvinte, a direção fica "para a frente" */ }
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxObObs = new MutationObserver(function () { lxObScan(); });
+      var lxObObs = new MutationObserver(function () { lxSoon("ob", lxObScan, 150); });
       lxObObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
@@ -458,10 +481,25 @@
      - movimento reduzido: crossfade de 150 ms, sem herói; e com
        Transições desligadas nos Ajustes, nada anima.
      Volta: o Voltar da ficha (e a setinha do Android, que clica
-     nesse mesmo botão) guarda o retângulo do pôster do detalhe; ao
-     fechar, o clone voa de volta até o pôster na grade em 260 ms.
+     nesse mesmo botão) encena a volta na hora: o clone nasce por
+     cima do pôster do detalhe e os dois pôsteres somem; ao fechar,
+     o clone voa de volta até o pôster na grade em 260 ms.
+     Flicker (2026-12-09, 4ª rodada — relato do Daniel no run 45):
+     ao finalizar a ida e ao apertar para voltar, dava uma flicada.
+     Causas: (1) a limpeza tirava o .lx-hero do detalhe 420 ms
+     depois de abrir, e o detalhe voltava a animar o fade base de
+     0,18 s do zero; (2) na volta, o clone só nascia quando o
+     escaneador percebia o detalhe sumido — e nesse intervalo a
+     grade já estava lá com o pôster parado; (3) o clone aterrava
+     1 px fora do lugar quando o pôster do detalhe assentava. Agora
+     as classes do herói ficam no detalhe, a volta é encenada no
+     toque do Voltar, e a aterragem (ida e volta) encaixa o clone
+     no retângulo medido na hora antes do crossfade. Distorção no
+     formato grade: o voo escalava X e Y separados — no quadrado,
+     o pôster esticava; agora a escala é única (cover), sem
+     distorcer, e o corte do foco no quadrado assenta deslizando.
      Diagnóstico: window.__lxHero {css, scan, capture, tag, flip,
-     reduced, off, pending, forward, back, applied}. */
+     reduced, off, pending, forward, back, unstage, applied}. */
   var LX_HERO_FWD_MS = 320;
   var LX_HERO_BACK_MS = 260;
   var LX_HERO_EASE = "cubic-bezier(0.2,0,0,1)";
@@ -480,8 +518,13 @@
     + "@keyframes lx-hero-content{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}"
     + ".detail-open.lx-hero .lx-hero-fade-art{animation:lx-hero-art .26s cubic-bezier(0.2,0,0,1) both;animation-delay:170ms}"
     + "@keyframes lx-hero-art{from{opacity:0}to{opacity:1}}"
-    + ".lx-hero-clone{position:fixed;z-index:200;overflow:hidden;box-shadow:none!important;will-change:transform,border-radius;pointer-events:none}"
+    + ".lx-hero-clone{position:fixed;z-index:200;overflow:hidden;box-shadow:none!important;will-change:transform,border-radius;pointer-events:none;transform-origin:50% 50%}"
     + ".lx-hero-clone img{display:block;width:100%;height:100%;object-fit:cover}"
+    /* Formato grade (quadrado): o app calcula o ponto focal do
+       pôster depois que a imagem carrega e o corte salta do padrão
+       (50%/22%) para o calculado — a "distorçãozinha" ao renderizar.
+       Com a transição, o corte assenta deslizando em vez de pular. */
+    + ".tile-press .aspect-square img{transition:object-position .35s ease}"
     + "@keyframes lx-hero-crossfade{from{opacity:0}to{opacity:1}}"
     + "@media (prefers-reduced-motion:reduce){.detail-open{animation:lx-hero-crossfade .15s ease-out both!important}.detail-open.lx-hero .lx-hero-fade,.detail-open.lx-hero .lx-hero-fade-art{animation:none!important}}"
     + "[data-transitions='off'] .detail-open,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade-art{animation:none!important}";
@@ -520,7 +563,28 @@
   function lxHeroFlip(from, to) {
     try {
       if (!from || !to || !from.width || !to.width || !from.height || !to.height) return null;
-      return { dx: to.x - from.x, dy: to.y - from.y, sx: to.width / from.width, sy: to.height / from.height };
+      /* Escala ÚNICA (cover) e centro sobre centro (2026-12-09, 4ª
+         rodada — distorção no formato grade): o voo antigo escalava
+         X e Y separados (scale(sx, sy)) — no quadrado, o pôster
+         2:3 vira quadrado na grade e 2:3 no detalhe, então o voo
+         esticava a imagem e ela "rendia normal" só na aterragem.
+         Com escala única, o pôster cresce sem esticar: o excesso
+         corta simetricamente (overflow:hidden do clone) e o centro
+         do clone cai no centro do destino — o mesmo corte centrado
+         do object-cover do app. No 2:3 (grade normal) nada muda:
+         as proporções são iguais e a escala única é a mesma de antes. */
+      var s = Math.max(to.width / from.width, to.height / from.height);
+      var dx = (to.x + to.width / 2) - (from.x + from.width / 2);
+      var dy = (to.y + to.height / 2) - (from.y + from.height / 2);
+      return { dx: dx, dy: dy, sx: s, sy: s };
+    } catch (e) { return null; }
+  }
+  function lxHeroObjPos(el) {
+    try {
+      if (!el || typeof window.getComputedStyle !== "function") return null;
+      var cs = window.getComputedStyle(el);
+      var p = cs ? cs.objectPosition : null;
+      return (p && p !== "50% 50%") ? String(p) : null;
     } catch (e) { return null; }
   }
   function lxHeroRectOf(el) {
@@ -573,7 +637,7 @@
     } catch (e) { /* sem o body, o clone fica órfão mas invisível */ }
     return false;
   }
-  function lxHeroMakeClone(rect, src, tag, radius) {
+  function lxHeroMakeClone(rect, src, tag, radius, objPos) {
     var c = document.createElement("div");
     c.className = "lx-hero-clone";
     try { if (c.setAttribute) c.setAttribute("data-lx-hero-tag", tag); } catch (e) { /* sem a tag, o clone voa igual */ }
@@ -584,9 +648,14 @@
     c.style.height = rect.height + "px";
     c.style.zIndex = "200";
     c.style.borderRadius = radius + "px";
+    try { c.style.transformOrigin = "50% 50%"; } catch (e) { /* o padrão do CSS já é o centro */ }
     var img = document.createElement("img");
     try { img.src = src; } catch (e) { /* sem a imagem, o clone voa vazio */ }
     try { img.alt = ""; } catch (e) { /* sem o alt, segue */ }
+    /* O corte do clone nasce igual ao do pôster de origem (o ponto
+       focal do quadrado, quando houver): sem isto o clone pisca um
+       quadro com o corte centrado antes de voar. */
+    try { if (objPos && img.style) img.style.objectPosition = objPos; } catch (e) { /* sem o corte, vale o centrado */ }
     c.appendChild(img);
     return c;
   }
@@ -621,7 +690,14 @@
   function lxHeroCleanup(detail) {
     try {
       if (!detail) return;
-      if (detail.classList) { detail.classList.remove("lx-hero"); detail.classList.remove("lx-hero-landed"); }
+      /* A limpeza tira SÓ as classes do conteúdo em cascata — o
+         .lx-hero e o .lx-hero-landed FICAM no detalhe (2026-12-09,
+         4ª rodada — flicada na aterragem): tirá-los devolvia ao
+         detalhe a animação base .detail-open (fade de opacidade
+         0,18 s), e o detalhe inteiro piscava de novo 420 ms depois
+         de abrir. O detalhe desmonta ao fechar, então as classes
+         morrem com ele; o React não as reescreve, porque a classe
+         do detalhe no JSX não muda. */
       var all = detail.querySelectorAll ? detail.querySelectorAll(".lx-hero-fade, .lx-hero-fade-art") : [];
       for (var i = 0; i < all.length; i++) {
         try { if (all[i].classList) { all[i].classList.remove("lx-hero-fade"); all[i].classList.remove("lx-hero-fade-art"); } } catch (e) { /* sem a classe, segue */ }
@@ -646,7 +722,7 @@
       lxHeroDetailEl = detail;
       try { if (detail.classList) detail.classList.add("lx-hero"); } catch (e) { /* sem a classe, o detalhe entra direto */ }
       lxHeroStagger(detail);
-      var clone = lxHeroMakeClone(pending.rect, pending.src, pending.tag, LX_HERO_TILE_RADIUS);
+      var clone = lxHeroMakeClone(pending.rect, pending.src, pending.tag, LX_HERO_TILE_RADIUS, pending.objPos);
       if (!document.body || !document.body.appendChild) return false;
       document.body.appendChild(clone);
       lxHeroClone = clone;
@@ -658,6 +734,26 @@
       function land() {
         if (landed) return;
         landed = true;
+        /* Encaixe antes do crossfade (2026-12-09, 4ª rodada — flicada
+           na aterragem): o retângulo do pôster do detalhe pode ter
+           andado um pouco desde a partida (a imagem assenta, o
+           conteúdo entra em cascata). Se o clone sumir e o pôster
+           aparecer 1 px fora do lugar, dá para ver a imagem dupla
+           no quadro da troca. Mede de novo e cola o clone no lugar
+           exato, sem transição, antes de apagar — o fade acontece
+           já alinhado, sem piscar. */
+        try {
+          var toNow = img ? lxHeroRectOf(img) : null;
+          if (toNow) {
+            var flipNow = lxHeroFlip(pending.rect, toNow);
+            if (flipNow && (Math.abs(flipNow.dx - flip.dx) > 0.5 || Math.abs(flipNow.dy - flip.dy) > 0.5 || Math.abs(flipNow.sx - flip.sx) > 0.001)) {
+              clone.style.transition = "none";
+              clone.style.transform = "translate(" + flipNow.dx + "px, " + flipNow.dy + "px) scale(" + flipNow.sx + ", " + flipNow.sy + ")";
+              try { void clone.offsetWidth; } catch (e) { /* sem o reflow, o encaixe sai no mesmo quadro */ }
+              clone.style.transition = "opacity 120ms ease-out";
+            }
+          }
+        } catch (e) { /* sem o encaixe, vale o voo medido na partida */ }
         try { if (detail.classList) detail.classList.add("lx-hero-landed"); } catch (e) { /* sem a classe, o pôster aparece direto */ }
         try { clone.style.opacity = "0"; } catch (e) { /* sem o fade, o clone some direto */ }
         setTimeout(function () {
@@ -686,24 +782,42 @@
       return found;
     } catch (e) { return null; }
   }
+  function lxHeroUnstage(ret) {
+    /* Desfaz a encenação da volta (o detalhe não fechou, ou o voo
+       não pôde começar): tira o clone e devolve a visibilidade dos
+       dois pôsteres, sem deixar nada escondido. */
+    try {
+      if (!ret) return;
+      if (ret.staged) { lxHeroDetach(ret.staged); if (lxHeroClone === ret.staged) lxHeroClone = null; ret.staged = null; }
+      if (ret.detailImg && ret.detailImg.style) { try { ret.detailImg.style.visibility = ret.detailPrevVis || ""; } catch (e) {} }
+      if (ret.tileImg && ret.tileImg.style) { try { ret.tileImg.style.visibility = ret.tilePrevVis || ""; } catch (e) {} }
+    } catch (e) { /* sem desfazer, o próximo voo recria tudo */ }
+  }
   function lxHeroStartReturn(ret) {
     try {
-      if (lxHeroReduced() || lxHeroOff()) return false;
+      if (lxHeroReduced() || lxHeroOff()) { lxHeroUnstage(ret); return false; }
       if (!ret) return false;
-      var img = lxHeroFindTileImg(ret.src);
-      if (!img) return false;
+      var img = ret.tileImg || lxHeroFindTileImg(ret.src);
+      if (!img) { lxHeroUnstage(ret); return false; }
       var to = lxHeroRectOf(img);
-      if (!to) return false;
+      if (!to) { lxHeroUnstage(ret); return false; }
       var vw = 0, vh = 0;
       try { vw = window.innerWidth || 0; vh = window.innerHeight || 0; } catch (e) { vw = 0; vh = 0; }
-      if (vw && vh && (to.y + to.height < 0 || to.y > vh || to.x + to.width < 0 || to.x > vw)) return false;
+      if (vw && vh && (to.y + to.height < 0 || to.y > vh || to.x + to.width < 0 || to.x > vw)) { lxHeroUnstage(ret); return false; }
       var flip = lxHeroFlip(ret.rect, to);
-      if (!flip) return false;
-      var prevVis = "";
-      try { prevVis = img.style ? img.style.visibility || "" : ""; if (img.style) img.style.visibility = "hidden"; } catch (e) { /* sem esconder, o pôster duplica no voo */ }
-      var clone = lxHeroMakeClone(ret.rect, ret.src, ret.tag, LX_HERO_DETAIL_RADIUS);
-      if (!document.body || !document.body.appendChild) return false;
-      document.body.appendChild(clone);
+      if (!flip) { lxHeroUnstage(ret); return false; }
+      var prevVis = (typeof ret.tilePrevVis === "string") ? ret.tilePrevVis : "";
+      try { if (!ret.staged) { prevVis = img.style ? img.style.visibility || "" : ""; if (img.style) img.style.visibility = "hidden"; } } catch (e) { /* sem esconder, o pôster duplica no voo */ }
+      /* O clone encenado no Voltar já está no lugar do detalhe:
+         só pega o voo. Sem ele (o detalhe fechou por outro caminho),
+         cria o clone agora, como antes. */
+      var clone = ret.staged || null;
+      if (!clone) {
+        clone = lxHeroMakeClone(ret.rect, ret.src, ret.tag, LX_HERO_DETAIL_RADIUS, ret.objPos);
+        if (!document.body || !document.body.appendChild) return false;
+        document.body.appendChild(clone);
+      }
+      ret.staged = null;
       lxHeroClone = clone;
       try { void clone.offsetWidth; } catch (e) { /* sem o reflow, segue */ }
       clone.style.transition = "transform " + LX_HERO_BACK_MS + "ms " + LX_HERO_EASE + ", border-radius " + LX_HERO_BACK_MS + "ms " + LX_HERO_EASE;
@@ -713,6 +827,21 @@
       function land() {
         if (landed) return;
         landed = true;
+        /* Encaixe como na ida: a grade pode ter andado um pouco
+           (o detalhe desmontou, a lista reapareceu). Cola o clone
+           no lugar exato antes de devolver o pôster, senão a imagem
+           dupla pisca no quadro da troca. */
+        try {
+          var toNow = lxHeroRectOf(img);
+          if (toNow) {
+            var flipNow = lxHeroFlip(ret.rect, toNow);
+            if (flipNow && (Math.abs(flipNow.dx - flip.dx) > 0.5 || Math.abs(flipNow.dy - flip.dy) > 0.5 || Math.abs(flipNow.sx - flip.sx) > 0.001)) {
+              clone.style.transition = "none";
+              clone.style.transform = "translate(" + flipNow.dx + "px, " + flipNow.dy + "px) scale(" + flipNow.sx + ", " + flipNow.sy + ")";
+              try { void clone.offsetWidth; } catch (e) { /* sem o reflow, o encaixe sai no mesmo quadro */ }
+            }
+          }
+        } catch (e) { /* sem o encaixe, vale o voo medido na partida */ }
         try { if (img.style) img.style.visibility = prevVis; } catch (e) { /* sem restaurar, o pôster some até a próxima rolagem */ }
         setTimeout(function () {
           lxHeroDetach(clone);
@@ -722,7 +851,7 @@
       try { if (clone.addEventListener) clone.addEventListener("transitionend", function (ev) { if (ev && ev.propertyName === "transform") land(); }); } catch (e) { /* sem o evento, vale o tempo */ }
       setTimeout(land, LX_HERO_BACK_MS + 10);
       return true;
-    } catch (e) { return false; }
+    } catch (e) { try { lxHeroUnstage(ret); } catch (e2) {} return false; }
   }
   function lxHeroClick(ev) {
     try {
@@ -743,7 +872,48 @@
             if (r && s) {
               var label = "";
               try { label = (detail.getAttribute && detail.getAttribute("aria-label")) || ""; } catch (e) { label = ""; }
-              lxHeroReturn = { src: s, rect: r, tag: lxHeroTag(label), at: Date.now() };
+              var ret = { src: s, rect: r, tag: lxHeroTag(label), at: Date.now(), objPos: lxHeroObjPos(pi) };
+              /* Encenação da volta (2026-12-09, 4ª rodada — flicada
+                 ao apertar para voltar): antes, o clone só nascia
+                 quando o escaneador percebia o detalhe sumido — e
+                 nesse intervalo a grade já estava lá, com o pôster
+                 parado no lugar, até o clone aparecer e voar. Agora
+                 o clone nasce AQUI, no toque do Voltar, por cima do
+                 pôster do detalhe (mesma imagem, mesmo lugar, mesmo
+                 corte — invisível), e os dois pôsteres somem na hora:
+                 quando o detalhe desmontar, o voo começa no mesmo
+                 quadro, sem nenhum quadro da grade com o pôster
+                 parado. Vale para o Voltar da ficha e para a setinha
+                 do Android, que clica neste mesmo botão. Se o detalhe
+                 não fechar, a encenação se desfaz sozinha em 800 ms. */
+              try {
+                var tileImg = lxHeroFindTileImg(s);
+                var tileRect = tileImg ? lxHeroRectOf(tileImg) : null;
+                if (tileImg && tileRect) {
+                  var vw = 0, vh = 0;
+                  try { vw = window.innerWidth || 0; vh = window.innerHeight || 0; } catch (e) { vw = 0; vh = 0; }
+                  var off = vw && vh && (tileRect.y + tileRect.height < 0 || tileRect.y > vh || tileRect.x + tileRect.width < 0 || tileRect.x > vw);
+                  if (!off) {
+                    var staged = lxHeroMakeClone(r, s, ret.tag, LX_HERO_DETAIL_RADIUS, ret.objPos);
+                    if (document.body && document.body.appendChild) {
+                      document.body.appendChild(staged);
+                      lxHeroClone = staged;
+                      ret.staged = staged;
+                      ret.tileImg = tileImg;
+                      ret.tileRect = tileRect;
+                      try { ret.detailPrevVis = pi.style ? pi.style.visibility || "" : ""; if (pi.style) pi.style.visibility = "hidden"; } catch (e) {}
+                      try { ret.tilePrevVis = tileImg.style ? tileImg.style.visibility || "" : ""; if (tileImg.style) tileImg.style.visibility = "hidden"; } catch (e) {}
+                      ret.detailImg = pi;
+                      setTimeout(function () {
+                        try {
+                          if (ret.staged && document.querySelector && document.querySelector(".detail-open")) lxHeroUnstage(ret);
+                        } catch (e) { /* sem desfazer, o voo usa o clone encenado */ }
+                      }, 800);
+                    }
+                  }
+                }
+              } catch (e) { /* sem a encenação, vale o voo criado no fechamento */ }
+              lxHeroReturn = ret;
             }
           }
         }
@@ -761,7 +931,7 @@
       if (!r2 || !s2) return;
       var label2 = "";
       try { label2 = (tile.getAttribute && tile.getAttribute("aria-label")) || ""; } catch (e) { label2 = ""; }
-      lxHeroPending = { src: s2, rect: r2, tag: lxHeroTag(label2), at: Date.now() };
+      lxHeroPending = { src: s2, rect: r2, tag: lxHeroTag(label2), at: Date.now(), objPos: lxHeroObjPos(img) };
     } catch (e) { /* sem a captura, o detalhe abre como antes */ }
   }
   function lxHeroScan() {
@@ -780,6 +950,19 @@
         return;
       }
       if (!lxHeroHadDetail) return;
+      var ret0 = lxHeroReturn;
+      /* Volta encenada: o clone já está no lugar do detalhe — o voo
+         começa no mesmo quadro em que ele some, sem esperar os 60 ms
+         (que eram o quadro da grade com o pôster parado). */
+      if (ret0 && ret0.staged) {
+        lxHeroHadDetail = false;
+        lxHeroDetailGoneAt = 0;
+        lxHeroDetailEl = null;
+        lxHeroReturn = null;
+        if (ret0 && (Date.now() - ret0.at) <= 1500) lxHeroStartReturn(ret0);
+        else lxHeroUnstage(ret0);
+        return;
+      }
       if (!lxHeroDetailGoneAt) {
         lxHeroDetailGoneAt = Date.now();
         try { setTimeout(function () { lxHeroScan(); }, 70); } catch (e) { /* sem o reagendamento, vale o intervalo */ }
@@ -798,7 +981,7 @@
   window.__lxHero = {
     css: lxHeroCss, scan: lxHeroScan, capture: lxHeroClick, tag: lxHeroTag, flip: lxHeroFlip,
     reduced: lxHeroReduced, off: lxHeroOff, pending: function () { return lxHeroPending; },
-    forward: lxHeroStartForward, back: lxHeroStartReturn,
+    forward: lxHeroStartForward, back: lxHeroStartReturn, unstage: lxHeroUnstage,
     applied: function () { return LX_HERO_CSS_DONE; },
   };
   try {
@@ -1259,7 +1442,7 @@
         document.addEventListener("focusout", lxSoundsFocusOut);
       }
       if (typeof MutationObserver !== "undefined" && document.body) {
-        var lxFeedbackObs = new MutationObserver(lxFeedbackMutations);
+        var lxFeedbackObs = new MutationObserver(function (list) { lxSoon("fb", function () { lxFeedbackMutations(list); }, 200); });
         lxFeedbackObs.observe(document.body, { attributes: false, childList: true, subtree: true });
       }
     }
@@ -3012,8 +3195,21 @@
     var jp = c.indexOf("JP") >= 0 || c.indexOf("JPN") >= 0 || c.indexOf("JAPAN") >= 0;
     return anim && jp;
   }
+  /* Cache da verificação de tipo (2026-12-09, 4ª rodada — busca
+     travando): omdbById/tvmazeShowById não guardam nada — cada tecla
+     digitada verificava as mesmas sugestões de novo, com 1–2 idas à
+     rede por sugestão. A promessa é guardada por imdbId/tvmazeId e
+     reutilizada; a falha também é guardada (null), para não insistir. */
+  var LX_KIND_VERIFY_CACHE = {};
   function lxVerifyKind(args) {
     if (!args) return Promise.resolve(null);
+    var ck = (args.imdbId ? "imdb:" + args.imdbId : args.tvmazeId ? "maze:" + args.tvmazeId : null);
+    if (ck && LX_KIND_VERIFY_CACHE[ck]) return LX_KIND_VERIFY_CACHE[ck];
+    var p = lxVerifyKindFresh(args);
+    if (ck) LX_KIND_VERIFY_CACHE[ck] = p;
+    return p;
+  }
+  function lxVerifyKindFresh(args) {
     if (args.tvmazeId && !args.imdbId) {
       return tvmazeShowById(args.tvmazeId).then(function (show) {
         if (!show) return null;
@@ -3159,8 +3355,31 @@
      verifica o tipo de verdade na fonte (o mesmo lxVerifyKind do
      Adicionar) e guarda o rótulo certo por título — a varredura
      da busca troca a tag na tela. O kind da sugestão em si não
-     muda (o Adicionar continua usando o envoltório de tipo). */
+     muda (o Adicionar continua usando o envoltório de tipo).
+     4ª rodada — busca travando: o envoltório ESPERAVA todas as
+     verificações (rede!) antes de devolver as sugestões — cada
+     tecla ficava presa ao OMDb/TVMaze mais lento, e a rede
+     inundava. Agora as sugestões voltam na hora e a verificação
+     roda em segundo plano, com cache (lxVerifyKind); a varredura
+     troca a tag assim que o tipo chega. O mapa é limitado (as 300
+     verificações mais recentes) para a varredura não crescer sem
+     fim a cada busca. */
   var LX_SEARCH_TRUE_KIND = {};
+  var LX_SEARCH_TRUE_KIND_ORDER = [];
+  function lxSearchTrueKindPut(title, label) {
+    try {
+      var k = lxFold(title);
+      if (!k) return;
+      if (!(k in LX_SEARCH_TRUE_KIND)) {
+        LX_SEARCH_TRUE_KIND_ORDER.push(k);
+        if (LX_SEARCH_TRUE_KIND_ORDER.length > 300) {
+          var old = LX_SEARCH_TRUE_KIND_ORDER.shift();
+          delete LX_SEARCH_TRUE_KIND[old];
+        }
+      }
+      LX_SEARCH_TRUE_KIND[k] = label;
+    } catch (e) { /* sem guardar, a tag segue como a da aba */ }
+  }
   var lxOrigSearchTitles = null;
   try {
     lxOrigSearchTitles = ACTIONS.searchTitles;
@@ -3168,45 +3387,77 @@
       var lxWrappedSearchTitles = function (args) {
         return lxOrigSearchTitles(args).then(function (res) {
           var list = (res && Array.isArray(res.suggestions)) ? res.suggestions : [];
-          var jobs = list.map(function (sg) {
+          /* Em segundo plano: não atrasa as sugestões. */
+          list.forEach(function (sg) {
             var a = { kind: sg.kind, imdbId: sg.imdbId, tvmazeId: sg.tvmazeId, displayTitle: sg.title };
-            return lxVerifyKind(a).then(function (v) {
+            lxVerifyKind(a).then(function (v) {
               if (!v) return;
               var label = v === "film" ? "Filme" : v === "series" ? "Série" : "Anime";
-              LX_SEARCH_TRUE_KIND[lxFold(sg.title) + "|" + (sg.year || "")] = label;
+              lxSearchTrueKindPut(sg.title, label);
+              try { lxSearchFixTags(); } catch (e) { /* a varredura pega no próximo intervalo */ }
             }).catch(function () {});
           });
-          return Promise.all(jobs).then(function () { return res; });
+          return res;
         });
       };
       lxWrappedSearchTitles.__lxTrueKind = true;
       ACTIONS.searchTitles = lxWrappedSearchTitles;
     }
   } catch (e) { /* sem o envoltório, a tag segue como a da aba */ }
+  function lxTextNodesOf(el) {
+    var out = [];
+    try {
+      var kids = el.childNodes || [];
+      for (var i = 0; i < kids.length; i++) {
+        var n = kids[i];
+        if (n && n.nodeType === 3) out.push(n);
+      }
+    } catch (e) {}
+    return out;
+  }
   function lxSearchFixTags() {
     try {
       if (!document.querySelectorAll) return;
+      /* Barato e cedo: sem tipo verificado, não há nada para trocar
+         — e sem a tela de busca, nem as linhas existem. */
+      if (!Object.keys(LX_SEARCH_TRUE_KIND).length) return;
       var rows = document.querySelectorAll("li.tile-press");
+      if (!rows.length) return;
       for (var i = 0; i < rows.length; i++) {
         var row = rows[i];
         var btns = row.querySelectorAll ? row.querySelectorAll('button[aria-label^="Ver detalhes"]') : [];
-        if (!btns.length) continue;
-        var txt = String(row.textContent || "");
-        var m = /\b(Filme|Série|Anime)\b/.exec(txt);
-        if (!m) continue;
-        var title = "";
-        var spans = row.querySelectorAll ? row.querySelectorAll("span") : [];
-        for (var j = 0; j < spans.length; j++) {
-          var t = String(spans[j].textContent || "").trim();
-          if (t && t !== m[0] && t.length > 1) { title = t; break; }
+        var detailBtn = null, title = "";
+        for (var b = 0; b < btns.length; b++) {
+          /* A tag vive no botão de texto ("2024 · Filme · ver
+             detalhes"); o botão da capa só tem a imagem. O título
+             vem do aria-label dele — preciso, sem adivinhar pelo
+             texto da linha (o nome da obra pode conter "Anime"). */
+          var bt = String(btns[b].textContent || "");
+          if (/\b(Filme|Série|Anime)\b/.test(bt)) { detailBtn = btns[b]; break; }
         }
+        if (!detailBtn) continue;
+        var al = "";
+        try { al = detailBtn.getAttribute ? detailBtn.getAttribute("aria-label") || "" : ""; } catch (e) { al = ""; }
+        title = al.replace(/^Ver detalhes de\s*/, "").trim();
         if (!title) continue;
-        var key = null;
-        Object.keys(LX_SEARCH_TRUE_KIND).forEach(function (k) { if (k.indexOf(lxFold(title)) === 0) key = k; });
-        if (!key || LX_SEARCH_TRUE_KIND[key] === m[0]) continue;
-        for (var k2 = 0; k2 < btns.length; k2++) {
-          var btxt = String(btns[k2].textContent || "");
-          if (btxt.indexOf(m[0]) >= 0) btns[k2].textContent = btxt.replace(m[0], LX_SEARCH_TRUE_KIND[key]);
+        var label = LX_SEARCH_TRUE_KIND[lxFold(title)];
+        if (!label) continue;
+        /* Troca SÓ o nó de texto do tipo — nunca textContent no
+           botão (2026-12-09, 4ª rodada — busca travando): o botão é
+           do React e tem filhos (ano, " · ", tipo, o "ver detalhes"
+           dourado). Reescrever o textContent apagava os filhos e o
+           React crachava ao reconciliar a linha na próxima tecla.
+           O nó de texto do tipo é um filho direto do botão; trocar
+           só o dado dele não tira nem põe nó nenhum, e o React
+           deixa quieto até redesenhar a linha. */
+        var nodes = lxTextNodesOf(detailBtn);
+        for (var n = 0; n < nodes.length; n++) {
+          var data = String(nodes[n].nodeValue || "");
+          if (/\b(Filme|Série|Anime)\b/.test(data)) {
+            var fixed = data.replace(/\b(Filme|Série|Anime)\b/, label);
+            if (fixed !== data) { try { nodes[n].nodeValue = fixed; } catch (e) {} }
+            break;
+          }
         }
       }
     } catch (e) {}
@@ -3836,21 +4087,28 @@
      apagar, assistido, assistir em breve, favoritar, coleção,
      detalhes e compartilhar. Na ficha, um botão "Remover do catálogo"
      com confirmação em dois toques. */
-  var LX_LP_DONE = false, LX_LP_TIMER = null, LX_LP_TILE = null, LX_LP_SUPPRESS_UNTIL = 0;
+  var LX_LP_DONE = false, LX_LP_TIMER = null, LX_LP_TILE = null, LX_LP_SUPPRESS_UNTIL = 0, LX_LP_START_AT = 0;
   function lxLpCss() {
     try {
       if (document.getElementById && document.getElementById("lx-lp-css")) return;
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style"); st.id = "lx-lp-css";
       st.textContent = "@keyframes lxLpIn{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}"
-        + ".lx-lp-wrap{position:fixed;z-index:120;min-width:230px;max-width:min(86vw,300px);border:1px solid var(--border);background:var(--surface);border-radius:18px;padding:10px;box-shadow:0 18px 44px rgba(0,0,0,.55);animation:lxLpIn .28s cubic-bezier(.22,1,.36,1) both}"
-        + ".lx-lp-title{font-family:var(--font-display,inherit);font-size:16px;font-weight:500;color:var(--text);padding:4px 8px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
-        + ".lx-lp-wrap button{display:flex;width:100%;align-items:center;gap:10px;text-align:left;border-radius:12px;padding:11px 10px;font-size:14px;color:var(--text);background:transparent}"
+        + ".lx-lp-wrap{position:fixed;z-index:120;min-width:250px;max-width:min(86vw,300px);border:1px solid var(--border);background:var(--surface);border-radius:18px;padding:10px;box-shadow:0 18px 44px rgba(0,0,0,.55);animation:lxLpIn .28s cubic-bezier(.22,1,.36,1) both}"
+        + ".lx-lp-title{font-family:var(--font-display,inherit);font-size:18px;font-weight:500;color:var(--text);padding:4px 8px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-lp-wrap button{display:flex;width:100%;align-items:center;gap:12px;text-align:left;border-radius:12px;padding:13px 12px;font-size:16px;color:var(--text);background:transparent}"
         + ".lx-lp-wrap button:active{background:var(--surface2)}"
-        + ".lx-lp-wrap button .lx-lp-ic{width:22px;text-align:center;color:#D4A94E;font-size:15px}"
+        + ".lx-lp-wrap button .lx-lp-ic{width:28px;text-align:center;color:#D4A94E;font-size:19px}"
         + ".lx-lp-wrap button.lx-lp-danger{color:#E5484D}.lx-lp-wrap button.lx-lp-danger .lx-lp-ic{color:#E5484D}"
         + ".lx-lp-sub{border-top:1px solid var(--border);margin-top:4px;padding-top:4px}"
-        + ".lx-lp-sub button{padding:9px 10px 9px 32px;font-size:13.5px;color:var(--dim)}"
+        + ".lx-lp-sub button{padding:11px 12px 11px 38px;font-size:15px;color:var(--dim)}"
+        /* O toque longo não chegava no pôster nem no texto (2026-12-09,
+           4ª rodada): o WebView, ao segurar numa imagem ou num texto,
+           dispara o menu nativo/seleção e cancela o toque (pointercancel)
+           — só o vazio do cartão deixava o temporizador viver. Sem o
+           menu nativo e sem seleção no cartão, o gesto é nosso. */
+        + ".tile-press{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}"
+        + ".tile-press img{-webkit-user-drag:none!important}"
         + ".lx-lp-toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
         + ".lx-remove-btn{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(229,72,77,.45);color:#E5484D;border-radius:999px;padding:11px 14px;font-size:14px;font-weight:600;margin-top:10px;background:transparent}"
         + ".lx-remove-btn.lx-remove-arm{border-color:#E5484D;background:rgba(229,72,77,.14);font-weight:700}";
@@ -4000,8 +4258,10 @@
         var tile = isMenuTile(ev && ev.target);
         if (!tile) return;
         LX_LP_TILE = tile; startX = ev.clientX || 0; startY = ev.clientY || 0;
+        LX_LP_START_AT = Date.now();
         clearTimeout(LX_LP_TIMER);
         LX_LP_TIMER = setTimeout(function () {
+          LX_LP_TIMER = null;
           LX_LP_SUPPRESS_UNTIL = Date.now() + 900;
           lxLpOpen(tile, startX, startY);
           try { if (navigator && navigator.vibrate) navigator.vibrate(12); } catch (e) {}
@@ -4009,17 +4269,33 @@
       }, true);
       document.addEventListener("pointermove", function (ev) {
         if (!LX_LP_TIMER) return;
-        if (Math.abs((ev.clientX || 0) - startX) > 12 || Math.abs((ev.clientY || 0) - startY) > 12) clearTimeout(LX_LP_TIMER);
+        if (Math.abs((ev.clientX || 0) - startX) > 12 || Math.abs((ev.clientY || 0) - startY) > 12) { clearTimeout(LX_LP_TIMER); LX_LP_TIMER = null; }
       }, true);
-      document.addEventListener("pointerup", function () { clearTimeout(LX_LP_TIMER); }, true);
-      document.addEventListener("pointercancel", function () { clearTimeout(LX_LP_TIMER); }, true);
+      document.addEventListener("pointerup", function () { clearTimeout(LX_LP_TIMER); LX_LP_TIMER = null; }, true);
+      document.addEventListener("pointercancel", function () {
+        /* O WebView cancela o toque quando começa o gesto nativo de
+           segurar (menu da imagem, seleção de texto) — e ele só
+           começa depois de ~450 ms segurando. Se já segurou o
+           suficiente, o cancelamento É o toque longo: abre o balão
+           em vez de desistir. Antes disso, cancela como sempre. */
+        if (LX_LP_TIMER && LX_LP_TILE && (Date.now() - LX_LP_START_AT) >= 450) {
+          clearTimeout(LX_LP_TIMER); LX_LP_TIMER = null;
+          LX_LP_SUPPRESS_UNTIL = Date.now() + 900;
+          lxLpOpen(LX_LP_TILE, startX, startY);
+          try { if (navigator && navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+          return;
+        }
+        clearTimeout(LX_LP_TIMER); LX_LP_TIMER = null;
+      }, true);
       document.addEventListener("click", function (ev) {
         if (Date.now() < LX_LP_SUPPRESS_UNTIL && LX_LP_TILE && LX_LP_TILE.contains(ev.target)) {
           ev.stopPropagation(); ev.preventDefault();
         }
       }, true);
       document.addEventListener("contextmenu", function (ev) {
-        if (isMenuTile(ev.target) && Date.now() < LX_LP_SUPPRESS_UNTIL) ev.preventDefault();
+        /* O menu nativo nunca aparece em cima do pôster: ele é o
+           que roubava o toque longo (e o balão) no aparelho. */
+        if (isMenuTile(ev.target)) ev.preventDefault();
       }, true);
     } catch (e) {}
   }
@@ -4081,6 +4357,27 @@
   var LX_IMPORT_SCANNING = false;
   var LX_IMPORT_SCAN_PENDING = false;
   var LX_IMPORT_PROGRESS = { text: "", at: 0, warned: false };
+  function lxImportBusy() {
+    /* A detecção está rodando enquanto houver uma barra de progresso
+       que ainda não chegou ao fim (2026-12-09, 4ª rodada — o botão
+       "Não detectados" não aparecia): a barra ficava no DOM em 100%
+       depois de a detecção terminar, e o teste antigo ("existe uma
+       barra") dizia "ocupado" para sempre — as linhas da caixa nunca
+       contavam como não detectadas. Barra sem valor é indeterminada
+       (rodando); com 100 ou mais, terminou. */
+    try {
+      if (!document.querySelectorAll) return false;
+      var bars = document.querySelectorAll('[role="progressbar"]');
+      if (!bars || !bars.length) return false;
+      for (var i = 0; i < bars.length; i++) {
+        var v = null;
+        try { v = bars[i].getAttribute ? bars[i].getAttribute("aria-valuenow") : null; } catch (e) { v = null; }
+        if (v === null || v === undefined || v === "") return true;
+        if (Number(v) < 100) return true;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
   function lxImportScan() {
     if (LX_IMPORT_SCANNING) return;
     if (Date.now() - LX_IMPORT_LAST_SCAN < 500) return;
@@ -4110,8 +4407,7 @@
          progresso), as linhas da caixa que não viraram título
          detectado também contam como não detectadas. */
       if (ta) {
-        var busy = false;
-        try { busy = !!(document.querySelector && document.querySelector('[role="progressbar"]')); } catch (e) {}
+        var busy = lxImportBusy();
         if (!busy) {
           var visible2 = lxVisibleLineTitles();
           String(ta.value || "").split("\n").forEach(function (line) {
@@ -4171,7 +4467,7 @@
     } catch (e) {}
   }
   window.__lxImport = { scan: lxImportScan, scanSoon: lxImportScanSoon, watchdog: lxImportWatchdog, merge: lxNdMerge, ndState: lxNdState,
-    doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; },
+    doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; }, isBusy: lxImportBusy,
     reviewGroups: lxReviewGroups, refresh: lxRefreshApp };
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
@@ -4321,7 +4617,7 @@
   } catch (e) {}
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxSearchObs = new MutationObserver(function () { lxSearchSuppressCheck(); });
+      var lxSearchObs = new MutationObserver(function () { lxSoon("search", lxSearchSuppressCheck, 120); });
       lxSearchObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
@@ -4329,24 +4625,33 @@
   window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SUPPRESS_SEEN = false; LX_SEARCH_RESTORED = false; },
     suppressCheck: lxSearchSuppressCheck, seenDetail: function () { return LX_SUPPRESS_SEEN; },
     isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
-    closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent };
+    closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent,
+    fixTags: lxSearchFixTags, setTrueKind: lxSearchTrueKindPut,
+    trueKinds: function () { return LX_SEARCH_TRUE_KIND; } };
 
-  /* ---- Notificações de cima: 3,5–4 s com transição de ir e vir (2026-12-09)
-     Daniel: em vez de 6 segundos, 3,5 a 4 no máximo, com uma transiçãozinha
+  /* ---- Notificações de cima: 1 s, listrinha dourada, entrada e saída fluidas (2026-12-09)
+     Daniel: em vez de 6 segundos, 1 no máximo, com uma transiçãozinha
      de vir e uma de ir embora — até quando ele clicar no xzinho. A original
      some aos 6 s sem transição (o timer vive no efeito do app, fora do
-     alcance da camada). A camada: observa o aviso, dá a entrada suave, e
-     aos 3,75 s faz a saída suave e o esconde — o app continua com o timer
-     dele (6 s) e com a ação que o aviso faria ao sumir; só a parte visível
-     encurta. O xzinho intercepta o clique, anima a saída e só então deixa
-     o clique chegar ao app. Avisos de trabalho em andamento (barra de
-     progresso) e o do backup pronto não encurtam: eles esperam o trabalho
-     ou o toque do Daniel. Diagnóstico: window.__lxToast {durationMs, ...}. */
+     alcance da camada). A camada: observa o aviso, dá a entrada suave
+     (0,35 s), põe uma listrinha dourada que diminui de fora para dentro
+     como um contador, e ao 1 s faz a saída suave (0,35 s) e o esconde —
+     o app continua com o timer dele (6 s) e com a ação que o aviso faria
+     ao sumir; só a parte visível encurta. O xzinho intercepta o clique,
+     anima a saída e só então deixa o clique chegar ao app. Avisos de
+     trabalho em andamento (barra de progresso) e o do backup pronto não
+     encurtam: eles esperam o trabalho ou o toque do Daniel. Se o app
+     reutilizar o mesmo banner para outro aviso (ou repetir o mesmo
+     texto), o temporizador e a barrinha recomeçam — o segundo aviso não
+     herda o fim do primeiro. Diagnóstico: window.__lxToast {durationMs, ...}. */
   var LX_TOAST_MS = 1000;
   var LX_TOAST_OUT_MS = 350;
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
   var LX_TOAST_TIMER = null;
+  var LX_TOAST_HIDE_TIMER = null;
+  var LX_TOAST_TEXT = null;
+  var LX_TOAST_BAR = null;
   function lxToastCss() {
     try {
       if (document.getElementById && document.getElementById("lx-toast-css")) return;
@@ -4355,7 +4660,7 @@
       st.id = "lx-toast-css";
       st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-24px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}"
         + "@keyframes lxToastBar{from{width:100%}to{width:0}}"
-        + ".lx-toast-anim{position:relative;animation:lxToastIn .7s cubic-bezier(.22,1,.36,1) both}"
+        + ".lx-toast-anim{position:relative;animation:lxToastIn .35s cubic-bezier(.22,1,.36,1) both}"
         + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 1s linear both;pointer-events:none}"
         + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .35s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
       document.head.appendChild(st);
@@ -4369,13 +4674,9 @@
         if (cls.indexOf("view-enter") >= 0 && cls.indexOf("fixed") >= 0 && cls.indexOf("top-0") >= 0) return el;
         el = el.parentElement; guard++;
       }
-      if (document.querySelectorAll) {
-        var all = document.querySelectorAll("div");
-        for (var i = 0; i < all.length; i++) {
-          var c = String(all[i].className || "");
-          if (c.indexOf("view-enter") >= 0 && c.indexOf("fixed") >= 0 && c.indexOf("top-0") >= 0) return all[i];
-        }
-      }
+      /* Sem o botão de dispensar não há banner para achar — a varredura
+         antiga listava TODAS as divs do documento a cada mutação (e
+         durante a digitação na busca, isso era a cada tecla). */
     } catch (e) {}
     return null;
   }
@@ -4401,20 +4702,44 @@
       if (!banner) return;
       var cls = String(banner.className || "");
       if (cls.indexOf("lx-toast-out") < 0) banner.className = cls + " lx-toast-out";
-      setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
+      if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
+      LX_TOAST_HIDE_TIMER = setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
     } catch (e) {}
   }
   function lxToastScan() {
     try {
       lxToastCss();
-      var banner = lxToastFindBanner(null);
-      if (!banner || banner === LX_TOAST_EL) return;
+      /* O banner é achado pelo botão de dispensar — um seletor direto,
+         sem varrer as divs do documento. Sem o botão, não há aviso. */
+      var xBtn = null;
+      try {
+        if (document.querySelector) xBtn = document.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
+      } catch (e) { xBtn = null; }
+      if (!xBtn) { LX_TOAST_EL = null; LX_TOAST_TEXT = null; LX_TOAST_BAR = null; return; }
+      var banner = lxToastFindBanner(xBtn);
+      if (!banner) return;
+      var txt = String(banner.textContent || "");
+      if (banner === LX_TOAST_EL && txt === LX_TOAST_TEXT && String(banner.className || "").indexOf("lx-toast-out") < 0) return;
+      /* Aviso novo — ou o mesmo nó com outro texto (o app reutiliza
+         o banner), ou o mesmo texto depois de já ter saído: o segundo
+         aviso herdava o temporizador e a barra do primeiro e sumia
+         antes do 1 s. Recomeça tudo: cancela o esconder pendente,
+         tira a saída, recria a barrinha (a animação recomeça) e
+         arma 1 s. */
       if (LX_TOAST_TIMER) { clearTimeout(LX_TOAST_TIMER); LX_TOAST_TIMER = null; }
-      LX_TOAST_EL = banner;
-      var cls = String(banner.className || "");
-      if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
+      if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
+      if (banner !== LX_TOAST_EL) LX_TOAST_EL = banner;
+      LX_TOAST_TEXT = txt;
+      try {
+        var cls = String(banner.className || "");
+        if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
+        banner.className = String(banner.className || "").replace("lx-toast-out", "").replace(/\s+/g, " ").trim();
+        try { banner.style.visibility = ""; } catch (e) {}
+      } catch (e) {}
+      if (LX_TOAST_BAR && LX_TOAST_BAR.parentElement) { try { LX_TOAST_BAR.parentElement.removeChild(LX_TOAST_BAR); } catch (e) {} }
+      LX_TOAST_BAR = null;
       if (lxToastShouldShorten(banner) && banner.querySelector && !banner.querySelector(".lx-toast-bar")) {
-        try { var bar = document.createElement("div"); bar.className = "lx-toast-bar"; banner.appendChild(bar); } catch (e) {}
+        try { var bar = document.createElement("div"); bar.className = "lx-toast-bar"; banner.appendChild(bar); LX_TOAST_BAR = bar; } catch (e) {}
       }
       if (lxToastShouldShorten(banner)) {
         LX_TOAST_TIMER = setTimeout(function () { lxToastHideVisual(banner); }, LX_TOAST_MS);
@@ -4445,7 +4770,7 @@
   } catch (e) {}
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxToastObs = new MutationObserver(function () { lxToastScan(); });
+      var lxToastObs = new MutationObserver(function () { lxSoon("toast", lxToastScan, 120); });
       lxToastObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
@@ -4453,7 +4778,137 @@
   try { setInterval(function () { lxLongPressInstall(); lxDetailRemoveScan(); }, 700); } catch (e) {}
   try { lxToastScan(); } catch (e) {}
   window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
-    hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan };
+    hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan,
+    text: function () { return LX_TOAST_TEXT; }, el: function () { return LX_TOAST_EL; } };
+
+  /* ---- Estatística: os nomes seguem as abas habilitadas (2026-12-09, 4ª rodada)
+     Daniel: na barrinha de baixo da estatística, estava falando "anime"
+     mesmo com a aba de animes desabilitada. A tela de Estatísticas (e a
+     Retrospectiva, que mostra os mesmos números) lista os três tipos
+     sempre — "N filmes · N séries · N animes" — sem olhar os interesses
+     (settings.interests). A camada ajusta o que está na tela: na linha
+     "No total:", os trechos dos tipos desabilitados somem (só o nó de
+     texto, sem tirar nem pôr nó — o mesmo cuidado da tag da busca, para
+     o React não crachar); na Retrospectiva, as linhas da grade somem e
+     o "Filmes, séries e animes" vira só os tipos habilitados ("Filmes",
+     "Filmes e séries"...). Episódios só aparecem quando há aba episódica
+     (Séries ou Anime) habilitada. Sem interesses guardados (onboarding
+     incompleto), vale tudo — nada some. Se o Daniel habilitar a aba
+     depois, tudo volta (os textos originais ficam guardados no elemento).
+     Diagnóstico: window.__lxStats {scan}. */
+  var LX_STATS_KIND_WORDS = { film: ["filme", "filmes"], series: ["série", "séries"], anime: ["anime", "animes"] };
+  var LX_STATS_KIND_NAMES = { film: "Filmes", series: "Séries", anime: "Animes" };
+  function lxStatsEnabled() {
+    var act = null;
+    try { act = lxActiveInterests(); } catch (e) { act = null; }
+    if (!act) return { film: true, series: true, anime: true };
+    return { film: act.indexOf("film") >= 0, series: act.indexOf("series") >= 0, anime: act.indexOf("anime") >= 0 };
+  }
+  function lxStatsKindOfWord(w) {
+    var lw = String(w || "").toLowerCase();
+    var keys = ["film", "series", "anime"];
+    for (var i = 0; i < keys.length; i++) {
+      if (LX_STATS_KIND_WORDS[keys[i]].indexOf(lw) >= 0) return keys[i];
+    }
+    return null;
+  }
+  function lxStatsFixTotalLine(p, enabled) {
+    try {
+      if (!p || !p.childNodes) return;
+      if (!p.__lxStatsOrig) {
+        var orig = [];
+        for (var i = 0; i < p.childNodes.length; i++) {
+          var n0 = p.childNodes[i];
+          orig.push(n0 && n0.nodeType === 3 ? String(n0.nodeValue || "") : null);
+        }
+        p.__lxStatsOrig = orig;
+      }
+      var nodes = p.childNodes;
+      for (var j = 0; j < nodes.length; j++) {
+        var n = nodes[j];
+        if (!n || n.nodeType !== 3) continue;
+        var data = String(n.nodeValue || "");
+        var m = /^\s*(filmes|séries|animes)\s*·?\s*$/i.exec(data);
+        if (!m) continue;
+        var kind = lxStatsKindOfWord(m[1]);
+        if (!kind) continue;
+        /* O número vem no nó de texto anterior ("3", " filmes · "). */
+        var prev = null;
+        for (var k = j - 1; k >= 0; k--) {
+          if (nodes[k] && nodes[k].nodeType === 3) { prev = nodes[k]; break; }
+        }
+        var isCount = prev && /^\s*\d+\s*$/.test(String(prev.nodeValue || ""));
+        if (enabled[kind]) {
+          try { n.nodeValue = p.__lxStatsOrig[j]; } catch (e) {}
+          if (isCount) { try { prev.nodeValue = p.__lxStatsOrig[k]; } catch (e) {} }
+        } else {
+          try { n.nodeValue = ""; } catch (e) {}
+          if (isCount) { try { prev.nodeValue = ""; } catch (e) {} }
+        }
+      }
+    } catch (e) { /* a linha segue como a original */ }
+  }
+  function lxStatsScan() {
+    try {
+      if (typeof document === "undefined" || !document.querySelector) return;
+      var dlg = null;
+      try { dlg = document.querySelector('div[aria-label="Estatísticas"]'); } catch (e) { dlg = null; }
+      var hasRows = false;
+      try { hasRows = !!(document.querySelectorAll && document.querySelectorAll("div.contents").length); } catch (e) { hasRows = false; }
+      if (!dlg && !hasRows) return;
+      var enabled = lxStatsEnabled();
+      if (dlg && dlg.querySelectorAll) {
+        var ps = dlg.querySelectorAll("p");
+        for (var i = 0; i < ps.length; i++) {
+          var t = String(ps[i].textContent || "");
+          if (t.indexOf("No total:") === 0) lxStatsFixTotalLine(ps[i], enabled);
+        }
+      }
+      /* Retrospectiva: o "Filmes, séries e animes" e as linhas da grade. */
+      var kickers = [];
+      try { kickers = document.querySelectorAll ? document.querySelectorAll("p") : []; } catch (e) { kickers = []; }
+      for (var ki = 0; ki < kickers.length; ki++) {
+        var el = kickers[ki];
+        var et = String(el.textContent || "").trim();
+        if (et !== "Filmes, séries e animes" && et !== "Filmes" && et !== "Filmes e séries" && et !== "Filmes e animes"
+          && et !== "Séries" && et !== "Séries e animes" && et !== "Animes") continue;
+        if (!el.__lxStatsKickerOrig) el.__lxStatsKickerOrig = et;
+        var names = [];
+        if (enabled.film) names.push("Filmes");
+        if (enabled.series) names.push("Séries");
+        if (enabled.anime) names.push("Animes");
+        var joined = names.length > 2 ? names.slice(0, -1).join(", ") + " e " + names[names.length - 1]
+          : names.length === 2 ? names[0] + " e " + names[1]
+          : names.length === 1 ? names[0] : el.__lxStatsKickerOrig;
+        var kids = el.childNodes || [];
+        for (var ci = 0; ci < kids.length; ci++) {
+          if (kids[ci] && kids[ci].nodeType === 3) { try { kids[ci].nodeValue = joined; } catch (e) {} break; }
+        }
+      }
+      var rows = [];
+      try { rows = document.querySelectorAll ? document.querySelectorAll("div.contents") : []; } catch (e) { rows = []; }
+      for (var ri = 0; ri < rows.length; ri++) {
+        var row = rows[ri];
+        var rt = String(row.textContent || "").trim();
+        var rm = /^(\d+)\s*(filme|filmes|série|séries|anime|animes|episódio|episódios)$/i.exec(rt);
+        if (!rm) continue;
+        var rkind = lxStatsKindOfWord(rm[2]);
+        var show = true;
+        if (rkind) show = !!enabled[rkind];
+        else show = enabled.series || enabled.anime; /* episódios: só com aba episódica */
+        try { row.style.display = show ? "" : "none"; } catch (e) { /* a linha segue visível */ }
+      }
+    } catch (e) { /* a estatística segue como a original */ }
+  }
+  window.__lxStats = { scan: lxStatsScan };
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxStatsObs = new MutationObserver(function () { lxSoon("stats", lxStatsScan, 200); });
+      lxStatsObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { setInterval(function () { lxStatsScan(); }, 1000); } catch (e) {}
+  try { lxStatsScan(); } catch (e) {}
 
   /* ---- Aba Coleções: tipos, aprovação, restauro, edição e exibição (2026-12-09)
      Daniel: a lista não é só filmografias — entram sagas, trilogias,
@@ -4548,7 +5003,7 @@
         + ".lx-coll-chip[aria-pressed=true]{background:#D4A94E;color:#171205;font-weight:700}"
         + ".lx-coll-mini{border-radius:999px;background:var(--surface2);color:var(--dim);padding:6px 10px;font-size:12px;white-space:nowrap}"
         + ".lx-autocoll-ctrl{display:flex;gap:8px;align-items:center;flex-shrink:0;position:relative;z-index:5}"
-        + ".lx-autocoll-ctrl button{display:flex;align-items:center;justify-content:center;border-radius:999px;width:44px;height:44px;font-size:17px;line-height:1;color:var(--dim);background:var(--surface2);border:1px solid var(--border);pointer-events:auto;position:relative;z-index:5}"
+        + ".lx-autocoll-ctrl button{display:flex;align-items:center;justify-content:center;border-radius:999px;width:38px;height:38px;font-size:15px;line-height:1;color:var(--dim);background:var(--surface2);border:1px solid var(--border);pointer-events:auto;position:relative;z-index:5}"
         + ".lx-autocoll-ctrl button.lx-ok{background:#D4A94E;color:#171205;font-weight:700;border-color:#D4A94E;box-shadow:0 2px 10px rgba(212,169,78,.35)}"
         + ".lx-autocoll-ctrl button.lx-ok[aria-pressed=true]{box-shadow:inset 0 0 0 2px rgba(23,18,5,.4),0 2px 10px rgba(212,169,78,.35)}"
         + ".lx-sugg-card{overflow:hidden;border-radius:16px;background:var(--surface);margin-bottom:8px}"
@@ -4561,6 +5016,26 @@
         + ".lx-rm{position:absolute;top:4px;right:4px;z-index:2;width:22px;height:22px;border-radius:999px;background:rgba(14,14,17,.75);color:#F5F1E8;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center}"
         + ".lx-coll-size-small{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
         + ".lx-coll-size-large{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
+        /* P/M/G na Lista (2026-12-09, 4ª rodada): o tamanho só valia
+           na Pasta e no Carrossel — na Lista não havia regra nenhuma
+           e o clique não mudava nada visível. Agora o tamanho vale
+           também na Lista: a grade de dentro da coleção aberta segue
+           o P/M/G pela classe da seção (que o React não reescreve —
+           a classe direta na grade some no redesenho), e a linha da
+           coleção fica mais compacta no P e maior no G. */
+        + ".lx-coll-size-small .lx-coll-card div.grid{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
+        + ".lx-coll-size-large .lx-coll-card div.grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
+        + ".lx-layout-lista.lx-coll-size-small .lx-coll-card .collection-name{font-size:14px !important}"
+        + ".lx-layout-lista.lx-coll-size-small .lx-coll-card>div.flex{padding:8px 12px !important}"
+        + ".lx-layout-lista.lx-coll-size-large .lx-coll-card .collection-name{font-size:19px !important}"
+        + ".lx-layout-lista.lx-coll-size-large .lx-coll-card>div.flex{padding:16px 14px !important}"
+        /* Rede de segurança do zoom gigante (2026-12-09, 4ª rodada):
+           ao voltar para Lista, o fundo do Carrossel e a pastinha
+           ficavam no cartão (o código que os tirava nunca rodava na
+           Lista) — e sem o pai posicionado, o fundo cobria a tela.
+           Na Lista eles nunca aparecem; na Pasta, nunca o fundo. */
+        + ".lx-layout-lista .lx-car-bg,.lx-layout-lista .lx-folder{display:none !important}"
+        + ".lx-layout-pasta .lx-car-bg{display:none !important}"
         + ".lx-layout-pasta.lx-coll-size-small .lx-coll-list{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
         + ".lx-layout-pasta.lx-coll-size-large .lx-coll-list{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
         + ".lx-layout-carrossel.lx-coll-size-small .lx-coll-list>.lx-coll-card{flex-basis:56% !important}"
@@ -4998,7 +5473,12 @@
       section.classList ? null : null;
       /* Trava anti-zoom (3ª rodada): se alguma capa dentro das
          Coleções estiver maior que a tela (o bug do zoom gigante),
-         volta sozinha para Lista em vez de travar o app. */
+         volta sozinha para Lista em vez de travar o app. 4ª rodada:
+         valia só no Carrossel — e o culpado era o fundo do Carrossel
+         (.lx-car-bg, uma div com a imagem de fundo, não um <img>),
+         que ficava no cartão ao voltar para Lista e cobria a tela
+         inteira. Agora a trava olha imgs E fundos/pastas, em
+         qualquer exibição. */
       try {
         var vw = window.innerWidth || 360, vh = window.innerHeight || 640, zoomed = false;
         var cimgs = section.querySelectorAll ? section.querySelectorAll("img") : [];
@@ -5006,7 +5486,20 @@
           var r = cimgs[zi].getBoundingClientRect ? cimgs[zi].getBoundingClientRect() : null;
           if (r && r.width > vw * 0.98 && r.height > vh * 0.55) { zoomed = true; break; }
         }
-        if (zoomed && view.layout === "carrossel") { view.layout = "lista"; lxCollViewSave(view); }
+        if (!zoomed && section.querySelectorAll) {
+          var bigs = section.querySelectorAll(".lx-car-bg, .lx-folder");
+          for (var bi = 0; bi < bigs.length; bi++) {
+            var rb = bigs[bi].getBoundingClientRect ? bigs[bi].getBoundingClientRect() : null;
+            if (rb && rb.width > vw * 0.98 && rb.height > vh * 0.55) { zoomed = true; break; }
+          }
+        }
+        if (zoomed && view.layout !== "lista") { view.layout = "lista"; lxCollViewSave(view); }
+        if (zoomed && view.layout === "lista") {
+          var stray = section.querySelectorAll ? section.querySelectorAll(".lx-car-bg, .lx-folder") : [];
+          for (var si = 0; si < stray.length; si++) {
+            try { if (stray[si].parentElement) stray[si].parentElement.removeChild(stray[si]); } catch (e) {}
+          }
+        }
       } catch (e) {}
       if (LX_COLL_APPLIED.layout !== view.layout || LX_COLL_APPLIED.size !== view.size) {
         var cls = String(section.className || "");
@@ -5163,34 +5656,52 @@
            o cabeçalho do cartão, fora do botão. */
         if (header && header.tagName === "BUTTON") header = header.parentElement;
         if (auto && header && !header.querySelector(".lx-autocoll-ctrl")) {
-          var ctrl = lxEl("div", "lx-autocoll-ctrl");
-          var okB = lxEl("button", "lx-ok", "✓");
-          okB.type = "button"; okB.setAttribute("aria-label", "Manter a coleção " + name);
-          okB.setAttribute("aria-pressed", st.approved[key] ? "true" : "false");
-          okB.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2); lxCollScan();
-          });
-          var noB = lxEl("button", null, "✕");
-          noB.type = "button"; noB.setAttribute("aria-label", "Dispensar a coleção " + name);
-          noB.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            var s2 = lxCollAutoState();
-            s2.disapproved[key] = { type: "filmografia", name: name, kind: "filmography", itemIds: lxCollAutoItemIds(name), at: Date.now() };
-            delete s2.approved[key];
-            lxCollAutoSave(s2); lxCollScan();
-          });
-          var edB = lxEl("button", null, "✎");
-          edB.type = "button"; edB.setAttribute("aria-label", "Editar a coleção " + name);
-          edB.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
-            lxRefreshApp();
-            setTimeout(function () { lxCollScan(); }, 800);
-          });
-          ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);
-          ctrl.style.position = "relative"; ctrl.style.zIndex = "5";
-          header.appendChild(ctrl);
+          /* Os três botões fecham sobre key/name/auto — e essas são
+             var do laço (2026-12-09, 4ª rodada): sem o IIFE, todos
+             os botões da lista agiam sobre a ÚLTIMA coleção, e o
+             toque na coleção certa parecia não fazer nada ("não estão
+             clicáveis novamente"). Cada cartão ganha as suas. */
+          (function (key, name, auto, header, card) {
+            var ctrl = lxEl("div", "lx-autocoll-ctrl");
+            var okB = lxEl("button", "lx-ok", "✓");
+            okB.type = "button"; okB.setAttribute("aria-label", "Manter a coleção " + name);
+            okB.setAttribute("aria-pressed", st.approved[key] ? "true" : "false");
+            okB.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2); lxCollScan();
+            });
+            var noB = lxEl("button", null, "✕");
+            noB.type = "button"; noB.setAttribute("aria-label", "Dispensar a coleção " + name);
+            noB.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              var s2 = lxCollAutoState();
+              s2.disapproved[key] = { type: "filmografia", name: name, kind: "filmography", itemIds: lxCollAutoItemIds(name), at: Date.now() };
+              delete s2.approved[key];
+              lxCollAutoSave(s2); lxCollScan();
+            });
+            var edB = lxEl("button", null, "✎");
+            edB.type = "button"; edB.setAttribute("aria-label", "Editar a coleção " + name);
+            edB.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
+              lxRefreshApp();
+              setTimeout(function () { lxCollScan(); }, 800);
+            });
+            ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);
+            ctrl.style.position = "relative"; ctrl.style.zIndex = "5";
+            /* Se o cabeçalho estiver dentro de algum botão (o React
+               remontou o cartão de outro jeito), o controle vai para
+               o cartão, absoluto no canto — nunca dentro de botão. */
+            var insideBtn = false;
+            try { insideBtn = !!(header.closest && header.closest("button")); } catch (e) { insideBtn = false; }
+            if (insideBtn && card) {
+              ctrl.style.position = "absolute"; ctrl.style.top = "8px"; ctrl.style.right = "8px";
+              try { if (card.style) card.style.position = "relative"; } catch (e) {}
+              card.appendChild(ctrl);
+            } else {
+              header.appendChild(ctrl);
+            }
+          })(key, name, auto, header, card);
         }
         if (expanded) {
           var expDiv = null;
@@ -5239,27 +5750,46 @@
             }
           }
         }
-        if (view.layout === "pasta" || view.layout === "carrossel") {
+        /* O fundo do Carrossel e a pastinha só existem na exibição
+           deles (2026-12-09, 4ª rodada — zoom gigante ao voltar para
+           Lista): a limpeza antiga morava DENTRO do "se pasta ou
+           carrossel", então na Lista ela nunca rodava — o fundo
+           ficava no cartão e, sem o pai posicionado, cobria a tela
+           com o primeiro pôster. Agora cada exibição tira o que não
+           é dela. */
+        if (view.layout === "lista") {
+          var f0 = card.querySelector ? card.querySelector(".lx-folder") : null;
+          if (f0 && f0.parentElement) f0.parentElement.removeChild(f0);
+          var b0 = card.querySelector ? card.querySelector(".lx-car-bg") : null;
+          if (b0 && b0.parentElement) b0.parentElement.removeChild(b0);
+        } else {
           var ids2 = auto ? lxCollAutoItemIds(name) : (function () { var r = lxCollStoredByName(name); return r ? r.itemIds : []; })();
           var headRow = tg.parentElement;
-          if (view.layout === "pasta" && headRow && !card.querySelector(".lx-folder")) {
-            var folder = lxEl("div", "lx-folder");
-            folder.innerHTML = lxCollFolderHtml(ids2);
-            folder.addEventListener("click", function () { try { tg.click(); } catch (e) {} });
-            card.insertBefore(folder, card.firstChild);
-          }
-          if (view.layout === "carrossel" && !card.querySelector(".lx-car-bg")) {
-            var bgUrl = ids2.length ? lxCollPosterOf(ids2[0]) : null;
-            var bg = lxEl("div", "lx-car-bg");
-            if (bgUrl) bg.style.backgroundImage = "url(\"" + String(bgUrl).replace(/"/g, "") + "\")";
-            else bg.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)";
-            card.insertBefore(bg, card.firstChild);
-          }
-          if (view.layout === "lista") {
-            var f = card.querySelector ? card.querySelector(".lx-folder") : null;
-            if (f && f.parentElement) f.parentElement.removeChild(f);
-            var b2 = card.querySelector ? card.querySelector(".lx-car-bg") : null;
-            if (b2 && b2.parentElement) b2.parentElement.removeChild(b2);
+          if (view.layout === "pasta") {
+            var b2p = card.querySelector ? card.querySelector(".lx-car-bg") : null;
+            if (b2p && b2p.parentElement) b2p.parentElement.removeChild(b2p);
+            if (headRow && !card.querySelector(".lx-folder")) {
+              var folder = lxEl("div", "lx-folder");
+              folder.innerHTML = lxCollFolderHtml(ids2);
+              folder.addEventListener("click", function () {
+                try {
+                  var host = this && this.parentElement ? this.parentElement : null;
+                  var t = host && host.querySelector ? host.querySelector(".collection-toggle") : null;
+                  if (t) t.click();
+                } catch (e) {}
+              });
+              card.insertBefore(folder, card.firstChild);
+            }
+          } else if (view.layout === "carrossel") {
+            var f2c = card.querySelector ? card.querySelector(".lx-folder") : null;
+            if (f2c && f2c.parentElement) f2c.parentElement.removeChild(f2c);
+            if (!card.querySelector(".lx-car-bg")) {
+              var bgUrl = ids2.length ? lxCollPosterOf(ids2[0]) : null;
+              var bg = lxEl("div", "lx-car-bg");
+              if (bgUrl) bg.style.backgroundImage = "url(\"" + String(bgUrl).replace(/"/g, "") + "\")";
+              else bg.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)";
+              card.insertBefore(bg, card.firstChild);
+            }
           }
         }
       }

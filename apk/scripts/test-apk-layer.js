@@ -389,8 +389,13 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     && lxHero.tag("O Senhor dos Anéis: A Sociedade do Anel, 2001") === "poster-o-senhor-dos-aneis-a-sociedade-do-anel-2001"
     && lxHero.tag("") === "poster-item", [lxHero.tag("Clube da Luta, 1999")]);
   const fl = lxHero.flip({ x: 10, y: 20, width: 100, height: 150 }, { x: 30, y: 40, width: 200, height: 300 });
-  check("herói: FLIP calcula o voo do pôster",
-    fl && fl.dx === 20 && fl.dy === 20 && fl.sx === 2 && fl.sy === 2, fl);
+  check("herói: FLIP calcula o voo do pôster (centro sobre centro, escala única)",
+    fl && fl.dx === 70 && fl.dy === 95 && fl.sx === 2 && fl.sy === 2, fl);
+  const flSq = lxHero.flip({ x: 0, y: 0, width: 110, height: 110 }, { x: 0, y: 0, width: 128, height: 192 });
+  check("herói: no quadrado a escala é única — sem distorcer (cover, centro sobre centro)",
+    flSq && flSq.sx === flSq.sy && Math.abs(flSq.sx - 192 / 110) < 0.0001
+    && Math.abs((110 * flSq.sx) - 192) < 0.001 && Math.abs((110 * flSq.sy) - 192) < 0.001
+    && flSq.dx === 9 && flSq.dy === 41, flSq);
   check("herói: sem movimento reduzido nem transições desligadas no harness",
     lxHero.reduced() === false && lxHero.off() === false, null);
   // Fakes ricos de DOM para o herói (o El mínimo do harness não tem
@@ -472,13 +477,13 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   heroDetailOpen = detailEl;
   lxHero.scan();
   const heroClone = fakeBody.children.find((c) => c.className === "lx-hero-clone");
-  check("herói: clone voa do pôster da grade ao pôster do detalhe (320 ms, 12px→0)",
+  check("herói: clone voa do pôster da grade ao pôster do detalhe (320 ms, 12px→0, sem distorcer)",
     !!heroClone && heroClone._attrs["data-lx-hero-tag"] === "poster-clube-da-luta-1999"
     && heroClone.children[0] && heroClone.children[0].src === heroPosterSrc
     && heroClone.style.left === "20px" && heroClone.style.top === "100px"
     && heroClone.style.width === "110px" && heroClone.style.height === "165px"
     && heroClone.style.borderRadius === "0px"
-    && String(heroClone.style.transform).indexOf("translate(-4px, 20px)") === 0
+    && String(heroClone.style.transform).indexOf("translate(5px, 33.5px)") === 0
     && String(heroClone.style.transform).indexOf("scale(1.1636") > 0
     && String(heroClone.style.transition).indexOf("320ms") >= 0
     && String(heroClone.style.transition).indexOf("cubic-bezier(0.2,0,0,1)") >= 0,
@@ -494,21 +499,28 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("herói: na aterragem o pôster de verdade assume por fade e o clone some",
     detailEl._classes.has("lx-hero-landed") && heroClone.style.opacity === "0", { landed: detailEl._classes.has("lx-hero-landed"), op: heroClone.style.opacity });
   await new Promise((res) => setTimeout(res, 700));
-  check("herói: depois do voo o clone some e as classes temporárias saem",
-    !fakeBody.children.includes(heroClone) && !detailEl._classes.has("lx-hero") && !detailEl._classes.has("lx-hero-landed")
+  check("herói: depois do voo o clone some e só as classes da cascata saem (o herói fica — tirar o .lx-hero reanimava o fade base e flicava)",
+    !fakeBody.children.includes(heroClone) && detailEl._classes.has("lx-hero") && detailEl._classes.has("lx-hero-landed")
     && !topbar._classes.has("lx-hero-fade") && !artDiv._classes.has("lx-hero-fade-art"),
     { body: fakeBody.children.map((c) => c.className), detail: [...detailEl._classes] });
-  // Volta: o Voltar da ficha guarda o retângulo; ao fechar, o clone
-  // voa de volta até o pôster na grade em 260 ms.
+  // Volta: o Voltar da ficha encena a volta na hora — o clone já nasce
+  // por cima do pôster do detalhe e os dois pôsteres somem; ao fechar,
+  // o clone voa de volta até o pôster na grade em 260 ms, sem o quadro
+  // da grade com o pôster parado (a flicada).
   lxHero.capture({ target: backBtn });
+  const heroStaged = fakeBody.children.find((c) => c.className === "lx-hero-clone");
+  check("herói: no Voltar o clone já nasce encenado (pôsteres escondidos, sem esperar o fechamento)",
+    !!heroStaged && detailImg.style.visibility === "hidden" && tileImg.style.visibility === "hidden"
+    && heroStaged.style.left === "16px" && heroStaged.style.top === "120px",
+    { staged: !!heroStaged, detailVis: detailImg.style.visibility, tileVis: tileImg.style.visibility });
   heroDetailOpen = null;
   lxHero.scan();
   await new Promise((res) => setTimeout(res, 200));
   const heroBackClone = fakeBody.children.find((c) => c.className === "lx-hero-clone");
-  check("herói: na volta o clone voa do detalhe à grade (260 ms, 0→12px)",
-    !!heroBackClone && tileImg.style.visibility === "hidden"
-    && String(heroBackClone.style.transform).indexOf("translate(4px, -20px)") === 0
-    && String(heroBackClone.style.transform).indexOf("scale(0.8593") > 0
+  check("herói: na volta o clone voa do detalhe à grade (260 ms, 0→12px, sem distorcer)",
+    !!heroBackClone && heroBackClone === heroStaged && tileImg.style.visibility === "hidden"
+    && String(heroBackClone.style.transform).indexOf("translate(-5px, -33.5px)") === 0
+    && String(heroBackClone.style.transform).indexOf("scale(0.859375") > 0
     && String(heroBackClone.style.transition).indexOf("260ms") >= 0
     && heroBackClone.style.borderRadius === "12px",
     heroBackClone && { transform: heroBackClone.style.transform, transition: heroBackClone.style.transition, vis: tileImg.style.visibility });
@@ -1252,7 +1264,7 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxConcepts.fold("Quentin Tarantino") === "quentin tarantino"
     && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
     && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
-  // Notificações: 2 s (não 6 s, nem 3,75 s) e só encurta o aviso descartável.
+  // Notificações: 1 s (não 6 s) e só encurta o aviso descartável.
   check("notificação dura 1 s (3ª rodada)",
     global.__lxToast && global.__lxToast.durationMs === 1000 && global.__lxToast.outMs === 350, null);
   const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
@@ -1309,6 +1321,115 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("busca: depois de ver e fechar a telinha, desarma",
     global.__lxSearch.isArmed() === false, null);
   global.document.querySelectorAll = docQSA2;
+  // Tag da busca (4ª rodada — o crash): a correção antiga reescrevia
+  // o textContent do botão "Ver detalhes" do React — apagava os filhos
+  // (ano, tipo, "ver detalhes") e o React crachava ao reconciliar a
+  // linha na próxima tecla. Agora só o nó de texto do tipo muda, e o
+  // título vem do aria-label (o nome da obra pode conter "Anime").
+  function fakeTextNode(v) { return { nodeType: 3, nodeValue: v }; }
+  function fakeSearchRow() {
+    const kindNode = fakeTextNode("Filme");
+    const yearNode = fakeTextNode("1999");
+    const sepNode = fakeTextNode(" · ");
+    const goldSpan = { nodeType: 1, textContent: " · ver detalhes" };
+    const detailBtn = {
+      tagName: "BUTTON", textContent: "1999 · Filme · ver detalhes",
+      childNodes: [yearNode, sepNode, kindNode, goldSpan],
+      getAttribute: (k) => (k === "aria-label" ? "Ver detalhes de One Piece" : null),
+      querySelectorAll: () => [],
+    };
+    const coverBtn = { tagName: "BUTTON", textContent: "",
+      getAttribute: (k) => (k === "aria-label" ? "Ver detalhes de One Piece" : null) };
+    const row = {
+      tagName: "LI", className: "tile-press",
+      querySelectorAll: (sel) => (sel === 'button[aria-label^="Ver detalhes"]' ? [coverBtn, detailBtn] : []),
+    };
+    return { row, detailBtn, kindNode, yearNode, sepNode, goldSpan };
+  }
+  const sr = fakeSearchRow();
+  const docQSA3 = global.document.querySelectorAll;
+  global.document.querySelectorAll = (sel) => (sel === "li.tile-press" ? [sr.row] : []);
+  global.__lxSearch.setTrueKind("One Piece", "Série");
+  global.__lxSearch.fixTags();
+  check("busca: tag mostra o tipo de verdade (One Piece na aba Filmes vira Série)",
+    sr.kindNode.nodeValue === "Série" && sr.yearNode.nodeValue === "1999" && sr.sepNode.nodeValue === " · "
+    && sr.detailBtn.childNodes.length === 4 && sr.detailBtn.childNodes[3] === sr.goldSpan,
+    { kind: sr.kindNode.nodeValue, kids: sr.detailBtn.childNodes.length });
+  global.document.querySelectorAll = docQSA3;
+  // Busca: o envoltório não espera mais a verificação de tipo (rede)
+  // para devolver as sugestões — a verificação roda em segundo plano.
+  check("busca: sugestões voltam sem esperar a verificação de tipo",
+    layerSrc.includes("/* Em segundo plano: não atrasa as sugestões. */")
+    && !layerSrc.includes('LX_SEARCH_TRUE_KIND[lxFold(sg.title) + "|"'), null);
+  // Toque longo: balão maior e sem o menu nativo roubando o gesto.
+  check("toque longo: balão com letras e ícones maiores, sem menu nativo no pôster",
+    layerSrc.includes(".lx-lp-wrap button{display:flex;width:100%;align-items:center;gap:12px")
+    && layerSrc.includes("font-size:16px")
+    && layerSrc.includes(".lx-lp-wrap button .lx-lp-ic{width:28px")
+    && layerSrc.includes("font-size:19px")
+    && layerSrc.includes("-webkit-touch-callout:none")
+    && layerSrc.includes("LX_LP_START_AT"), null);
+  // Notificação: o segundo aviso (mesmo nó, outro texto — ou o mesmo
+  // texto repetido) recomeça o 1 s e a barrinha, sem herdar o fim do
+  // primeiro; a entrada é 0,35 s (não 0,7 s de um aviso de 1 s).
+  check("notificação: entrada curta e recomeço por aviso novo",
+    layerSrc.includes("lxToastIn .35s") && layerSrc.includes("LX_TOAST_TEXT")
+    && layerSrc.includes("LX_TOAST_HIDE_TIMER"), null);
+  // Não detectados: barra em 100% não é mais "ocupado" — as linhas da
+  // caixa passam a contar quando a detecção termina.
+  const docQSA4 = global.document.querySelectorAll;
+  global.document.querySelectorAll = (sel) => {
+    if (sel === '[role="progressbar"]') return [{ getAttribute: () => "100" }];
+    return [];
+  };
+  check("não detectados: barra em 100% não trava o botão", global.__lxImport.isBusy() === false, null);
+  global.document.querySelectorAll = (sel) => {
+    if (sel === '[role="progressbar"]') return [{ getAttribute: () => "45" }];
+    return [];
+  };
+  check("não detectados: barra no meio continua ocupado", global.__lxImport.isBusy() === true, null);
+  global.document.querySelectorAll = docQSA4;
+  // Coleções: P/M/G na Lista (grade interna pela classe da seção +
+  // densidade da linha), rede de segurança do zoom gigante, botões
+  // ✓/✕/✎ menores (38 px) e cada um com a sua coleção (IIFE).
+  check("coleções: P/M/G vale na Lista e o fundo do Carrossel não volta",
+    layerSrc.includes(".lx-coll-size-small .lx-coll-card div.grid")
+    && layerSrc.includes(".lx-layout-lista.lx-coll-size-small .lx-coll-card .collection-name")
+    && layerSrc.includes(".lx-layout-lista .lx-car-bg,.lx-layout-lista .lx-folder{display:none !important}")
+    && layerSrc.includes("width:38px;height:38px")
+    && layerSrc.includes("(function (key, name, auto, header, card)"), null);
+  // Estatística: com Animes desabilitado, a linha "No total:" não fala
+  // de anime — e os nós de texto continuam lá (só o dado some).
+  await callAction("updateSettings", { interests: ["film", "series"] });
+  const statNodes = [fakeTextNode("No total: "), fakeTextNode("2h"), fakeTextNode(" · "),
+    fakeTextNode("3"), fakeTextNode(" filmes · "), fakeTextNode("1"), fakeTextNode(" séries · "),
+    fakeTextNode("2"), fakeTextNode(" animes · "), fakeTextNode("5"), fakeTextNode(" episódios. As horas somam.")];
+  const statP = {
+    textContent: "No total: 2h · 3 filmes · 1 séries · 2 animes · 5 episódios. As horas somam.",
+    childNodes: statNodes,
+  };
+  const statDlg = { querySelectorAll: (sel) => (sel === "p" ? [statP] : []) };
+  const docQS5 = global.document.querySelector;
+  const docQSA5 = global.document.querySelectorAll;
+  global.document.querySelector = (sel) => (sel === 'div[aria-label="Estatísticas"]' ? statDlg : null);
+  global.document.querySelectorAll = (sel) => (sel === "div.contents" ? [] : []);
+  global.__lxStats.scan();
+  check("estatística: sem a aba Animes, a linha não fala de anime (nós intactos)",
+    statNodes[7].nodeValue === "" && statNodes[8].nodeValue === ""
+    && statNodes[3].nodeValue === "3" && statNodes[4].nodeValue === " filmes · "
+    && statNodes[5].nodeValue === "1" && statNodes[6].nodeValue === " séries · "
+    && statNodes[9].nodeValue === "5" && statP.childNodes.length === 11,
+    statNodes.map((n) => n.nodeValue));
+  // Retrospectiva: a linha da grade de anime some; a de filmes fica.
+  const rowAnime = { textContent: "2animes", style: {} };
+  const rowFilme = { textContent: "3filmes", style: {} };
+  global.document.querySelectorAll = (sel) => (sel === "div.contents" ? [rowAnime, rowFilme] : []);
+  global.__lxStats.scan();
+  check("estatística: na retrospectiva, a linha de anime some e a de filmes fica",
+    rowAnime.style.display === "none" && rowFilme.style.display === "", { anime: rowAnime.style.display, filme: rowFilme.style.display });
+  global.document.querySelector = docQS5;
+  global.document.querySelectorAll = docQSA5;
+  await callAction("updateSettings", { interests: ["film", "series", "anime"] });
   // Coleções: filtro com os 5 tipos marcados por padrão e Lista como padrão.
   check("coleções: 5 tipos visíveis por padrão",
     (() => { const v = global.__lxColl.types().visible;
@@ -1336,6 +1457,17 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     (await global.__lxKind.verify({ kind: "film", imdbId: "tt0110912" })) === "film", null);
   check("tipo: Naruto verificado como anime (não filme)",
     (await global.__lxKind.verify({ kind: "film", imdbId: "tt0409591" })) === "anime", null);
+  // Verificação com cache (4ª rodada — busca travando): cada tecla
+  // verificava as mesmas sugestões de novo, com idas à rede. A segunda
+  // verificação do mesmo imdbId não pode ir à rede outra vez.
+  let kindCacheCalls = 0;
+  const prevOmdb = omdbMock;
+  omdbMock = (url) => { kindCacheCalls++; return prevOmdb(url); };
+  check("tipo: verificação do mesmo imdbId usa o cache (1 ida à rede)",
+    (await global.__lxKind.verify({ kind: "film", imdbId: "tt0111161" })) === "film"
+    && (await global.__lxKind.verify({ kind: "film", imdbId: "tt0111161" })) === "film"
+    && kindCacheCalls === 1, { calls: kindCacheCalls });
+  omdbMock = prevOmdb;
   // Filme de verdade entra normal na aba Filmes — e o nome com entidade
   // HTML é gravado limpo (o caso do Watanabe, com filme para não cair
   // no balão de escolha de tipo).

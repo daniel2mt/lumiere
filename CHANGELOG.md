@@ -110,6 +110,80 @@ arquivo `.apk` anexado. Não é Play Store.
   aparece atrás) e o conteúdo do detalhe entra em cascata a partir
   de 170 ms. Sem blur nem sombra animados. Com movimento reduzido,
   vira um crossfade de 150 ms.
+- Transição sem flicar: ao finalizar a ida e ao apertar para voltar,
+  dava uma flicada. Causas: a limpeza tirava o .lx-hero do detalhe
+  420 ms depois de abrir e o detalhe voltava a animar o fade base de
+  0,18 s do zero; na volta, o clone só nascia quando o escaneador
+  percebia o detalhe sumido — e nesse intervalo a grade já estava lá
+  com o pôster parado; e o clone aterrava 1 px fora do lugar quando
+  o pôster do detalhe assentava. Agora as classes do herói ficam no
+  detalhe, a volta é encenada no toque do Voltar (o clone nasce por
+  cima do pôster do detalhe, invisível, e os dois pôsteres somem na
+  hora — vale para o Voltar da ficha e para a setinha do Android) e
+  a aterragem, na ida e na volta, encaixa o clone no retângulo medido
+  na hora antes do crossfade. 320 ms na ida, 260 ms na volta, fundo
+  opaco — sem mudar.
+- Sem distorção no formato grade: no quadrado, o pôster esticava
+  durante o voo e só "rendia normal" na aterragem, porque o voo
+  escalava X e Y separados. Agora a escala é única (cover), sem
+  distorcer, com o centro do clone caindo no centro do destino — e o
+  corte do ponto focal no quadrado assenta deslizando em vez de
+  pular. No formato pôster (2:3) nada muda.
+- Busca sem travar: ao digitar, o app congelava e crachava, tendo
+  que fechar e abrir. Causas: nove observadores varrendo o DOM
+  inteiro a cada tecla, a troca da tag reescrevendo o botão do React
+  (o que apagava os filhos da linha e fazia o React crachar ao
+  redesenhar) e a busca esperando todas as verificações de tipo na
+  rede antes de mostrar as sugestões. Agora as varreduras passam por
+  um agendador que junta os chamados (o herói do pôster continua
+  imediato, porque precisa ver o detalhe no mesmo quadro), a tag
+  troca só o nó de texto do tipo, as sugestões voltam na hora com a
+  verificação em segundo plano e o tipo verificado fica em cache —
+  cada tecla não verifica as mesmas obras de novo.
+- Adicionar na busca: confirmado — adicionar não abre mais a ficha
+  e a tela de pesquisa fica lá. Tag da busca: mostra o tipo de
+  verdade da obra (Filme, Série ou Anime), não o da aba — One Piece
+  na aba Filmes mostra Série. A correção antiga pegava o título pelo
+  texto da linha (o nome da obra pode conter "Anime") e reescrevia o
+  botão; agora o título vem do aria-label e só o nó do tipo muda.
+- Toque longo no pôster: só funcionava no vazio do cartão, não no
+  pôster nem no texto — o WebView, ao segurar numa imagem ou num
+  texto, dispara o menu nativo e cancela o toque. Agora o menu
+  nativo e a seleção não aparecem no cartão, e se o toque for
+  cancelado depois de segurar o suficiente, o balão abre mesmo
+  assim. O balão ficou maior, no desenho do Lumière: título 18 px,
+  linhas 16 px e ícones 19 px.
+- Coleções: o P/M/G agora muda o tamanho também na Lista — a grade
+  de dentro da coleção aberta segue o P/M/G pela classe da seção e
+  a linha da coleção fica mais compacta no P e maior no G. Ao voltar
+  de Carrossel ou Pasta para Lista, não aparece mais a foto do
+  primeiro pôster gigantesca tampando a tela: a limpeza do fundo do
+  Carrossel e da pastinha morava dentro do "se pasta ou carrossel"
+  e nunca rodava na Lista — agora cada exibição tira o que não é
+  dela, com uma rede de segurança no CSS e na trava anti-zoom.
+- ✓, ✕ e ✎ das coleções: estavam sem clicar de novo — os três
+  botões fechavam sobre as variáveis do laço e todos agiam sobre a
+  última coleção da lista. Agora cada cartão guarda as suas, e se o
+  cabeçalho estiver dentro de algum botão, o controle vai para o
+  cartão, fora de botão. Ficaram um pouco menores (38 px, com o ✓
+  dourado iluminado do mesmo jeito).
+- Estatística: a barrinha de baixo ("No total: ...") e a
+  Retrospectiva falavam de anime mesmo com a aba de animes
+  desabilitada. Agora só aparecem os nomes das abas habilitadas —
+  com a aba de animes desligada, nem a linha "No total:" nem a grade
+  da Retrospectiva falam de anime; episódios só aparecem com aba
+  episódica (Séries ou Anime). Sem interesses guardados, vale tudo.
+- Notificação de 1 segundo: confirmado — dura 1 s, com a listrinha
+  dourada diminuindo de fora para dentro, entrada de 0,35 s e saída
+  de 0,35 s. Se o app reutilizar o banner para outro aviso (ou
+  repetir o mesmo texto), o temporizador e a barrinha recomeçam — o
+  segundo aviso não herda o fim do primeiro. A busca do banner
+  também ficou barata (pelo botão de dispensar, sem varrer as divs).
+- Botão "Não detectados": confirmado — aparece sempre que houver
+  pendência na importação. A barra de progresso ficava no DOM em
+  100% depois de a detecção terminar e o teste antigo a lia como
+  "ocupado" para sempre; agora barra em 100% é detecção terminada
+  e as linhas da caixa passam a contar como não detectadas.
 
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
