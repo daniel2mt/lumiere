@@ -50,8 +50,10 @@ let tmdbMock = null;
 let wikiMock = null;
 let jwMock = null;
 let omdbMock = null;
+let thumbStatus = 200;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  if (url.indexOf("i.ytimg.com/vi/") >= 0) return new Response("", { status: thumbStatus });
   if (url.indexOf("apis.justwatch.com/graphql") >= 0 && jwMock) {
     let body = {};
     try { body = JSON.parse((init && init.body) || "{}"); } catch (e) {}
@@ -60,12 +62,12 @@ global.fetch = async (input, init) => {
   if (url.indexOf("api.themoviedb.org/3") >= 0 && tmdbMock) {
     return new Response(JSON.stringify(tmdbMock(url)), { status: 200, headers: { "Content-Type": "application/json" } });
   }
-  if (url.indexOf("api.github.com/repos/daniel2mt/lumiere/releases") >= 0) {
-    return new Response(JSON.stringify(githubReleases), { status: 200, headers: { "Content-Type": "application/json" } });
-  }
   if (url.indexOf("omdbapi.com") >= 0 && omdbMock) {
     const r = omdbMock(url);
     if (r !== null && r !== undefined) return new Response(JSON.stringify(r), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (url.indexOf("api.github.com/repos/daniel2mt/lumiere/releases") >= 0) {
+    return new Response(JSON.stringify(githubReleases), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   // Checagem 3 do trailer (verificação tripla): a miniatura tem que
   // existir no CDN do YouTube — o mock a trata como viva.
@@ -596,6 +598,67 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     media1b.data && media1b.data.trailers && media1b.data.trailers[0].videoId === "SUXWAEX2jlg", media1b.data);
   wikiMock = null;
 
+  // Trailer, checagem tripla (2026-12-09): o P1651 REAL do Senhor dos
+  // Anéis no Wikidata é o filme inteiro no YouTube Movies, e o título
+  // do oEmbed dele nem tem a palavra "trailer" — a verificação antiga
+  // descartava o único candidato e não sobrava trailer nenhum. E o
+  // envoltório antigo só rodava o fallback com imagens E trailer
+  // vazios juntos: com as imagens do TMDB presentes, o trailer vazio
+  // voltava direto. O fallback agora roda sempre que não há trailer,
+  // mesmo com imagens — e o filme inteiro tem que ser rejeitado.
+  tmdbMock = (url) => {
+    if (url.indexOf("/configuration") >= 0) return {};
+    if (url.indexOf("/find/tt0120737") >= 0) return { movie_results: [{ id: 120 }], tv_results: [] };
+    if (url.indexOf("/movie/120/images") >= 0) return { backdrops: [{ file_path: "/anel-bg.jpg" }] };
+    if (url.indexOf("/movie/120/videos") >= 0) return { results: [] };
+    return {};
+  };
+  wikiMock = (url) => {
+    if (url.indexOf("wbsearchentities") >= 0) return { search: [{ id: "Q127367" }] };
+    if (url.indexOf("wbgetentities") >= 0) return { entities: { Q127367: { claims: { P1651: [{ mainsnak: { datavalue: { value: "ct8VQ7sNhlQ" } } }] } } } };
+    if (url.indexOf("youtube.com/oembed") >= 0) return { title: "The Lord of the Rings: The Fellowship of the Ring | Official Trailer", author_name: "YouTube Movies" };
+    if (url.indexOf("wikipedia.org/w/api.php") >= 0) return { query: { pages: { 1: { title: "O Senhor dos Anéis", thumbnail: { source: "https://upload.wikimedia.org/anel.jpg" } } } } };
+    return null;
+  };
+  const media2 = await callAction("getTitleMedia", { itemId: 2, lang: "pt" });
+  check("com imagens do TMDB e sem trailer, o fallback roda mas o filme inteiro do YouTube Movies é rejeitado",
+    media2.data && media2.data.trailers && media2.data.trailers.length === 0
+    && media2.data.screenshots && media2.data.screenshots.length >= 1
+    && media2.data.screenshots[0].indexOf("image.tmdb.org") >= 0, media2.data);
+  // Trailer atestado do TMDB (type Trailer) vale mesmo quando o título
+  // do YouTube é só o nome da obra, sem a palavra "trailer"; um
+  // Featurette nunca vira trailer.
+  tmdbMock = (url) => {
+    if (url.indexOf("/configuration") >= 0) return {};
+    if (url.indexOf("/find/tt0120737") >= 0) return { movie_results: [{ id: 120 }], tv_results: [] };
+    if (url.indexOf("/movie/120/images") >= 0) return { backdrops: [{ file_path: "/anel-bg.jpg" }] };
+    if (url.indexOf("/movie/120/videos") >= 0) return { results: [
+      { site: "YouTube", key: "LOTRTRL1", name: "Official Trailer", type: "Trailer" },
+      { site: "YouTube", key: "LOTRCLIP1", name: "Behind the Scenes", type: "Featurette" } ] };
+    return {};
+  };
+  wikiMock = (url) => {
+    if (url.indexOf("youtube.com/oembed") >= 0) return { title: "The Lord of the Rings: The Fellowship of the Ring", author_name: "Warner Bros. Pictures" };
+    return null;
+  };
+  const media3 = await callAction("getTitleMedia", { itemId: 3, lang: "pt" });
+  check("trailer atestado do TMDB vale sem a palavra trailer e Featurette não vira trailer",
+    media3.data && media3.data.trailers && media3.data.trailers.length === 1
+    && media3.data.trailers[0].videoId === "LOTRTRL1" && media3.data.trailers[0].label === "oficial", media3.data);
+  // Checagem 3: miniatura morta derruba o trailer — ele não pode ser
+  // servido como se estivesse no ar — e volta quando ela volta.
+  thumbStatus = 404;
+  const media3dead = await callAction("getTitleMedia", { itemId: 3, lang: "pt" });
+  check("com a miniatura morta, o trailer é descartado em vez de servido",
+    media3dead.data && media3dead.data.trailers && media3dead.data.trailers.length === 0, media3dead.data);
+  thumbStatus = 200;
+  const media3back = await callAction("getTitleMedia", { itemId: 3, lang: "pt" });
+  check("com a miniatura de volta, o trailer volta na abertura seguinte",
+    media3back.data && media3back.data.trailers && media3back.data.trailers.length === 1
+    && media3back.data.trailers[0].videoId === "LOTRTRL1", media3back.data);
+  tmdbMock = null;
+  wikiMock = null;
+
   // Arte sem chave (pôster, fundo, backdrops, screenshots) — três
   // fontes em ordem: 1) TMDB (chave do usuário, coleta original);
   // 2) OMDb (chave pública compartilhada, pôster real com identidade
@@ -647,7 +710,6 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     && art2.data.backdrops && art2.data.backdrops.length === 0, art2.data);
   omdbMock = null;
   wikiMock = null;
-
 
   // Cartão da chave do Gemini some dos Ajustes quando a chave já está
   // salva (pedido do Daniel, 2026-12-09). A chave NÃO é embutida no

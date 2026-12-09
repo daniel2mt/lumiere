@@ -2290,25 +2290,66 @@
        capa larga do Kitsu, still do trailer no Jikan/MyAnimeList);
        trailers — o trailer oficial atestado no Wikidata (P1651),
        o trailer do AniList e o do Jikan (anime) e os vídeos do
-       TMDB classificados pelo nome (legendado / dublado / oficial).
-     Todo candidato a trailer é verificado no oEmbed do YouTube —
-     o vídeo precisa existir, ser incorporável e ter um título que
-     é trailer DESTA obra (o slot dublado ainda exige a prova da
-     dublagem no título). Os escolhidos são REVERIFICADOS a cada
-     abertura e trocados a partir do pool quando morrem. O que a
-     busca de vídeos do YouTube fazia no servidor não tem fonte
-     pública equivalente no navegador; sem chave do TMDB, as
-     versões legendado/dublado podem não aparecer, mas o trailer
-     oficial atestado aparece. Pools e imagens ficam em cache por
-     30 dias, como na versão completa. */
-  function ytOEmbedTitle(videoId) {
+       TMDB com type Trailer/Teaser, classificados pelo nome
+       (legendado / dublado / oficial).
+     Todo candidato a trailer passa pela verificação TRIPLA antes
+     de aparecer: 1) oEmbed do YouTube — o vídeo existe, é público
+     e incorporável; 2) o título é trailer DESTA obra (palavra
+     trailer/teaser/prévia/PV, ou fonte atestada) e não é o filme
+     inteiro (YouTube Movies); 3) a miniatura existe no CDN do
+     YouTube. O slot dublado ainda exige a prova da dublagem no
+     título. Os escolhidos são REVERIFICADOS a cada abertura e
+     trocados a partir do pool quando morrem. O que a busca de
+     vídeos do YouTube fazia no servidor não tem fonte pública
+     equivalente no navegador; sem chave do TMDB, as versões
+     legendado/dublado podem não aparecer, mas o trailer oficial
+     atestado aparece. Pools e imagens ficam em cache por 30 dias,
+     como na versão completa. */
+  /* Checagem 1 do trailer (oEmbed): o vídeo existe, é público e pode
+     ser incorporado — e o oEmbed devolve o título e o autor dele, que
+     as checagens 2 e 3 usam. O oEmbed do YouTube responde com
+     Access-Control-Allow-Origin para a origem do APK, então a leitura
+     funciona direto do WebView. */
+  function ytOEmbed(videoId) {
     return fetchJson("https://www.youtube.com/oembed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + videoId) + "&format=json", 6000)
-      .then(function (d) { return isRecord(d) ? str(d["title"]) : null; })
+      .then(function (d) { return isRecord(d) ? { title: str(d["title"]), author: str(d["author_name"]) } : null; })
       .catch(function () { return null; });
   }
-  function trailerTitleMatches(videoTitle, workTitles) {
+  function ytOEmbedTitle(videoId) {
+    return ytOEmbed(videoId).then(function (o) { return o ? o.title : null; });
+  }
+  /* Checagem 3 do trailer: a miniatura tem que existir no CDN do
+     YouTube. O oEmbed pode estar em cache de um vídeo que já saiu do
+     ar, ficou privado ou foi removido — a miniatura some junto com
+     ele. Uma busca por título, sem tocar no vídeo, não prova nada.
+     (i.ytimg.com responde Access-Control-Allow-Origin: *, então o
+     fetch direto funciona no WebView.) Sem memo: a reverificação
+     de cada abertura tem que baixar a miniatura de novo, senão um
+     vídeo que morreu no meio da sessão continuaria "vivo". */
+  function ytThumbAlive(videoId) {
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 5000) : null;
+    return realFetch("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg", ctrl ? { signal: ctrl.signal } : {})
+      .then(function (r) { if (timer) clearTimeout(timer); return !!r.ok; })
+      .catch(function () { if (timer) clearTimeout(timer); return false; });
+  }
+  /* Checagem 2 do trailer: o título do vídeo tem que ser DESTA obra.
+     - "Filme completo" / "full movie" nunca é trailer: é o filme
+       inteiro. O P1651 do Wikidata aponta muitas vezes para o filme
+       no YouTube Movies, e o título dele é só o nome da obra — sem
+       esta regra ele passaria como trailer (foi o que acontecia
+       antes, ao contrário: o título não tinha a palavra "trailer" e
+       o candidato era descartado sem deixar outro no lugar).
+     - Vale a palavra trailer/teaser/prévia/PV (PV é o trailer do
+       anime) OU a fonte atestada (vídeo do TMDB com type
+       Trailer/Teaser, trailer do Jikan/AniList): a fonte já afirma
+       que aquilo é trailer, então basta o título casar com a obra.
+       Sem palavra e sem atestado, não vale — nada inventado. */
+  function trailerTitleMatches(videoTitle, workTitles, attested) {
     var vt = normTitle(videoTitle);
-    if (!/(trailer|teaser|previa)/.test(vt)) return false;
+    if (/(full movie|filme completo|full film|assistir online|watch online)/.test(vt)) return false;
+    var hasWord = /\b(trailer|teaser|previa|pv)\b/.test(vt);
+    if (!hasWord && !attested) return false;
     var vtTokens = {};
     vt.split(" ").filter(Boolean).forEach(function (t) { vtTokens[t] = true; });
     for (var i = 0; i < workTitles.length; i++) {
@@ -2455,13 +2496,20 @@
     }
     function anilistOnce() { if (!anilistMemo) anilistMemo = withTimeout(anilistByTitle(animeTitle), 9000); return anilistMemo; }
     function jikanOnce() { if (!jikanMemo) jikanMemo = withTimeout(jikanArt(animeTitle), 12000); return jikanMemo; }
-    function verify(videoId, label) {
-      return ytOEmbedTitle(videoId).then(function (title) {
-        if (!title) return false;
-        if (!trailerTitleMatches(title, workTitles)) return false;
-        if (label === "dublado" && !trailerDubEvidence(title)) return false;
-        if (label === "legendado" && trailerDubEvidence(title)) return false;
-        return true;
+    /* Verificação tripla do trailer, antes de mostrar qualquer um:
+       1) oEmbed — o vídeo existe, é público e incorporável;
+       2) o título é desta obra (palavra trailer/teaser/prévia/PV ou
+          fonte atestada) e não é o filme inteiro (YouTube Movies);
+       3) a miniatura existe no CDN do YouTube. Sem as três, não há
+       trailer — e o candidato seguinte do pool é tentado. */
+    function verify(videoId, label, attested) {
+      return ytOEmbed(videoId).then(function (o) {
+        if (!o || !o.title) return false;
+        if (o.author === "YouTube Movies") return false;
+        if (!trailerTitleMatches(o.title, workTitles, attested)) return false;
+        if (label === "dublado" && !trailerDubEvidence(o.title)) return false;
+        if (label === "legendado" && trailerDubEvidence(o.title)) return false;
+        return ytThumbAlive(videoId);
       });
     }
     function gatherShots() {
@@ -2495,15 +2543,22 @@
     }
     function gatherPools() {
       var pools = { legendado: [], dublado: [], oficial: [] };
-      function push(label, id) { if (id && pools[label].indexOf(id) < 0 && pools[label].length < 4) pools[label].push(id); }
+      /* attested[id] = a fonte afirma que o vídeo É trailer (TMDB com
+         type Trailer/Teaser, trailer do Jikan/AniList). Para esses, a
+         checagem 2 aceita o título casar com a obra mesmo sem a
+         palavra "trailer" no título do YouTube. O P1651 do Wikidata
+         NÃO é atestado: ele é só "um vídeo" da obra, muitas vezes o
+         filme inteiro — por isso continua exigindo a palavra. */
+      var attested = {};
+      function push(label, id, isAttested) { if (id && pools[label].indexOf(id) < 0 && pools[label].length < 4) { pools[label].push(id); if (isAttested) attested[id] = true; } }
       var jobs = [];
       if (item.kind === "anime") {
         jobs.push(anilistOnce().then(function (m) {
-          if (m && isRecord(m["trailer"]) && m["trailer"]["id"]) push("oficial", m["trailer"]["id"]);
+          if (m && isRecord(m["trailer"]) && m["trailer"]["id"]) push("oficial", m["trailer"]["id"], true);
         }).catch(function () { return null; }));
-        jobs.push(jikanOnce().then(function (a) { if (a) push("oficial", a.trailerId); }).catch(function () { return null; }));
+        jobs.push(jikanOnce().then(function (a) { if (a) push("oficial", a.trailerId, true); }).catch(function () { return null; }));
       }
-      jobs.push(wikidataOfficialTrailer(item.imdbId).then(function (id) { push("oficial", id); }));
+      jobs.push(wikidataOfficialTrailer(item.imdbId).then(function (id) { push("oficial", id, false); }));
       var key = (loadDb().settings.tmdbApiKey || "").trim();
       if (key) {
         jobs.push(tmdbResolve(item.kind, item.imdbId, item.originalTitle || item.title, item.year).then(function (ref) {
@@ -2511,16 +2566,20 @@
           return tmdbFetch("/" + ref.media + "/" + ref.id + "/videos", key).then(function (v) {
             (v["results"] || []).forEach(function (x) {
               if (!isRecord(x) || x["site"] !== "YouTube" || typeof x["key"] !== "string") return;
+              /* Só Trailer/Teaser entram no pool: Clip, Featurette e
+                 Behind the Scenes não são trailer e nunca podem ser
+                 mostrados como tal. */
+              if (x["type"] !== "Trailer" && x["type"] !== "Teaser") return;
               var name = x["name"] || "";
               var label = trailerDubEvidence(name) ? "dublado" : (trailerSubEvidence(name) ? "legendado" : "oficial");
-              push(label, x["key"]);
+              push(label, x["key"], true);
             });
           }).catch(function () { return null; });
         }).catch(function () { return null; }));
       }
-      return Promise.all(jobs).then(function () { return pools; });
+      return Promise.all(jobs).then(function () { return { pools: pools, attested: attested }; });
     }
-    function pickFromPools(pools) {
+    function pickFromPools(pools, attested) {
       var picked = [], used = {};
       function tryLabel(li) {
         if (li >= labelOrder.length) return Promise.resolve(picked);
@@ -2529,7 +2588,7 @@
           if (ii >= ids.length) return tryLabel(li + 1);
           var id = ids[ii];
           if (used[id]) return tryId(ii + 1);
-          return verify(id, label).then(function (ok) {
+          return verify(id, label, !!(attested && attested[id])).then(function (ok) {
             if (ok) { picked.push({ videoId: id, label: label }); used[id] = true; return tryLabel(li + 1); }
             return tryId(ii + 1);
           });
@@ -2548,6 +2607,9 @@
     if (cachedRaw !== null) {
       try { var p = JSON.parse(cachedRaw); if (p && p.v === 1 && Array.isArray(p.shots) && isRecord(p.pools) && Array.isArray(p.picked)) media = p; } catch (e) { media = null; }
     }
+    /* Cache antigo não tem o mapa de atestados: vale como "nenhum
+       atestado" e a coleta nova re-atesta. */
+    if (media && !isRecord(media.attested)) media.attested = {};
     function save() { kvPut(cacheKey, JSON.stringify(media)); }
     function result() { return { screenshots: media.shots, trailers: media.picked.map(toTrailer) }; }
     /* Reverificação a cada abertura: trailer que morreu, ficou
@@ -2556,7 +2618,7 @@
     function revalidate() {
       var good = {};
       return Promise.all(media.picked.map(function (t) {
-        return verify(t.videoId, t.label).then(function (ok) { if (ok) good[t.label] = t; });
+        return verify(t.videoId, t.label, !!(media.attested && media.attested[t.videoId])).then(function (ok) { if (ok) good[t.label] = t; });
       })).then(function () {
         var missing = labelOrder.filter(function (l) {
           return media.picked.some(function (pk) { return pk.label === l; }) && !good[l];
@@ -2572,7 +2634,7 @@
               (pools[label] || []).forEach(function (id) {
                 walk = walk.then(function () {
                   if (good[label] || usedIds()[id]) return null;
-                  return verify(id, label).then(function (ok) { if (ok) good[label] = { videoId: id, label: label }; });
+                  return verify(id, label, !!(media.attested && media.attested[id])).then(function (ok) { if (ok) good[label] = { videoId: id, label: label }; });
                 });
               });
               return walk;
@@ -2585,8 +2647,9 @@
           if (!still.length) return null;
           return gatherPools().then(function (fresh) {
             still.forEach(function (l) {
-              media.pools[l] = fresh[l].concat((media.pools[l] || []).filter(function (id) { return fresh[l].indexOf(id) < 0; })).slice(0, 4);
+              media.pools[l] = fresh.pools[l].concat((media.pools[l] || []).filter(function (id) { return fresh.pools[l].indexOf(id) < 0; })).slice(0, 4);
             });
+            media.attested = Object.assign({}, media.attested, fresh.attested);
             return fillFrom(media.pools);
           });
         }).then(function () {
@@ -2604,8 +2667,8 @@
     }
     if (!media) {
       return Promise.all([gatherShots(), gatherPools()]).then(function (r) {
-        return pickFromPools(r[1]).then(function (picked) {
-          media = { v: 1, shots: r[0], pools: r[1], picked: picked };
+        return pickFromPools(r[1].pools, r[1].attested).then(function (picked) {
+          media = { v: 1, shots: r[0], pools: r[1].pools, attested: r[1].attested, picked: picked };
           save();
           return result();
         });
@@ -2614,9 +2677,9 @@
     if (media.picked.length === 0) {
       /* Uma coleta que falhou (fonte fora do ar) não pode grudar:
          tenta de novo na abertura seguinte. */
-      return gatherPools().then(function (pools) {
-        return pickFromPools(pools).then(function (picked) {
-          media.pools = pools; media.picked = picked; save(); return result();
+      return gatherPools().then(function (g) {
+        return pickFromPools(g.pools, g.attested).then(function (picked) {
+          media.pools = g.pools; media.attested = g.attested; media.picked = picked; save(); return result();
         });
       });
     }

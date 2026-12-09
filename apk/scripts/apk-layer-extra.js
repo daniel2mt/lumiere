@@ -33,10 +33,12 @@
        e reproduz o "← Voltar" do app (ou o "Fechar" do overlay no
        topo), e só sai do app quando não há mais nada para voltar.
      - Mídia do detalhe sem chave: quando a coleta original volta
-       vazia (sem chave do TMDB, filmes não têm backdrops nem vídeos
-       e as abas Imagens/Vídeo nem aparecem), o APK tenta o trailer
-       oficial pelo título no Wikidata (P1651) com a mesma checagem
-       dupla da original (oEmbed + título casa com a obra) e imagens
+       sem trailer (sem chave do TMDB, filmes não têm backdrops nem
+       vídeos e as abas Imagens/Vídeo nem aparecem; e mesmo com
+       chave, quando o TMDB não tem vídeo da obra), o APK tenta o
+       trailer oficial pelo título no Wikidata (P1651) com a mesma
+       verificação tripla da original (oEmbed + título casa com a
+       obra e não é o filme inteiro + miniatura viva) e imagens
        da Wikipédia — nada inventado, nada sem verificação. A arte
        (pôster, fundo, backdrops, screenshots) tem três fontes em
        ordem: TMDB (chave do usuário), OMDb (chave pública
@@ -1144,21 +1146,26 @@
 
   /* ---- Mídia do detalhe sem chave (abas Imagens e Vídeo) ----
      O bundle da original já tem as abas Imagens e Vídeo e o trailer
-     com checagem dupla — elas só aparecem quando getTitleMedia
+     com verificação tripla — elas só aparecem quando getTitleMedia
      devolve alguma coisa. Sem chave do TMDB sincronizada no APK, a
      coleta original volta vazia para filmes (backdrops e vídeos do
      TMDB pedem chave; Fanart também; TVMaze só cobre séries e o trio
-     de anime só cobre animes), então a ficha "acabava nas anotações",
-     sem aba nenhuma. Este acréscimo só entra quando a coleta
-     original volta vazia (ou falha): resolve o trailer oficial pelo
-     título no Wikidata (P1651) e verifica cada candidato com a MESMA
-     checagem dupla da original (oEmbed do YouTube + título casa com
-     a obra + prova de dublado/legendado), e traz até 2 imagens da
-     Wikipédia do título. Nada é inventado: sem candidato verificado,
-     não há trailer; sem imagem da Wikipédia, não há aba de imagens.
-     O resultado fica em cache por 7 dias (lx-media-fb). Com a chave
-     do TMDB sincronizada, a coleta original já devolve tudo e este
-     caminho nem roda. */
+     de anime só cobre animes). E mesmo COM chave, quando o TMDB não
+     tem vídeo da obra, o trailer ficava vazio sem segunda chance:
+     o envoltório antigo só rodava o fallback com imagens E trailer
+     vazios juntos — com as imagens do TMDB presentes, ele devolvia
+     a base direto. Por isso este acréscimo agora roda sempre que
+     NÃO HÁ TRAILER, mesmo com imagens: resolve o trailer oficial
+     pelo título no Wikidata (P1651) e verifica cada candidato com a
+     MESMA verificação tripla da original (oEmbed + título casa com
+     a obra e não é o filme inteiro + miniatura viva), e traz até 2
+     imagens da Wikipédia do título. Nada é inventado: sem candidato
+     verificado, não há trailer; sem imagem da Wikipédia, não há aba
+     de imagens. O resultado fica em cache por 7 dias (lx-media-fb),
+     com a presença da chave do TMDB na chave do cache, para um vazio
+     guardado sem chave não grudar depois do sync. Com a chave do
+     TMDB sincronizada e vídeo no TMDB, a coleta original já devolve
+     tudo e este caminho nem roda. */
   function lxWikidataTrailerIds(titles) {
     var seenQ = {};
     function searchOne(lg, q) {
@@ -1192,12 +1199,18 @@
     });
   }
   function lxVerifyTrailer(videoId, label, workTitles) {
-    return ytOEmbedTitle(videoId).then(function (title) {
-      if (!title) return false;
-      if (!trailerTitleMatches(title, workTitles)) return false;
-      if (label === "dublado" && !trailerDubEvidence(title)) return false;
-      if (label === "legendado" && trailerDubEvidence(title)) return false;
-      return true;
+    /* Verificação tripla, igual à da original: 1) oEmbed — o vídeo
+       existe e é incorporável; 2) o título é desta obra e não é o
+       filme inteiro (YouTube Movies); 3) a miniatura existe no CDN.
+       O P1651 do Wikidata NÃO é atestado (é só "um vídeo" da obra),
+       então continua exigindo a palavra trailer/teaser/prévia/PV. */
+    return ytOEmbed(videoId).then(function (o) {
+      if (!o || !o.title) return false;
+      if (o.author === "YouTube Movies") return false;
+      if (!trailerTitleMatches(o.title, workTitles, false)) return false;
+      if (label === "dublado" && !trailerDubEvidence(o.title)) return false;
+      if (label === "legendado" && trailerDubEvidence(o.title)) return false;
+      return ytThumbAlive(videoId);
     });
   }
   function lxMediaKeyless(item, lang) {
@@ -1230,15 +1243,27 @@
           var base = res && isRecord(res) ? res : { screenshots: [], trailers: [] };
           var shots = Array.isArray(base.screenshots) ? base.screenshots : [];
           var trs = Array.isArray(base.trailers) ? base.trailers : [];
-          if (shots.length || trs.length || !item) return base;
+          /* O fallback roda sempre que NÃO HÁ TRAILER — mesmo com
+             imagens. Antes ele só rodava com imagens e trailer vazios
+             juntos: com a chave do TMDB as imagens vinham (backdrops)
+             e o trailer vazio voltava direto, sem nenhuma segunda
+             chance — era exatamente o "imagem legal, mas nenhum
+             trailer" do Daniel. As imagens da base ficam na frente;
+             as do fallback só completam. */
+          if (trs.length || !item) return base;
           var lang = args.lang === "en" ? "en" : "pt";
-          var ck = "lx-media-fb:" + item.id + ":" + lang;
+          /* A chave do TMDB muda o que a coleta original consegue:
+             o cache do fallback carrega a presença dela, para um
+             vazio guardado sem chave não grudar depois do sync. */
+          var hasKey = false;
+          try { hasKey = !!(loadDb().settings.tmdbApiKey || "").trim(); } catch (e) { hasKey = false; }
+          var ck = "lx-media-fb:" + item.id + ":" + lang + ":" + (hasKey ? "k1" : "k0");
           try {
             var cached = kvGet(ck, 7 * 24 * 60 * 60 * 1000);
-            if (cached) { var p = JSON.parse(cached); if (p && Array.isArray(p.shots) && Array.isArray(p.trs)) return { screenshots: p.shots, trailers: p.trs }; }
+            if (cached) { var p = JSON.parse(cached); if (p && Array.isArray(p.shots) && Array.isArray(p.trs)) return { screenshots: shots.concat(p.shots.filter(function (u) { return shots.indexOf(u) < 0; })).slice(0, 8), trailers: p.trs }; }
           } catch (e) { /* sem cache, tenta a coleta sem chave */ }
           return lxMediaKeyless(item, lang).then(function (fb) {
-            var out = { screenshots: fb.shots, trailers: fb.trs };
+            var out = { screenshots: shots.concat((fb.shots || []).filter(function (u) { return shots.indexOf(u) < 0; })).slice(0, 8), trailers: fb.trs };
             try { kvPut(ck, JSON.stringify(out)); } catch (e) { /* sem cache, o detalhe segue */ }
             return out;
           }).catch(function () { return base; });
