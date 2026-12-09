@@ -15,8 +15,14 @@
        classificação das obras e o OCR das páginas em imagem usam a
        mesma chave do Gemini; sem ela, vale a leitura de linhas.
      - Google Drive: OAuth PKCE + API REST do Drive direto do
-       aparelho, com o ID do cliente OAuth do próprio usuário (Ajustes
-       → "Google Drive (APK)"); backup automático no horário escolhido.
+       aparelho, com o ID do cliente OAuth do próprio app, embutido
+       na camada (Google Cloud, projeto lumiere-517209, tipo Android,
+       pacote app.lumiere.daniel). Não é segredo: é só o identificador
+       público do app — cada usuário entra com a própria conta Google
+       e usa o próprio Drive. O usuário só toca no botão do Drive,
+       faz login e o backup vai sozinho para a pasta "Lumiere Backup";
+       não há campo em Ajustes para colar ID nenhum. Backup
+       automático no horário escolhido.
      Nada disto toca no código do app: são só actions e um cartão a
      mais nos Ajustes, desenhados por esta camada.
      ===================================================================== */
@@ -344,7 +350,15 @@
   /* ---- Google Drive direto do aparelho (OAuth PKCE + API REST) ---- */
   var LX_DRIVE_REDIRECT = "app.lumiere.daniel:/oauth2redirect";
   var LX_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-  function lxDriveClientId() { var v = lxApkGet("driveClientId"); return typeof v === "string" && v.trim() ? v.trim() : null; }
+  /* ID do cliente OAuth do app, embutido (Google Cloud, projeto
+     lumiere-517209, tipo Android, pacote app.lumiere.daniel,
+     SHA-1 da assinatura do APK). Não é segredo nem chave: é o
+     identificador público do app. Cada usuário entra com a própria
+     conta Google e usa o próprio Drive; nenhum usuário precisa criar
+     projeto, API ou ID. Um ID antigo guardado no aparelho, se houver,
+     é ignorado: vale sempre este, embutido. */
+  var LX_DRIVE_CLIENT_ID = "1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi.apps.googleusercontent.com";
+  function lxDriveClientId() { return LX_DRIVE_CLIENT_ID; }
   function lxDriveTokens() { var t = lxApkGet("driveTokens"); return isRecord(t) ? t : null; }
   function lxDriveSetTokens(t) { lxApkSet("driveTokens", t); }
   function lxRandomString(n) {
@@ -470,7 +484,7 @@
     });
   };
   ACTIONS.syncDriveBackup = function () {
-    if (!lxDriveClientId()) throw new Error("Para usar o Google Drive, configure o ID do cliente OAuth em Ajustes → Google Drive (APK).");
+    if (!lxDriveClientId()) throw new Error("O login do Google Drive não está disponível nesta versão do app.");
     var payload = buildBackupPayload();
     return lxDriveEnsureFolder().then(function (folderId) {
       return Promise.all([
@@ -516,26 +530,24 @@
     return { ran: false, due: true };
   };
 
-  /* ---- Cartões só do APK nos Ajustes (chave do Gemini + Drive) ---- */
+  /* ---- Cartão só do APK nos Ajustes (chave do Gemini) ----
+     O Drive não tem cartão aqui: o ID do cliente OAuth já vem
+     embutido na camada, e o login do Drive é feito pelo botão do
+     Drive do próprio app (Ajustes → Backup), que chama getDriveStatus
+     e abre a página do Google. */
   try {
     var LX_APK_T = {
       pt: {
         geminiTitle: "Identificação por foto e vídeo (APK)",
         geminiText: "A identificação de uma cena por foto ou vídeo usa a sua chave gratuita do Google Gemini (Google AI Studio), direto do aparelho — igual à chave do TMDB. Sem ela, a câmera tira a foto, mas não identifica o título.",
         geminiPh: "Chave do Google Gemini",
-        driveTitle: "Google Drive (APK)",
-        driveText: "O backup automático no Drive usa o seu ID de cliente OAuth do Google Cloud (tipo Android, pacote app.lumiere.daniel). Sem ele, o backup continua saindo pelo compartilhar do aparelho.",
-        drivePh: "ID do cliente OAuth do Google",
-        save: "Salvar", saved: "Salvo.", connected: "Conta do Google Drive vinculada.", notConnected: "Conta do Google Drive não vinculada."
+        save: "Salvar", saved: "Salvo."
       },
       en: {
         geminiTitle: "Photo & video identification (APK)",
         geminiText: "Identifying a scene from a photo or video uses your free Google Gemini key (Google AI Studio), straight from the device — like the TMDB key. Without it, the camera takes the photo but cannot identify the title.",
         geminiPh: "Google Gemini key",
-        driveTitle: "Google Drive (APK)",
-        driveText: "Automatic Drive backup uses your own Google Cloud OAuth client ID (Android type, package app.lumiere.daniel). Without it, backup still goes through the device share sheet.",
-        drivePh: "Google OAuth client ID",
-        save: "Save", saved: "Saved.", connected: "Google Drive account linked.", notConnected: "Google Drive account not linked."
+        save: "Save", saved: "Saved."
       }
     };
     function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
@@ -578,12 +590,6 @@
       var wrap = document.createElement("div");
       wrap.className = "lx-apk-cards";
       wrap.appendChild(lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); }));
-      var driveSec = lxApkFieldCard(T.driveTitle, T.driveText, T.drivePh, function () { return lxApkGet("driveClientId") || ""; }, function (v) { lxApkSet("driveClientId", v || null); });
-      var st = document.createElement("p");
-      st.className = "mt-2 text-xs leading-relaxed text-[var(--dim)]";
-      st.textContent = lxDriveTokens() ? T.connected : T.notConnected;
-      driveSec.appendChild(st);
-      wrap.appendChild(driveSec);
       return wrap;
     }
     function lxApkScanSettings() {

@@ -122,9 +122,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("extractTitlesFromFile lê TXT", file.data && file.data.titles && file.data.titles.length === 2
     && file.data.titles[0].title === "Clube da Luta" && file.data.titles[0].year === 1999, file);
 
-  // Drive sem ID de cliente: desconectado, sem URL de login inventada.
+  // Drive com o ID do cliente embutido: desconectado, mas já com a URL
+  // de login do Google (o usuário só toca no botão do Drive e entra
+  // com a conta dele; ninguém precisa colar ID nenhum).
   const drive = await callAction("getDriveStatus", {});
-  check("getDriveStatus sem cliente", drive.data && drive.data.connected === false && drive.data.connectUrl === null, drive);
+  check("getDriveStatus traz a URL de login do Google", drive.data && drive.data.connected === false && typeof drive.data.connectUrl === "string" && drive.data.connectUrl.indexOf("accounts.google.com/o/oauth2/v2/auth") > 0 && drive.data.connectUrl.indexOf("client_id=") > 0, drive);
 
   // Ação de sugestões da original continua existindo (nativa, não injetada).
   const ext = await callAction("getExternalSuggestions", { itemId: 1, lang: "pt" });

@@ -53,6 +53,12 @@ arquivo `.apk` anexado. Não é Play Store.
 - "Buscar atualização" em Ajustes e a verificação automática ao abrir o
   app (no máximo 1x por dia) são as da própria original e consultam as
   releases do GitHub.
+- O ID de cliente OAuth do Google Drive passou a vir **embutido no
+  APK** (projeto do app no Google Cloud, tipo Android, pacote
+  `app.lumiere.daniel`): o usuário só toca no botão do Drive, entra
+  com a própria conta Google e o backup vai sozinho para a pasta
+  "Lumiere Backup". O campo de colar o ID em Ajustes foi removido —
+  ninguém precisa criar projeto, API ou ID para usar o backup.
 - A opção "Adicionar à tela de início" foi removida do APK, pois ele
   já está instalado.
 - O dist original vai versionado em `apk/www/` (não pode ser refeito no

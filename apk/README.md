@@ -7,7 +7,7 @@ Android instalável (APK), gerado com [Capacitor](https://capacitorjs.com/).
 repositório `daniel2mt/lumiere`, com o arquivo `.apk` anexado. O usuário
 baixa e instala direto da página da release:
 
-> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
+> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0**
 > (versão atual; para a mais recente: https://github.com/daniel2mt/lumiere/releases/latest)
 
 ## Arquitetura — 1:1 com a Lumière original
@@ -37,8 +37,8 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 
 - `capacitor.config.ts` — appId `app.lumiere.daniel`, nome `Lumière`,
   `webDir: www`, scheme Android `https`, plugin Camera.
-- `version.json` — versão atual: **1.0.0** (versionCode 1), tag
-  `lumiere-apk-v1.0.0`. Para uma nova versão, edite este arquivo; o
+- `version.json` — versão atual: **1.0** (versionCode 1), tag
+  `lumiere-apk-v1.0`. Para uma nova versão, edite este arquivo; o
   workflow lê a tag daqui.
 - `www/` — o dist original vai **versionado** (ele não pode ser refeito
   no GitHub Actions). Só a camada local e os vendors são gerados no CI
@@ -59,7 +59,7 @@ existem de novo, sem servidor, com recursos do próprio aparelho:
 |---|---|
 | Identificação de filme por foto/vídeo (IA do servidor) | Chamada direta do aparelho à API do Google Gemini, com a **chave gratuita do próprio usuário** (Google AI Studio), guardada só no aparelho em Ajustes → "Identificação por foto e vídeo (APK)". Sem ela, o app avisa — não finge que identificou. A câmera tira a foto/vídeo no aparelho e as imagens são apagadas depois da busca, como na original. |
 | Leitura de PDF / CBR / CBZ / EPUB para extrair títulos | Bibliotecas locais dentro do APK: pdf.js (PDF), JSZip (CBZ/EPUB) e unrar-js enrolado (CBR). O texto é classificado em filme/série/anime e as páginas em imagem passam por OCR — com a mesma chave do Gemini; sem ela, vale a leitura das linhas "Nome (ano)". O arquivo nunca é guardado: só os títulos entram. |
-| Backup automático no Google Drive | OAuth PKCE + API REST do Drive direto do aparelho, com o **ID de cliente OAuth do próprio usuário** (Google Cloud, tipo Android, pacote `app.lumiere.daniel`), guardado só no aparelho em Ajustes → "Google Drive (APK)". Sobe `catalogo.txt`, `backup-completo.json` e `info.txt` para a pasta "Lumiere Backup", no horário escolhido, como na original. Sem ele, o backup continua saindo pelo compartilhar do aparelho. |
+| Backup automático no Google Drive | OAuth PKCE + API REST do Drive direto do aparelho, com o **ID de cliente OAuth do próprio app, embutido** (Google Cloud, projeto `lumiere-517209`, tipo Android, pacote `app.lumiere.daniel`). O usuário só toca no botão do Drive, entra com a própria conta Google e o backup sobe sozinho para a pasta "Lumiere Backup", no horário escolhido, como na original. Cada usuário usa a própria conta e o próprio Drive; ninguém precisa criar projeto, API ou ID. Sobe `catalogo.txt`, `backup-completo.json` e `info.txt`. Sem login no Drive, o backup continua saindo pelo compartilhar do aparelho. |
 
 O que **funciona** no APK: todo o catálogo, listas, coleções, buscas,
 filtros, notas, avaliações, backup local em TXT e JSON, backup no Drive,
@@ -68,18 +68,19 @@ lista da original.
 
 ### Para ativar os recursos nativos (só o usuário, no aparelho)
 
-Nada disso vai para o GitHub ou para o chat — igual ao modelo da chave
-do TMDB, cada chave fica só no aparelho de quem usa:
-
 1. **Chave do Google Gemini** (gratuita, Google AI Studio) → colar em
    Ajustes → "Identificação por foto e vídeo (APK)". Ativa a
    identificação por foto/vídeo e a classificação/OCR dos arquivos.
-2. **ID de cliente OAuth do Google Cloud** (tipo Android, pacote
-   `app.lumiere.daniel`, com a API do Drive ativada no projeto) → colar
-   em Ajustes → "Google Drive (APK)". Ativa o backup automático no Drive.
+   Nada disso vai para o GitHub ou para o chat — igual ao modelo da
+   chave do TMDB, cada chave fica só no aparelho de quem usa.
+2. **Google Drive** → não pede nada para colar: o ID de cliente OAuth
+   do app já vem embutido. É só tocar no botão do Drive (Ajustes →
+   Backup), entrar com a conta Google e autorizar; o backup vai
+   sozinho para a pasta "Lumiere Backup". Para desvincular, o próprio
+   app tem a opção de desvincular a conta.
 
-Sem as duas, o app funciona normalmente — só esses dois recursos pedem
-a configuração.
+Sem a chave do Gemini, o app funciona normalmente — só a identificação
+por foto/vídeo e a classificação/OCR dos arquivos pedem a configuração.
 
 ## Gerar o APK (na nuvem, via GitHub Actions)
 
@@ -99,7 +100,7 @@ Nada é compilado nesta máquina: o build roda no GitHub Actions.
    (`scripts/apply-icons.sh`), compila o APK release com Gradle
    (setup-gradle 8.14.3, sem wrapper no repo), assina
    com `zipalign` + `apksigner` e cria a **GitHub Release com a tag de
-   `version.json`** (ex.: `lumiere-apk-v1.0.0`) **com o APK anexado**.
+   `version.json`** (ex.: `lumiere-apk-v1.0`) **com o APK anexado**.
 4. O APK também fica disponível como artifact do workflow (Actions > run).
 
 ### Segredos do GitHub (obrigatórios)
@@ -140,7 +141,7 @@ com as patch notes e o APK anexado.
 ## Como instalar o APK no celular
 
 1. Abra no celular a página da release:
-   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
+   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0**
    (ou `/releases/latest` para a versão mais recente).
 2. Toque em `app-release-signed.apk` para baixar.
 3. Abra o arquivo baixado e toque em **Instalar**. O Android vai pedir
@@ -155,7 +156,7 @@ com as patch notes e o APK anexado.
 
 O app verifica novas versões consultando as releases do repositório no
 GitHub: procura a release mais recente cuja tag comece por
-`lumiere-apk-v` (ex.: `lumiere-apk-v1.0.0`) e compara com a versão
+`lumiere-apk-v` (ex.: `lumiere-apk-v1.0`) e compara com a versão
 instalada. Se houver versão maior, o app mostra o aviso e abre a página
 da release no navegador para baixar o APK — a instalação continua sendo
 manual, pelo arquivo baixado. (O endereço consultado é a API pública de
