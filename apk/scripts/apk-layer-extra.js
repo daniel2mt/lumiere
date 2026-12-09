@@ -428,6 +428,50 @@
   try { setInterval(function () { lxObScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
   try { lxObScan(); } catch (e) { /* a primeira página aparece sem a transição extra */ }
 
+  /* ---- Sombra maior nas letras do detalhe com o degradê desligado
+     (2026-12-09, pedido do Daniel) ----
+     Com o degradê desligado, o texto do detalhe (título, ano, nomes)
+     fica direto sobre a imagem de fundo — e o sombreado que já
+     existia (.detail-art-text, no CSS da original) às vezes não
+     bastava para ler, dependendo da imagem atrás. A camada amplia
+     esse sombreado: letras com sombra maior, mais ampla e um tom
+     mais esfumaçado/escurecido, como se as letras fizessem sombra —
+     só que maior. É só CSS, por cima do da original (mesmos
+     Daniel (2026-12-09): não é só o título — é TODA a descrição na
+     frente do cartaz (título, ano/duração, direção, roteiro, elenco,
+     nota) que às vezes fica ruim de ler conforme a imagem atrás.
+     Por isso o sombreado maior e mais escurecido cobre o bloco
+     inteiro (.detail-art-text e todos os descendentes), e não só
+     alguns seletores. A regra usa os mesmos seletores da original
+     (ou * dentro do bloco, mesma especificidade), injetada depois,
+     então vence sem !important: nada muda com o degradê ligado, que
+     nem usa .detail-art-text. As pastilhas de notas dos sites ficam
+     no mesmo cabeçalho sobre o fundo, então levam o mesmo sombreado.
+     Diagnóstico: window.__lxDetailShadow {applied} diz se o CSS
+     já foi injetado. */
+  var LX_DETAIL_SHADOW_DONE = false;
+  function lxDetailShadowCss() {
+    if (LX_DETAIL_SHADOW_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.textContent = ".detail-art-text,.detail-art-text *{text-shadow:0 2px 4px rgba(0,0,0,.88),0 4px 12px rgba(0,0,0,.78),0 8px 30px rgba(0,0,0,.72),0 0 60px rgba(0,0,0,.66),0 0 110px rgba(0,0,0,.5)}"
+        + "[aria-label=\"Notas dos sites\"] span{text-shadow:0 2px 4px rgba(0,0,0,.88),0 4px 12px rgba(0,0,0,.78),0 8px 30px rgba(0,0,0,.72),0 0 60px rgba(0,0,0,.66)}";
+      document.head.appendChild(st);
+      LX_DETAIL_SHADOW_DONE = true;
+    } catch (e) { /* sem o CSS, o sombreado da original segue */ }
+  }
+  function lxDetailShadowScan() { try { lxDetailShadowCss(); } catch (e) { /* sem o CSS, vale o da original */ } }
+  window.__lxDetailShadow = { scan: lxDetailShadowScan, applied: function () { return LX_DETAIL_SHADOW_DONE; } };
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxDetailShadowObs = new MutationObserver(function () { lxDetailShadowScan(); });
+      lxDetailShadowObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) { /* sem o observador, vale a injeção direta abaixo */ }
+  try { setInterval(function () { lxDetailShadowScan(); }, 1000); } catch (e) { /* sem o intervalo, vale o observador */ }
+  try { lxDetailShadowScan(); } catch (e) { /* sem o CSS, vale o da original */ }
+
   /* ---- Sons V6 + feedback tátil (2026-12-09, padrão oficial) ----
      Daniel aprovou a V6 como o som oficial do Lumière: uma só família
      de timbre (piano/corda de madeira quente, Lá 440 Hz) com o chiado
@@ -2412,3 +2456,1894 @@
     }
     setInterval(function () { try { lxApkScanSettings(); lxApkHideDrive(); lxApkShowLastBackup(); } catch (e) { /* os Ajustes seguem sem os cartões */ } }, 700);
   } catch (e) { /* sem os cartões, o app segue como está */ }
+
+  /* ---- Nomes de pessoas e títulos: decodificar entidades HTML das fontes (2026-12-09)
+     Daniel: o Watanabe do Cowboy Bebop aparecia com um nome esquisito, cheio de
+     coisa/barra/traço. Causa confirmada: o OMDb devolve entidades HTML nos
+     nomes — ex.: Writer "Shin&apos;ichiro Watanabe" — e o app gravava e
+     mostrava a entidade crua. A limpeza decodifica as entidades (nomes,
+     títulos) e descarta "N/A" como nome, e roda também uma migração única
+     nos itens já salvos, para não deixar a bagunça na tela. Nada é inventado:
+     só se desfaz a codificação da fonte; acento que a fonte não traz não é
+     adivinhado. Diagnóstico: window.__lxNames {clean, cleanList, cleanStored}. */
+  function lxDecodeEntities(s) {
+    if (typeof s !== "string") return s;
+    var out = s;
+    var named = { "&amp;": "&", "&apos;": "'", "&quot;": '"', "&lt;": "<", "&gt;": ">", "&nbsp;": " ", "&eacute;": "é", "&egrave;": "è", "&agrave;": "à", "&aacute;": "á", "&acirc;": "â", "&atilde;": "ã", "&ccedil;": "ç", "&iacute;": "í", "&oacute;": "ó", "&ocirc;": "ô", "&otilde;": "õ", "&uacute;": "ú", "&uuml;": "ü", "&ntilde;": "ñ" };
+    var changed = true, guard = 0;
+    while (changed && guard < 4) {
+      changed = false; guard++;
+      Object.keys(named).forEach(function (k) { if (out.indexOf(k) >= 0) { out = out.split(k).join(named[k]); changed = true; } });
+      out = out.replace(/&#(\d+);/g, function (m, n) { changed = true; return String.fromCharCode(Number(n) || 0); });
+      out = out.replace(/&#x([0-9a-fA-F]+);/g, function (m, n) { changed = true; return String.fromCharCode(parseInt(n, 16) || 0); });
+    }
+    return out;
+  }
+  function lxCleanPersonName(name) {
+    if (typeof name !== "string") return null;
+    var s = lxDecodeEntities(name).replace(/\s+/g, " ").trim();
+    if (!s || /^n\/a$/i.test(s)) return null;
+    return s;
+  }
+  function lxCleanNameList(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (n) { var c = lxCleanPersonName(n); if (c && out.indexOf(c) < 0) out.push(c); });
+    return out;
+  }
+  function lxCleanTitleString(t) {
+    if (typeof t !== "string") return t;
+    return lxDecodeEntities(t).replace(/\s+/g, " ").trim();
+  }
+  function lxCleanItemNames(item) {
+    if (!item || typeof item !== "object") return false;
+    var changed = false;
+    ["title", "originalTitle", "titleEn", "titleJp"].forEach(function (f) {
+      if (typeof item[f] === "string") { var c = lxCleanTitleString(item[f]); if (c !== item[f]) { item[f] = c; changed = true; } }
+    });
+    var d = lxCleanPersonName(item.director);
+    if (d !== item.director) { item.director = d; changed = true; }
+    ["writers", "castNames"].forEach(function (f) {
+      var l = lxCleanNameList(item[f]);
+      if (JSON.stringify(l) !== JSON.stringify(item[f] || [])) { item[f] = l; changed = true; }
+    });
+    return changed;
+  }
+  function lxCleanStoredNames() {
+    try {
+      var d = loadDb();
+      var changed = false;
+      (d.items || []).forEach(function (it) { if (lxCleanItemNames(it)) changed = true; });
+      if (changed) saveDb();
+      return changed;
+    } catch (e) { return false; }
+  }
+  try { lxCleanStoredNames(); } catch (e) { /* sem a migração, os nomes novos já vêm limpos */ }
+  function lxCleanSuggestion(s) {
+    if (!s || typeof s !== "object") return s;
+    if (typeof s.title === "string") s.title = lxCleanTitleString(s.title);
+    if (typeof s.titleLocal === "string") s.titleLocal = lxCleanTitleString(s.titleLocal);
+    return s;
+  }
+  try {
+    var lxOrigGetSuggestionDetail = ACTIONS.getSuggestionDetail;
+    if (typeof lxOrigGetSuggestionDetail === "function" && !ACTIONS.getSuggestionDetail.__lxNames) {
+      var lxWrappedGetSuggestionDetail = function (args) {
+        return Promise.resolve().then(function () { return lxOrigGetSuggestionDetail(args); }).then(function (det) {
+          if (det && typeof det === "object") {
+            if (typeof det.title === "string") det.title = lxCleanTitleString(det.title);
+            if (typeof det.titleLocal === "string") det.titleLocal = lxCleanTitleString(det.titleLocal);
+            var d = lxCleanPersonName(det.director);
+            if (d !== det.director) det.director = d;
+            det.writers = lxCleanNameList(det.writers);
+            det.castNames = lxCleanNameList(det.castNames);
+          }
+          return det;
+        });
+      };
+      lxWrappedGetSuggestionDetail.__lxNames = true;
+      ACTIONS.getSuggestionDetail = lxWrappedGetSuggestionDetail;
+    }
+    var lxOrigGetCast = ACTIONS.getCast;
+    if (typeof lxOrigGetCast === "function" && !ACTIONS.getCast.__lxNames) {
+      var lxWrappedGetCast = function (args) {
+        return Promise.resolve().then(function () { return lxOrigGetCast(args); }).then(function (res) {
+          if (res && Array.isArray(res.cast)) res.cast.forEach(function (c) { if (c && typeof c.name === "string") { var n = lxCleanPersonName(c.name); if (n) c.name = n; } });
+          return res;
+        });
+      };
+      lxWrappedGetCast.__lxNames = true;
+      ACTIONS.getCast = lxWrappedGetCast;
+    }
+    var lxOrigGetPersonWorks = ACTIONS.getPersonWorks;
+    if (typeof lxOrigGetPersonWorks === "function" && !ACTIONS.getPersonWorks.__lxNames) {
+      var lxWrappedGetPersonWorks = function (args) {
+        return Promise.resolve().then(function () { return lxOrigGetPersonWorks(args); }).then(function (res) {
+          if (res && Array.isArray(res.works)) res.works.forEach(lxCleanSuggestion);
+          return res;
+        });
+      };
+      lxWrappedGetPersonWorks.__lxNames = true;
+      ACTIONS.getPersonWorks = lxWrappedGetPersonWorks;
+    }
+    var lxOrigSearchTitles = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitles === "function" && !ACTIONS.searchTitles.__lxNames) {
+      var lxWrappedSearchTitles = function (args) {
+        return Promise.resolve().then(function () { return lxOrigSearchTitles(args); }).then(function (res) {
+          if (res && Array.isArray(res.suggestions)) res.suggestions.forEach(lxCleanSuggestion);
+          return res;
+        });
+      };
+      lxWrappedSearchTitles.__lxNames = true;
+      ACTIONS.searchTitles = lxWrappedSearchTitles;
+    }
+  } catch (e) { /* sem os envoltórios, os nomes novos seguem como a fonte manda */ }
+  window.__lxNames = { clean: lxCleanPersonName, cleanList: lxCleanNameList, cleanStored: lxCleanStoredNames, decode: lxDecodeEntities, cleanTitle: lxCleanTitleString };
+
+  /* ---- Reconhecimento do tipo da obra (2026-12-09)
+     Daniel: "Naruto" na aba Filmes era instalado como filme, mesmo sendo
+     episódico; numa filmografia, uma série ficava em Filmes sem marcar
+     episódios. Regra: episódico não instala como filme. Se a obra pode ir
+     para outras categorias, oferecer as opções na hora de adicionar —
+     inclusive em dois lugares ao mesmo tempo, com caixinha por lugar.
+     Na importação em massa, os duvidosos não entram silenciosos na
+     categoria errada: ficam por último, num balão, para ele marcar o tipo.
+     Como funciona: o envoltório de addFromSearch verifica o tipo de verdade
+     na fonte (TVMaze para séries/animes, OMDb para filmes) ANTES de inserir.
+     1 chamada de verificação por adição, nunca por busca. Decisões lembradas
+     por imdbId/tvmazeId, para não perguntar de novo. Diagnóstico:
+     window.__lxKind {verify, candidates, decisions, doubts, setBulk, isBulk}. */
+  var LX_KIND_LABEL = { film: "Filme", series: "Série", anime: "Anime" };
+  var LX_BULK_ACTIVE = false;
+  function lxKindKey(args) {
+    if (!args) return null;
+    if (args.imdbId) return "imdb:" + args.imdbId;
+    if (args.tvmazeId) return "maze:" + args.tvmazeId;
+    return null;
+  }
+  function lxKindDecisions() { var o = lxApkGet("kindDecisions"); return isRecord(o) ? o : {}; }
+  function lxKindRemember(key, kinds) { try { var o = lxKindDecisions(); o[key] = kinds; lxApkSet("kindDecisions", o); } catch (e) { /* sem lembrar, pergunta de novo */ } }
+  function lxKindDoubts() { var o = lxApkGet("kindDoubts"); return Array.isArray(o) ? o : []; }
+  function lxKindDoubtKey(args) { return lxKindKey(args) || ("title:" + normTitle(String((args && args.displayTitle) || ""))); }
+  function lxKindRecordDoubt(args, verified, candidates) {
+    try {
+      var list = lxKindDoubts();
+      var key = lxKindDoubtKey(args);
+      if (!list.some(function (d) { return d.key === key; })) {
+        list.push({ key: key, imdbId: args.imdbId || null, tvmazeId: args.tvmazeId || null,
+          displayTitle: args.displayTitle || null, requestedKind: args.kind || null,
+          verifiedKind: verified, candidates: candidates.slice(), addedKinds: [], at: Date.now() });
+        lxApkSet("kindDoubts", list);
+      }
+    } catch (e) { /* sem o balão de dúvidas, a linha fica como encontrada */ }
+  }
+  function lxIsAnimeType(genres, countries, isMovie) {
+    var g = (genres || []).map(function (x) { return String(x).toLowerCase(); });
+    var c = (countries || []).map(function (x) { return String(x).toUpperCase(); });
+    var anim = g.indexOf("animation") >= 0 || g.indexOf("anime") >= 0;
+    var jp = c.indexOf("JP") >= 0 || c.indexOf("JPN") >= 0 || c.indexOf("JAPAN") >= 0;
+    return anim && jp;
+  }
+  function lxVerifyKind(args) {
+    if (!args) return Promise.resolve(null);
+    if (args.tvmazeId && !args.imdbId) {
+      return tvmazeShowById(args.tvmazeId).then(function (show) {
+        if (!show) return null;
+        var anime = (String(show.type || "").toLowerCase() === "animation" && lxIsAnimeType(show.genres, [show.countryCode], false))
+          || (show.genres || []).some(function (g) { return String(g).toLowerCase() === "anime"; });
+        return anime ? "anime" : "series";
+      }).catch(function () { return null; });
+    }
+    if (args.imdbId) {
+      return omdbById(args.imdbId).then(function (d) {
+        if (!d) return null;
+        var t = String(d.type || "").toLowerCase();
+        if (t === "movie") return lxIsAnimeType(d.genres, d.countries, true) ? "anime-movie" : "film";
+        if (t === "series" || t === "episode") return lxIsAnimeType(d.genres, d.countries, false) ? "anime" : "series";
+        return null;
+      }).catch(function () { return null; });
+    }
+    return Promise.resolve(null);
+  }
+  function lxKindCandidates(verified) {
+    if (verified === "film") return ["film"];
+    if (verified === "series") return ["series"];
+    if (verified === "anime") return ["anime", "series"];
+    if (verified === "anime-movie") return ["film", "anime"];
+    return null;
+  }
+  function lxShowKindChooser(args, verified, candidates) {
+    return new Promise(function (resolve) {
+      try {
+        if (typeof document === "undefined" || !document.body) { resolve([verified === "anime-movie" ? "film" : verified]); return; }
+        var overlay = document.createElement("div");
+        overlay.className = "lx-kind-chooser";
+        overlay.setAttribute("role", "dialog");
+        overlay.setAttribute("aria-label", "Onde adicionar");
+        var title = args.displayTitle || args.imdbId || args.tvmazeId || "";
+        var why = verified === "film" ? "é um filme" : verified === "series" ? "é uma série (episódica)" : verified === "anime" ? "é um anime (episódico)" : "é um filme de anime";
+        var html = "<div style=\"position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:16px\">"
+          + "<div style=\"width:100%;max-width:380px;border-radius:20px;border:1px solid var(--border);background:var(--surface);padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.4)\">"
+          + "<p style=\"margin:0 0 4px;font-family:var(--font-display,inherit);font-size:18px;color:var(--text)\">Onde adicionar &ldquo;" + String(title).replace(/</g, "&lt;") + "&rdquo;?</p>"
+          + "<p style=\"margin:0 0 12px;font-size:13px;color:var(--dim)\">A fonte diz que " + why + ", então não vai para Filmes como filme. Marque onde quer guardar — pode ser mais de um lugar.</p>";
+        candidates.forEach(function (k, i) {
+          var pre = (i === 0) ? " checked" : "";
+          html += "<label style=\"display:flex;align-items:center;gap:10px;padding:9px 4px;font-size:15px;color:var(--text)\"><input type=\"checkbox\" data-kind=\"" + k + "\"" + pre + " style=\"width:18px;height:18px;accent-color:#D4A94E\"> " + LX_KIND_LABEL[k] + "</label>";
+        });
+        html += "<div style=\"display:flex;gap:8px;margin-top:14px\"><button type=\"button\" data-act=\"ok\" style=\"flex:1;border-radius:999px;background:#D4A94E;padding:11px;font-size:14px;font-weight:700;color:#171205\">Adicionar</button>"
+          + "<button type=\"button\" data-act=\"cancel\" style=\"flex:1;border-radius:999px;background:var(--surface2);padding:11px;font-size:14px;color:var(--text)\">Cancelar</button></div>"
+          + "</div></div>";
+        overlay.innerHTML = html;
+        var done = false;
+        function finish(v) { if (done) return; done = true; try { overlay.remove(); } catch (e) { try { overlay.parentElement.removeChild(overlay); } catch (e2) {} } resolve(v); }
+        overlay.addEventListener("click", function (ev) {
+          var t = ev.target;
+          var act = t && t.getAttribute ? t.getAttribute("data-act") : null;
+          if (act === "cancel") { finish(null); return; }
+          if (act === "ok") {
+            var boxes = overlay.querySelectorAll ? overlay.querySelectorAll("input[type=\"checkbox\"]") : [];
+            var picked = [];
+            for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) picked.push(boxes[i].getAttribute("data-kind"));
+            finish(picked.length ? picked : null);
+          }
+        });
+        document.body.appendChild(overlay);
+      } catch (e) { resolve([verified === "anime-movie" ? "film" : verified]); }
+    });
+  }
+  function lxCleanAddedResult(res) {
+    try {
+      if (res && res.item) {
+        lxCleanItemNames(res.item);
+        var it = findItem(res.item.id);
+        if (it && lxCleanItemNames(it)) saveDb();
+      }
+    } catch (e) {}
+    return res;
+  }
+  var lxOrigAddFromSearch = null;
+  try {
+    lxOrigAddFromSearch = ACTIONS.addFromSearch;
+    if (typeof lxOrigAddFromSearch === "function" && !ACTIONS.addFromSearch.__lxKind) {
+      var lxWrappedAddFromSearch = function (args) {
+        var key = lxKindKey(args);
+        var decided = key ? lxKindDecisions()[key] : null;
+        function insertAll(kinds) {
+          var chain = Promise.resolve(null);
+          var first = null;
+          kinds.forEach(function (k) {
+            chain = chain.then(function () {
+              var a2 = { kind: k, imdbId: args.imdbId, tvmazeId: args.tvmazeId, displayTitle: args.displayTitle };
+              return lxOrigAddFromSearch(a2).then(function (res) {
+                if (res && res.item && !first) first = res.item;
+                lxCleanAddedResult(res);
+                return res;
+              });
+            });
+          });
+          return chain.then(function () { return first ? { item: first } : null; });
+        }
+        if (decided && decided.length) return insertAll(decided);
+        return lxVerifyKind(args).then(function (verified) {
+          if (!verified) return lxOrigAddFromSearch(args).then(function (res) { return lxCleanAddedResult(res); });
+          var candidates = lxKindCandidates(verified) || [];
+          var requested = args.kind;
+          var onlyTrue = candidates.length === 1 && candidates[0] === requested;
+          if (onlyTrue) return lxOrigAddFromSearch(args).then(function (res) { return lxCleanAddedResult(res); });
+          if (LX_BULK_ACTIVE) {
+            lxKindRecordDoubt(args, verified, candidates);
+            return Promise.reject(new Error("lx-kind-doubt"));
+          }
+          return lxShowKindChooser(args, verified, candidates).then(function (picked) {
+            if (!picked) return Promise.reject(new Error("lx-kind-cancel"));
+            if (key) lxKindRemember(key, picked);
+            return insertAll(picked);
+          });
+        });
+      };
+      lxWrappedAddFromSearch.__lxKind = true;
+      ACTIONS.addFromSearch = lxWrappedAddFromSearch;
+    }
+  } catch (e) { /* sem o envoltório, a adição segue como a original */ }
+  window.__lxKind = { verify: lxVerifyKind, candidates: lxKindCandidates, decisions: lxKindDecisions,
+    doubts: lxKindDoubts, setBulk: function (b) { LX_BULK_ACTIVE = !!b; }, isBulk: function () { return LX_BULK_ACTIVE; },
+    label: function (k) { return LX_KIND_LABEL[k] || k; }, chooser: lxShowKindChooser, origAdd: function () { return lxOrigAddFromSearch; },
+    remember: function (args, kinds) { var k = lxKindKey(args); if (k) lxKindRemember(k, kinds); } };
+
+  /* ---- Detecção de coleções: sobrenome e ambiguidade (2026-12-09)
+     Daniel: "filmografia Tarantino" não reconhecia Tarantino — só com o
+     nome completo. E "Saga Alien" tem que perguntar: saga de filmes com
+     alienígena, saga Alien do Ridley Scott, ou as duas — e criar a coleção
+     com nome claro, tipo "Alien de Ridley Scott", para quem clicar entender
+     de qual Alien se trata. Na dúvida, perguntar em vez de não entender.
+     Como funciona: o envoltório de expandConcept resolve sobrenome (um nome
+     só) pela busca de pessoas do TVMaze; se houver um candidato claro, a
+     filmografia vem com o nome completo; se houver vários, a dúvida fica
+     guardada para o balão da tela de importar perguntar. Para sagas/
+     trilogias, quando o assunto também é uma obra sozinha (o filme Alien),
+     a ambiguidade fica guardada para o mesmo balão, com o diretor da obra
+     para desambiguar o nome da coleção. Diagnóstico: window.__lxConcepts. */
+  function lxFold(s) {
+    return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function lxSurnameOf(name) {
+    var parts = lxFold(name).split(" ").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
+  function lxResolvePersonSurname(query) {
+    return fetchJson("https://api.tvmaze.com/search/people?q=" + encodeURIComponent(query))
+      .then(function (data) {
+        if (!Array.isArray(data)) return [];
+        var q = lxFold(query);
+        var out = [];
+        data.forEach(function (e) {
+          if (!isRecord(e) || !isRecord(e["person"])) return;
+          var name = String(e["person"]["name"] || "");
+          if (!name) return;
+          var sur = lxSurnameOf(name);
+          if (sur === q || lxFold(name) === q) {
+            if (!out.some(function (o) { return o.name === name; })) out.push({ name: name, id: e["person"]["id"] || null });
+          }
+        });
+        return out.slice(0, 4);
+      }).catch(function () { return []; });
+  }
+  function lxAmbiguityStore(key) { var o = lxApkGet(key); return isRecord(o) ? o : {}; }
+  function lxAmbiguityPut(key, sub, rec) { try { var o = lxAmbiguityStore(key); o[sub] = rec; lxApkSet(key, o); } catch (e) {} }
+  function lxAmbiguityGet(key, sub) { return lxAmbiguityStore(key)[sub] || null; }
+  function lxSagaDisambiguatedName(subject, director) {
+    var s = String(subject || "").trim();
+    if (director) return s + " de " + director;
+    return s;
+  }
+  var lxOrigExpandConcept = null;
+  try {
+    lxOrigExpandConcept = ACTIONS.expandConcept;
+    if (typeof lxOrigExpandConcept === "function" && !ACTIONS.expandConcept.__lxConcept) {
+      var lxWrappedExpandConcept = function (args) {
+        var concept = args && args.concept;
+        var subject = args && typeof args.subject === "string" ? args.subject.trim() : "";
+        var singleWord = subject && subject.split(/\s+/).length === 1;
+        if (concept === "filmography" && singleWord) {
+          return lxResolvePersonSurname(subject).then(function (cands) {
+            if (cands.length === 1) {
+              return personWorks(cands[0].name, "any", args.lang, null, "", null, []).then(function (works) {
+                return { suggestions: works.slice(0, 12).map(function (w) {
+                  return { sourceKey: w.imdbId ? "imdb:" + w.imdbId : (w.tvmazeId ? "maze:" + w.tvmazeId : "local:" + normTitle(w.title)),
+                    kind: w.kind, title: w.title, titleLocal: w.titleLocal, year: w.year, posterUrl: w.posterUrl,
+                    imdbId: w.imdbId, tvmazeId: w.tvmazeId, via: cands[0].name };
+                }), note: null };
+              }).catch(function () { return lxOrigExpandConcept(args); });
+            }
+            if (cands.length > 1) {
+              lxAmbiguityPut("personAmbiguity", normTitle(subject), { concept: "filmography", subject: subject,
+                candidates: cands.map(function (c) { return c.name; }), at: Date.now() });
+            }
+            return lxOrigExpandConcept(args);
+          }).catch(function () { return lxOrigExpandConcept(args); });
+        }
+        return Promise.resolve().then(function () { return lxOrigExpandConcept(args); }).then(function (res) {
+          if ((concept === "saga" || concept === "trilogy") && subject && res && Array.isArray(res.suggestions) && res.suggestions.length > 1) {
+            omdbByTitle(subject).then(function (d) {
+              if (d && d.title && normTitle(d.title) === normTitle(subject)) {
+                lxAmbiguityPut("sagaAmbiguity", normTitle(subject), { concept: concept, subject: subject,
+                  workTitle: d.title, workYear: d.year || null, workDirector: d.director || null,
+                  count: res.suggestions.length, at: Date.now() });
+              }
+            }).catch(function () {});
+          }
+          return res;
+        });
+      };
+      lxWrappedExpandConcept.__lxConcept = true;
+      ACTIONS.expandConcept = lxWrappedExpandConcept;
+    }
+  } catch (e) { /* sem o envoltório, a detecção segue como a original */ }
+  function lxAddFilmography(name) {
+    var prevBulk = LX_BULK_ACTIVE;
+    LX_BULK_ACTIVE = true;
+    return personWorks(name, "any", "pt", null, "", null, []).then(function (works) {
+      var chain = Promise.resolve(0);
+      works.slice(0, 12).forEach(function (w) {
+        chain = chain.then(function (n) {
+          return ACTIONS.addFromSearch({ kind: w.kind, imdbId: w.imdbId, tvmazeId: w.tvmazeId, displayTitle: null })
+            .then(function () { return n + 1; }).catch(function () { return n; });
+        });
+      });
+      return chain;
+    }).then(function (n) { LX_BULK_ACTIVE = prevBulk; return n; },
+      function (e) { LX_BULK_ACTIVE = prevBulk; throw e; });
+  }
+  window.__lxConcepts = { fold: lxFold, surname: lxSurnameOf, resolveSurname: lxResolvePersonSurname,
+    ambiguity: lxAmbiguityGet, disambiguatedName: lxSagaDisambiguatedName, addFilmography: lxAddFilmography };
+
+  /* ---- Tela de importar: não detectados, dúvidas de tipo e coleção (2026-12-09)
+     Daniel: ao importar sagas/filmografias, o que não for detectado tem que
+     aparecer num botãozinho "não detectados" na mesma tela, com a caixinha
+     de "achei" DENTRO do mesmo balão, mais "achei todos", "apagar todos" e
+     apagar por item. O botão só aparece quando há pendências; balão vazio,
+     botão some. Os títulos em dúvida sobre o tipo não entram na categoria
+     errada: ficam por último no balão para ele marcar Filme/Série/Anime.
+     E quando um grupo (saga/filmografia) entra no catálogo, um balão
+     pergunta em qual coleção deixar — saga desambiguada ("Alien de Ridley
+     Scott"), tema, ou as duas. Diagnóstico: window.__lxImport {scan, merge}. */
+  function lxEl(tag, cls, text) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+  function lxNdState() { var o = lxApkGet("notDetected"); return isRecord(o) && Array.isArray(o.items) ? o : { items: [], dismissed: [] }; }
+  function lxNdSave(s) { try { lxApkSet("notDetected", s); } catch (e) {} }
+  function lxNdMerge(stored, currentRaws) {
+    var st = stored && Array.isArray(stored.items) ? stored.items : [];
+    var dismissed = stored && Array.isArray(stored.dismissed) ? stored.dismissed : [];
+    var cur = {};
+    (currentRaws || []).forEach(function (r) { cur[r] = true; });
+    var items = [];
+    st.forEach(function (it) {
+      if (!it || !it.raw) return;
+      if (cur[it.raw]) { if (items.indexOf(it) < 0) items.push(it); }
+      else if (it.found) { items.push(it); }
+    });
+    (currentRaws || []).forEach(function (r) {
+      if (dismissed.indexOf(r) >= 0) return;
+      if (!items.some(function (it) { return it.raw === r; })) items.push({ raw: r, found: false });
+    });
+    return { items: items, dismissed: dismissed };
+  }
+  function lxNdPending(st) { return st.items.filter(function (it) { return !it.found; }).length; }
+  function lxImportRows() {
+    var out = [];
+    try {
+      var lis = document.querySelectorAll ? document.querySelectorAll("li") : [];
+      for (var i = 0; i < lis.length; i++) {
+        var li = lis[i];
+        var txt = String(li.textContent || "");
+        if (txt.indexOf("Não encontrado") < 0) continue;
+        var raw = null;
+        var boxes = li.querySelectorAll ? li.querySelectorAll("input[type=\"checkbox\"]") : [];
+        for (var j = 0; j < boxes.length; j++) {
+          var al = boxes[j].getAttribute ? boxes[j].getAttribute("aria-label") || "" : "";
+          if (al.indexOf("Incluir ") === 0) { raw = al.slice(8); break; }
+        }
+        if (!raw) {
+          var m = txt.split("Não encontrado")[0].trim();
+          raw = m || null;
+        }
+        if (raw) out.push({ raw: raw, li: li });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function lxVisibleLineTitles() {
+    var titles = [];
+    try {
+      var lis = document.querySelectorAll ? document.querySelectorAll("li") : [];
+      for (var i = 0; i < lis.length; i++) {
+        var li = lis[i];
+        var boxes = li.querySelectorAll ? li.querySelectorAll("input[type=\"checkbox\"]") : [];
+        for (var j = 0; j < boxes.length; j++) {
+          var al = boxes[j].getAttribute ? boxes[j].getAttribute("aria-label") || "" : "";
+          if (al.indexOf("Incluir ") === 0) titles.push(al.slice(8));
+        }
+      }
+    } catch (e) {}
+    return titles;
+  }
+  function lxNormTitleLoose(t) {
+    return normTitle(String(t || "").replace(/\s*\(\d{4}\)\s*$/, "").trim());
+  }
+  var LX_ND_SIG = null, LX_KD_SIG = null, LX_AMB_SIG = null;
+  function lxImportCss() {
+    try {
+      if (document.getElementById && document.getElementById("lx-import-css")) return;
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.id = "lx-import-css";
+      st.textContent = ".lx-balloon{border:1px solid var(--border);background:var(--surface);border-radius:16px;padding:12px;margin-top:8px}"
+        + ".lx-balloon h4{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--text)}"
+        + ".lx-balloon-row{display:flex;align-items:center;gap:8px;padding:7px 2px;border-top:1px solid var(--border)}"
+        + ".lx-balloon-row:first-of-type{border-top:none}"
+        + ".lx-balloon-row input[type=checkbox]{width:18px;height:18px;accent-color:#D4A94E;flex-shrink:0}"
+        + ".lx-balloon-row span{flex:1;font-size:14px;color:var(--text)}"
+        + ".lx-balloon-row .lx-x{flex-shrink:0;border-radius:999px;background:var(--surface2);color:var(--dim);width:26px;height:26px;font-size:14px;line-height:1}"
+        + ".lx-balloon-actions{display:flex;gap:8px;margin-top:10px}"
+        + ".lx-balloon-actions button{flex:1;border-radius:999px;padding:9px 6px;font-size:13px;font-weight:600}"
+        + ".lx-gold-btn{border-radius:999px;background:#D4A94E;color:#171205;padding:9px 14px;font-size:13px;font-weight:700}"
+        + ".lx-ghost-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:9px 14px;font-size:13px}"
+        + ".lx-kind-btns{display:flex;gap:6px;flex-shrink:0}"
+        + ".lx-kind-btns button{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 10px;font-size:12px;font-weight:600}"
+        + ".lx-kind-btns button[disabled]{background:#D4A94E;color:#171205;opacity:.85}";
+      document.head.appendChild(st);
+    } catch (e) {}
+  }
+  function lxFindAfterListAnchor() {
+    try {
+      var rows = lxImportRows();
+      if (rows.length && rows[0].li && rows[0].li.parentElement) return rows[0].li.parentElement;
+      var ta = document.querySelector ? document.querySelector("textarea[aria-label=\"Lista de títulos, um por linha\"]") : null;
+      if (ta && ta.parentElement) return ta.parentElement;
+    } catch (e) {}
+    return null;
+  }
+  function lxNdRender(anchor) {
+    var st = lxNdState();
+    var pending = lxNdPending(st);
+    var sig = st.items.map(function (it) { return it.raw + ":" + (it.found ? "1" : "0"); }).join("|");
+    var wrap = document.querySelector ? document.querySelector(".lx-nd-wrap") : null;
+    if (!st.items.length) { if (wrap && wrap.parentElement) wrap.parentElement.removeChild(wrap); LX_ND_SIG = null; return; }
+    if (!anchor) return;
+    if (!wrap) {
+      wrap = lxEl("div", "lx-nd-wrap");
+      try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+    }
+    var btn = wrap.querySelector ? wrap.querySelector(".lx-nd-btn") : null;
+    if (!btn) {
+      btn = lxEl("button", "lx-nd-btn lx-ghost-btn");
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        var bal = wrap.querySelector(".lx-nd-balloon");
+        if (bal) bal.style.display = bal.style.display === "none" ? "" : "none";
+      });
+      wrap.appendChild(btn);
+      var bal = lxEl("div", "lx-nd-balloon lx-balloon");
+      bal.style.display = "none";
+      wrap.appendChild(bal);
+    }
+    btn.style.display = pending > 0 ? "" : "none";
+    btn.textContent = "Não detectados (" + pending + ")";
+    if (sig === LX_ND_SIG) return;
+    LX_ND_SIG = sig;
+    var bal2 = wrap.querySelector(".lx-nd-balloon");
+    if (!bal2) return;
+    while (bal2.firstChild) bal2.removeChild(bal2.firstChild);
+    bal2.appendChild(lxEl("h4", null, "Não detectados — pesquise depois ou adicione pela busca"));
+    st.items.forEach(function (it) {
+      var row = lxEl("div", "lx-balloon-row");
+      var cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = !!it.found;
+      cb.setAttribute("aria-label", "Marcar como achado: " + it.raw);
+      cb.addEventListener("change", function () {
+        var s2 = lxNdState();
+        s2.items.forEach(function (x) { if (x.raw === it.raw) x.found = cb.checked; });
+        lxNdSave(s2); LX_ND_SIG = null; lxImportScan();
+      });
+      row.appendChild(cb);
+      row.appendChild(lxEl("span", null, it.raw));
+      var x = lxEl("button", "lx-x", "×");
+      x.type = "button"; x.setAttribute("aria-label", "Apagar " + it.raw);
+      x.addEventListener("click", function () {
+        var s2 = lxNdState();
+        s2.items = s2.items.filter(function (x2) { return x2.raw !== it.raw; });
+        lxNdSave(s2); LX_ND_SIG = null; lxImportScan();
+      });
+      row.appendChild(x);
+      bal2.appendChild(row);
+    });
+    var acts = lxEl("div", "lx-balloon-actions");
+    var all = lxEl("button", "lx-gold-btn", "Achei todos");
+    all.type = "button";
+    all.addEventListener("click", function () {
+      var s2 = lxNdState();
+      s2.items.forEach(function (x) { x.found = true; });
+      lxNdSave(s2); LX_ND_SIG = null; lxImportScan();
+    });
+    var del = lxEl("button", "lx-ghost-btn", "Apagar todos");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      lxNdSave({ items: [], dismissed: lxNdState().dismissed }); LX_ND_SIG = null; lxImportScan();
+    });
+    acts.appendChild(all); acts.appendChild(del);
+    bal2.appendChild(acts);
+  }
+  function lxKindDoubtRender(anchor) {
+    var doubts = lxKindDoubts();
+    var sig = doubts.map(function (d) { return d.key + ":" + (d.addedKinds || []).join(","); }).join("|");
+    var wrap = document.querySelector ? document.querySelector(".lx-kd-wrap") : null;
+    if (!doubts.length) { if (wrap && wrap.parentElement) wrap.parentElement.removeChild(wrap); LX_KD_SIG = null; return; }
+    if (!anchor) return;
+    if (!wrap) {
+      wrap = lxEl("div", "lx-kd-wrap");
+      try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+    }
+    if (sig === LX_KD_SIG) return;
+    LX_KD_SIG = sig;
+    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    var bal = lxEl("div", "lx-balloon");
+    bal.appendChild(lxEl("h4", null, "Estes títulos são série, filme ou anime? Marque o tipo certo"));
+    doubts.forEach(function (d) {
+      var row = lxEl("div", "lx-balloon-row");
+      row.appendChild(lxEl("span", null, d.displayTitle || d.key));
+      var btns = lxEl("div", "lx-kind-btns");
+      ["film", "series", "anime"].forEach(function (k) {
+        var b = lxEl("button", null, LX_KIND_LABEL[k]);
+        b.type = "button";
+        if ((d.addedKinds || []).indexOf(k) >= 0) { b.disabled = true; b.textContent = "✓ " + LX_KIND_LABEL[k]; }
+        b.addEventListener("click", function () {
+          b.disabled = true; b.textContent = "Adicionando…";
+          var orig = (window.__lxKind && window.__lxKind.origAdd) ? window.__lxKind.origAdd() : null;
+          if (!orig) return;
+          orig({ kind: k, imdbId: d.imdbId, tvmazeId: d.tvmazeId, displayTitle: d.displayTitle }).then(function () {
+            var list = lxKindDoubts();
+            list.forEach(function (x) { if (x.key === d.key && (x.addedKinds || []).indexOf(k) < 0) x.addedKinds.push(k); });
+            try { lxApkSet("kindDoubts", list); } catch (e) {}
+            try {
+              var done = (list.filter(function (x) { return x.key === d.key; })[0] || {}).addedKinds || [k];
+              if (window.__lxKind && window.__lxKind.remember) window.__lxKind.remember({ imdbId: d.imdbId, tvmazeId: d.tvmazeId }, done);
+            } catch (e) {}
+            LX_KD_SIG = null; lxImportScan();
+          }).catch(function () { b.disabled = false; b.textContent = LX_KIND_LABEL[k]; });
+        });
+        btns.appendChild(b);
+      });
+      row.appendChild(btns);
+      var x = lxEl("button", "lx-x", "×");
+      x.type = "button"; x.setAttribute("aria-label", "Dispensar dúvida de " + (d.displayTitle || d.key));
+      x.addEventListener("click", function () {
+        try { lxApkSet("kindDoubts", lxKindDoubts().filter(function (y) { return y.key !== d.key; })); } catch (e) {}
+        LX_KD_SIG = null; lxImportScan();
+      });
+      row.appendChild(x);
+      bal.appendChild(row);
+    });
+    wrap.appendChild(bal);
+  }
+  function lxPersonAmbRender(anchor) {
+    var store = lxAmbiguityStore("personAmbiguity");
+    var keys = Object.keys(store);
+    var wrap = document.querySelector ? document.querySelector(".lx-amb-wrap") : null;
+    var raws = lxImportRows().map(function (r) { return r.raw; });
+    var relevant = keys.filter(function (k) {
+      var rec = store[k];
+      return rec && raws.some(function (r) { return lxFold(r).indexOf(lxFold(rec.subject)) >= 0; });
+    });
+    var sig = relevant.map(function (k) { return k + ":" + store[k].candidates.join(","); }).join("|");
+    if (!relevant.length) { if (wrap && wrap.parentElement) wrap.parentElement.removeChild(wrap); LX_AMB_SIG = null; return; }
+    if (!anchor) return;
+    if (!wrap) {
+      wrap = lxEl("div", "lx-amb-wrap");
+      try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+    }
+    if (sig === LX_AMB_SIG) return;
+    LX_AMB_SIG = sig;
+    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    relevant.forEach(function (k) {
+      var rec = store[k];
+      var bal = lxEl("div", "lx-balloon");
+      bal.appendChild(lxEl("h4", null, "“" + rec.subject + "” pode ser mais de uma pessoa — de quem é a filmografia?"));
+      rec.candidates.forEach(function (name) {
+        var row = lxEl("div", "lx-balloon-row");
+        row.appendChild(lxEl("span", null, name));
+        var b = lxEl("button", "lx-gold-btn", "Adicionar filmografia");
+        b.type = "button";
+        b.addEventListener("click", function () {
+          b.disabled = true; b.textContent = "Adicionando…";
+          lxAddFilmography(name).then(function (n) {
+            var s2 = lxNdState();
+            s2.items = s2.items.filter(function (x) { return lxFold(x.raw).indexOf(lxFold(rec.subject)) < 0; });
+            lxNdSave(s2);
+            var o = lxAmbiguityStore("personAmbiguity"); delete o[k]; try { lxApkSet("personAmbiguity", o); } catch (e) {}
+            b.textContent = n > 0 ? "✓ " + n + " adicionados" : "Nada adicionado";
+            LX_AMB_SIG = null; LX_ND_SIG = null;
+            setTimeout(function () { lxImportScan(); }, 600);
+          }).catch(function () { b.disabled = false; b.textContent = "Adicionar filmografia"; });
+        });
+        row.appendChild(b);
+        bal.appendChild(row);
+      });
+      wrap.appendChild(bal);
+    });
+  }
+  function lxCollNameForLabel(label, concept, subject, director) {
+    var subj = String(subject || label || "").trim();
+    if (concept === "filmography") return subj;
+    if (concept === "saga") return director ? lxSagaDisambiguatedName(subj, director) : ("Saga " + subj);
+    if (concept === "trilogy") return "Trilogia " + subj;
+    return label || subj;
+  }
+  function lxReviewGroups() {
+    var groups = [];
+    try {
+      var btns = document.querySelectorAll ? document.querySelectorAll("button") : [];
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (String(b.textContent || "").trim() !== "Selecionar o grupo") continue;
+        var block = b.parentElement;
+        var guard = 0;
+        while (block && guard < 6) {
+          guard++;
+          var hasGrid = false, hasCount = false;
+          try {
+            var divs = block.querySelectorAll ? block.querySelectorAll("div") : [];
+            for (var di = 0; di < divs.length; di++) { if (String(divs[di].className || "").indexOf("grid") >= 0) { hasGrid = true; break; } }
+            var sps = block.querySelectorAll ? block.querySelectorAll("span") : [];
+            for (var si = 0; si < sps.length; si++) { if (/títulos?/.test(String(sps[si].textContent || ""))) { hasCount = true; break; } }
+          } catch (e) {}
+          if (hasGrid && hasCount) break;
+          block = block.parentElement;
+        }
+        if (!block) continue;
+        var label = "";
+        var spans = block.querySelectorAll ? block.querySelectorAll("span") : [];
+        for (var j = 0; j < spans.length; j++) {
+          var t = String(spans[j].textContent || "").trim();
+          if (t && t !== "Outros títulos" && /título/.test(t) === false && t.length < 80) { label = t; break; }
+        }
+        var grid = null;
+        var grids = block.querySelectorAll ? block.querySelectorAll("div") : [];
+        for (var k = 0; k < grids.length; k++) {
+          if (String(grids[k].className || "").indexOf("grid") >= 0) { grid = grids[k]; break; }
+        }
+        groups.push({ label: label, block: block, grid: grid, selectBtn: b });
+      }
+    } catch (e) {}
+    return groups;
+  }
+  function lxFindItemByTitle(title) {
+    try {
+      var d = loadDb();
+      var nt = lxNormTitleLoose(title);
+      var yearM = /\((\d{4})\)\s*$/.exec(String(title || ""));
+      var year = yearM ? Number(yearM[1]) : null;
+      var found = null;
+      (d.items || []).forEach(function (it) {
+        if (lxNormTitleLoose(it.title) === nt || (it.originalTitle && lxNormTitleLoose(it.originalTitle) === nt)) {
+          if (year === null || it.year === year) found = it;
+        }
+      });
+      return found;
+    } catch (e) { return null; }
+  }
+  function lxSagaCollRender() {
+    var groups = lxReviewGroups();
+    if (!groups.length) return;
+    var asked = lxApkGet("sagaCollAsked") || {};
+    if (!isRecord(asked)) asked = {};
+    groups.forEach(function (g) {
+      if (!g.label || !g.grid || !g.block) return;
+      var added = [];
+      try {
+        var cells = g.grid.querySelectorAll ? g.grid.querySelectorAll("button") : [];
+        for (var i = 0; i < cells.length; i++) {
+          var c = cells[i];
+          if (String(c.textContent || "").indexOf("Adicionado") < 0) continue;
+          var t = String(c.textContent || "").replace(/Adicionado\s*✓?/g, "").trim();
+          if (t) added.push(t);
+        }
+      } catch (e) {}
+      if (!added.length) return;
+      var sig = g.label + "|" + added.slice().sort().join("|");
+      if (asked[sig]) return;
+      var existing = g.block.querySelector ? g.block.querySelector(".lx-saga-coll") : null;
+      if (existing) return;
+      var rawLabel = g.label.replace(/^[A-Za-zÀ-ú]+ · /, "");
+      var subject = rawLabel.replace(/^(Saga|Trilogia|Coletânea|Filmografia)\s+/i, "").trim();
+      var concept = /^filmografia/i.test(g.label) ? "filmography" : /^trilogia/i.test(g.label) ? "trilogy" : "saga";
+      var amb = lxAmbiguityGet("sagaAmbiguity", normTitle(subject));
+      var sagaName = lxCollNameForLabel(g.label, concept, subject, amb ? amb.workDirector : null);
+      var bal = lxEl("div", "lx-balloon lx-saga-coll");
+      bal.appendChild(lxEl("h4", null, "A coleção “" + g.label + "” entrou no catálogo. Em qual coleção deixar?"));
+      var itemIds = [];
+      added.forEach(function (t) { var it = lxFindItemByTitle(t); if (it) itemIds.push(it.id); });
+      var opts = [];
+      function addOpt(label, note, val) {
+        var row = lxEl("div", "lx-balloon-row");
+        var cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = (val === "new");
+        cb.setAttribute("data-opt", val);
+        cb.addEventListener("change", function () {});
+        row.appendChild(cb);
+        var sp = lxEl("span", null, label + (note ? " — " + note : ""));
+        row.appendChild(sp);
+        bal.appendChild(row);
+        opts.push({ cb: cb, val: val });
+      }
+      addOpt("Criar “" + sagaName + "”", added.length + " títulos", "new");
+      if (amb) addOpt("Tema: " + subject, "coleção vazia, para montar depois", "theme");
+      var stored = [];
+      try { stored = (loadDb().collections || []).filter(function (c) { return c.kind === "saga" || c.kind === "filmography"; }); } catch (e) {}
+      stored.forEach(function (c) { addOpt("Na coleção “" + c.name + "”", "já existe", "existing:" + c.id); });
+      var acts = lxEl("div", "lx-balloon-actions");
+      var ok = lxEl("button", "lx-gold-btn", "Guardar na coleção");
+      ok.type = "button";
+      ok.addEventListener("click", function () {
+        ok.disabled = true; ok.textContent = "Guardando…";
+        var picked = opts.filter(function (o) { return o.cb.checked; }).map(function (o) { return o.val; });
+        try {
+          picked.forEach(function (v) {
+            if (v === "new") {
+              if (itemIds.length) ACTIONS.createCollection({ name: sagaName, kind: concept === "filmography" ? "filmography" : "saga", itemIds: itemIds });
+            } else if (v === "theme") {
+              ACTIONS.createCollection({ name: "Tema: " + subject, kind: "saga", itemIds: [] });
+            } else if (v.indexOf("existing:") === 0) {
+              var cid = Number(v.slice(9));
+              var d = loadDb();
+              var c = (d.collections || []).filter(function (x) { return x.id === cid; })[0];
+              if (c) {
+                var ids = (d.links || []).filter(function (l) { return l.collectionId === cid; }).map(function (l) { return l.itemId; });
+                itemIds.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+                ACTIONS.setCollectionItems({ collectionId: cid, itemIds: ids });
+              }
+            }
+          });
+        } catch (e) {}
+        var a2 = lxApkGet("sagaCollAsked") || {};
+        if (!isRecord(a2)) a2 = {};
+        a2[sig] = Date.now();
+        try { lxApkSet("sagaCollAsked", a2); } catch (e) {}
+        try { if (bal.parentElement) bal.parentElement.removeChild(bal); } catch (e) {}
+        lxRefreshApp();
+      });
+      var no = lxEl("button", "lx-ghost-btn", "Agora não");
+      no.type = "button";
+      no.addEventListener("click", function () {
+        var a2 = lxApkGet("sagaCollAsked") || {};
+        if (!isRecord(a2)) a2 = {};
+        a2[sig] = Date.now();
+        try { lxApkSet("sagaCollAsked", a2); } catch (e) {}
+        try { if (bal.parentElement) bal.parentElement.removeChild(bal); } catch (e) {}
+      });
+      acts.appendChild(ok); acts.appendChild(no);
+      bal.appendChild(acts);
+      try { g.block.appendChild(bal); } catch (e) {}
+    });
+  }
+  function lxRefreshApp() {
+    try {
+      if (typeof window !== "undefined" && window.dispatchEvent) {
+        window.dispatchEvent(new Event("focus"));
+        if (document && document.dispatchEvent) document.dispatchEvent(new Event("visibilitychange"));
+      }
+    } catch (e) {}
+  }
+  function lxImportScan() {
+    try {
+      lxImportCss();
+      var ta = document.querySelector ? document.querySelector("textarea[aria-label=\"Lista de títulos, um por linha\"]") : null;
+      LX_BULK_ACTIVE = !!ta;
+      if (ta) {
+        var btns = document.querySelectorAll ? document.querySelectorAll("button") : [];
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          if (String(b.textContent || "").trim() === "Detectar títulos" && !b.getAttribute("data-lx-nd-detect")) {
+            b.setAttribute("data-lx-nd-detect", "1");
+            b.addEventListener("click", function () {
+              var s2 = lxNdState(); s2.dismissed = []; lxNdSave(s2); LX_ND_SIG = null;
+            });
+          }
+        }
+      }
+      var rows = lxImportRows();
+      var raws = rows.map(function (r) { return r.raw; });
+      var merged = lxNdMerge(lxNdState(), raws);
+      if (JSON.stringify(merged.items) !== JSON.stringify(lxNdState().items)) lxNdSave(merged);
+      var anchor = lxFindAfterListAnchor();
+      lxNdRender(anchor);
+      var visible = lxVisibleLineTitles();
+      var doubts = lxKindDoubts().filter(function (d) {
+        if (!visible.length) return true;
+        var nt = lxNormTitleLoose(d.displayTitle || "");
+        return visible.some(function (v) { return lxNormTitleLoose(v) === nt; });
+      });
+      if (doubts.length !== lxKindDoubts().length) { try { lxApkSet("kindDoubts", doubts); } catch (e) {} }
+      lxKindDoubtRender(anchor);
+      lxPersonAmbRender(anchor);
+      lxSagaCollRender();
+    } catch (e) { /* a tela de importar segue sem os balões */ }
+  }
+  window.__lxImport = { scan: lxImportScan, merge: lxNdMerge, ndState: lxNdState,
+    doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; },
+    reviewGroups: lxReviewGroups, refresh: lxRefreshApp };
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxImportObs = new MutationObserver(function () { lxImportScan(); });
+      lxImportObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { setInterval(function () { lxImportScan(); }, 1000); } catch (e) {}
+  try { lxImportScan(); } catch (e) {}
+
+  /* ---- Busca: título/capa abrem a prévia, Adicionar só adiciona (2026-12-09)
+     Daniel: clicar no título ou na capa tem que abrir a telinha da obra;
+     clicar em "Adicionar" não pode abrir a aba — já adiciona e dá o ok,
+     para adicionar várias de uma vez sem voltar uma por uma. Na original,
+     a capa e o "ver detalhes" já abrem a prévia, mas o título só alterna
+     nome original/local (ou é texto morto). O envoltório de addFromSearch
+     já resolve o tipo; aqui a camada: (1) o clique no título abre a prévia
+     (clica no botão "Ver detalhes" da linha); (2) o clique em Adicionar
+     arma a supressão: quando a telinha do item adicionado abrir, ela é
+     fechada sozinha — o aviso "você adicionou" e o "No catálogo" ficam.
+     Só vale para o Adicionar da lista de busca; na prévia, adicionar
+     continua abrindo o item (lá ele já está vendo a obra). Diagnóstico:
+     window.__lxSearch {arm, isArmed, closeDetail}. */
+  var LX_SUPPRESS_DETAIL_UNTIL = 0;
+  var LX_SUPPRESS_CLOSED = false;
+  function lxSearchIsCatalogDetail(btn) {
+    try {
+      var el = btn, guard = 0, txt = "";
+      while (el && guard < 6) { guard++; txt = String(el.textContent || ""); if (txt.indexOf("Adicionar ao catálogo") >= 0) return false; if (txt.indexOf("Assistir em breve") >= 0 || txt.indexOf("Adicionar a uma coleção") >= 0) return true; el = el.parentElement; }
+    } catch (e) {}
+    return false;
+  }
+  function lxCloseCatalogDetail() {
+    try {
+      if (!document.querySelectorAll) return false;
+      var btns = document.querySelectorAll('button[aria-label="Voltar"]');
+      for (var i = 0; i < btns.length; i++) {
+        if (lxSearchIsCatalogDetail(btns[i])) {
+          btns[i].click();
+          return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+  function lxSearchSuppressCheck() {
+    if (Date.now() > LX_SUPPRESS_DETAIL_UNTIL || LX_SUPPRESS_CLOSED) return;
+    if (lxCloseCatalogDetail()) LX_SUPPRESS_CLOSED = true;
+  }
+  try {
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("click", function (ev) {
+        try {
+          var t = ev.target;
+          if (!t || !t.closest) return;
+          var row = t.closest("li.tile-press");
+          if (!row) return;
+          var addBtn = t.closest('button[aria-label^="Adicionar "]');
+          if (addBtn) {
+            LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 20000;
+            LX_SUPPRESS_CLOSED = false;
+            return;
+          }
+          if (t.closest('button[aria-label^="Ver detalhes"]')) return;
+          if (t.closest('button[aria-label*="catálogo"]')) return;
+          var cover = row.querySelector ? row.querySelector('button[aria-label^="Ver detalhes"]') : null;
+          if (cover) { ev.preventDefault(); ev.stopPropagation(); cover.click(); }
+        } catch (e) { /* a linha segue como a original */ }
+      }, true);
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxSearchObs = new MutationObserver(function () { lxSearchSuppressCheck(); });
+      lxSearchObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { setInterval(function () { lxSearchSuppressCheck(); }, 400); } catch (e) {}
+  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 20000; LX_SUPPRESS_CLOSED = false; },
+    isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
+    closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail };
+
+  /* ---- Notificações de cima: 3,5–4 s com transição de ir e vir (2026-12-09)
+     Daniel: em vez de 6 segundos, 3,5 a 4 no máximo, com uma transiçãozinha
+     de vir e uma de ir embora — até quando ele clicar no xzinho. A original
+     some aos 6 s sem transição (o timer vive no efeito do app, fora do
+     alcance da camada). A camada: observa o aviso, dá a entrada suave, e
+     aos 3,75 s faz a saída suave e o esconde — o app continua com o timer
+     dele (6 s) e com a ação que o aviso faria ao sumir; só a parte visível
+     encurta. O xzinho intercepta o clique, anima a saída e só então deixa
+     o clique chegar ao app. Avisos de trabalho em andamento (barra de
+     progresso) e o do backup pronto não encurtam: eles esperam o trabalho
+     ou o toque do Daniel. Diagnóstico: window.__lxToast {durationMs, ...}. */
+  var LX_TOAST_MS = 3750;
+  var LX_TOAST_OUT_MS = 280;
+  var LX_TOAST_PASS = false;
+  var LX_TOAST_EL = null;
+  var LX_TOAST_TIMER = null;
+  function lxToastCss() {
+    try {
+      if (document.getElementById && document.getElementById("lx-toast-css")) return;
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.id = "lx-toast-css";
+      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:translateY(0)}}"
+        + ".lx-toast-anim{animation:lxToastIn .3s ease-out both}"
+        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) !important;transition:opacity .28s ease,transform .28s ease !important;pointer-events:none !important}";
+      document.head.appendChild(st);
+    } catch (e) {}
+  }
+  function lxToastFindBanner(fromEl) {
+    try {
+      var el = fromEl, guard = 0;
+      while (el && guard < 8) {
+        var cls = String(el.className || "");
+        if (cls.indexOf("view-enter") >= 0 && cls.indexOf("fixed") >= 0 && cls.indexOf("top-0") >= 0) return el;
+        el = el.parentElement; guard++;
+      }
+      if (document.querySelectorAll) {
+        var all = document.querySelectorAll("div");
+        for (var i = 0; i < all.length; i++) {
+          var c = String(all[i].className || "");
+          if (c.indexOf("view-enter") >= 0 && c.indexOf("fixed") >= 0 && c.indexOf("top-0") >= 0) return all[i];
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function lxToastShouldShorten(banner) {
+    try {
+      var txt = String(banner.textContent || "");
+      if (/backup/i.test(txt)) return false;
+      if (banner.querySelectorAll) {
+        var bars = banner.querySelectorAll('[role="progressbar"]');
+        if (bars && bars.length) return false;
+        var dots = banner.querySelectorAll(".animate-pulse");
+        if (dots && dots.length) return false;
+      }
+      if (banner.querySelector) {
+        var x = banner.querySelector('button[aria-label="Dispensar aviso"]') || banner.querySelector('button[aria-label="Dismiss notice"]');
+        if (!x) return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxToastHideVisual(banner) {
+    try {
+      if (!banner) return;
+      var cls = String(banner.className || "");
+      if (cls.indexOf("lx-toast-out") < 0) banner.className = cls + " lx-toast-out";
+      setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
+    } catch (e) {}
+  }
+  function lxToastScan() {
+    try {
+      lxToastCss();
+      var banner = lxToastFindBanner(null);
+      if (!banner || banner === LX_TOAST_EL) return;
+      if (LX_TOAST_TIMER) { clearTimeout(LX_TOAST_TIMER); LX_TOAST_TIMER = null; }
+      LX_TOAST_EL = banner;
+      var cls = String(banner.className || "");
+      if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
+      if (lxToastShouldShorten(banner)) {
+        LX_TOAST_TIMER = setTimeout(function () { lxToastHideVisual(banner); }, LX_TOAST_MS);
+      }
+    } catch (e) { /* o aviso segue com o tempo da original */ }
+  }
+  try {
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("click", function (ev) {
+        try {
+          if (LX_TOAST_PASS) return;
+          var t = ev.target;
+          if (!t || !t.closest) return;
+          var btn = t.closest('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
+          if (!btn) return;
+          var banner = lxToastFindBanner(btn);
+          if (!banner) return;
+          ev.preventDefault(); ev.stopPropagation();
+          lxToastHideVisual(banner);
+          setTimeout(function () {
+            LX_TOAST_PASS = true;
+            try { btn.click(); } catch (e) {}
+            setTimeout(function () { LX_TOAST_PASS = false; }, 100);
+          }, LX_TOAST_OUT_MS);
+        } catch (e) { /* o xzinho segue como a original */ }
+      }, true);
+    }
+  } catch (e) {}
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxToastObs = new MutationObserver(function () { lxToastScan(); });
+      lxToastObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { setInterval(function () { lxToastScan(); }, 700); } catch (e) {}
+  try { lxToastScan(); } catch (e) {}
+  window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
+    hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan };
+
+  /* ---- Aba Coleções: tipos, aprovação, restauro, edição e exibição (2026-12-09)
+     Daniel: a lista não é só filmografias — entram sagas, trilogias,
+     coletâneas e os tipos sugeridos (universo, estúdio, década, país, tema,
+     prêmio, adaptação, formato), com o nome certo de cada um. O sistema tem
+     que DETECTAR tudo isso, não só diretores/atores. As automáticas vêm com
+     um símbolozinho de aprovação (✓ fica, ✕ dispensa); o que for dispensado
+     ou apagado volta por um botãozinho no canto; e dá para apagar e EDITAR
+     as automáticas (tirar/colocar títulos), porque o algoritmo falha.
+     O filtro deixa marcar quais tipos ficam visíveis — padrão: Filmografias,
+     Sagas, Universos, Por tema e Por década; o resto fica escondido mas
+     continua se atualizando, e aparece quando marcado. "Todas" mostra tudo,
+     "Padrão" volta aos 5. Exibição: Lista (padrão), Pasta (quadradinho com
+     pôsteres pequenininhos) e Carrossel (cartões largos com imagem de fundo,
+     deslizando para o lado) — as três com P/M/G (Pôster/Quadrado/Texto) e
+     com transiçãozinha de abrir. Tudo no desenho do Lumière: preto cinema
+     #0E0E11, dourado #D4A94E, simples e minimalista. Diagnóstico:
+     window.__lxColl {types, view, suggestions, scan, compute}. */
+  var LX_COLL_TYPES = [
+    { id: "filmografia", label: "Filmografias" },
+    { id: "saga", label: "Sagas" },
+    { id: "universo", label: "Universos" },
+    { id: "tema", label: "Por tema" },
+    { id: "decada", label: "Por década" },
+    { id: "estudio", label: "Por estúdio" },
+    { id: "pais", label: "Por país" },
+    { id: "premio", label: "Por prêmio" },
+    { id: "adaptacao", label: "Por adaptação" },
+    { id: "formato", label: "Por formato" }
+  ];
+  var LX_COLL_DEFAULT_VISIBLE = { filmografia: true, saga: true, universo: true, tema: true, decada: true,
+    estudio: false, pais: false, premio: false, adaptacao: false, formato: false };
+  var LX_GENRE_PT = { Action: "Ação", Adventure: "Aventura", Animation: "Animação", Biography: "Biografia",
+    Children: "Infantil", Comedy: "Comédia", Crime: "Crime", Documentary: "Documentário", Drama: "Drama",
+    Family: "Família", Fantasy: "Fantasia", History: "História", Horror: "Terror", Music: "Música",
+    Musical: "Musical", Mystery: "Mistério", Romance: "Romance", "Science-Fiction": "Ficção científica",
+    "Sci-Fi": "Ficção científica", Short: "Curta-metragem", Sport: "Esporte", Thriller: "Suspense",
+    War: "Guerra", Western: "Faroeste", Anime: "Anime", News: "Notícias", Reality: "Reality", "Talk Show": "Talk show" };
+  var LX_COUNTRY_PT = { BR: "Brasil", US: "Estados Unidos", GB: "Reino Unido", FR: "França", DE: "Alemanha",
+    IT: "Itália", ES: "Espanha", IR: "Irã", JP: "Japão", KR: "Coreia do Sul", CN: "China", HK: "Hong Kong",
+    TW: "Taiwan", IN: "Índia", MX: "México", AR: "Argentina", CA: "Canadá", AU: "Austrália", RU: "Rússia",
+    SE: "Suécia", NO: "Noruega", DK: "Dinamarca", FI: "Finlândia", NL: "Países Baixos", BE: "Bélgica",
+    CH: "Suíça", AT: "Áustria", PT: "Portugal", PL: "Polônia", CZ: "Chéquia", HU: "Hungria", GR: "Grécia",
+    TR: "Turquia", IL: "Israel", EG: "Egito", ZA: "África do Sul", NG: "Nigéria", CO: "Colômbia",
+    CL: "Chile", PE: "Peru", VE: "Venezuela", UY: "Uruguai", NZ: "Nova Zelândia", IE: "Irlanda" };
+  function lxCollTypesState() {
+    var o = lxApkGet("collectionTypes");
+    var vis = {};
+    LX_COLL_TYPES.forEach(function (t) { vis[t.id] = LX_COLL_DEFAULT_VISIBLE[t.id]; });
+    if (isRecord(o) && isRecord(o.visible)) {
+      Object.keys(o.visible).forEach(function (k) { if (k in vis) vis[k] = !!o.visible[k]; });
+    }
+    return { visible: vis };
+  }
+  function lxCollTypesSave(st) { try { lxApkSet("collectionTypes", st); } catch (e) {} }
+  function lxCollViewState() {
+    var o = lxApkGet("collView");
+    var v = { layout: "lista", grid: "poster" };
+    if (isRecord(o)) {
+      if (o.layout === "pasta" || o.layout === "carrossel") v.layout = o.layout;
+      if (o.grid === "quadrado" || o.grid === "texto") v.grid = o.grid;
+    }
+    return v;
+  }
+  function lxCollViewSave(v) { try { lxApkSet("collView", v); } catch (e) {} }
+  function lxCollAutoState() {
+    var o = lxApkGet("autoCollState");
+    if (!isRecord(o)) return { approved: {}, disapproved: {}, deleted: [], materialized: {} };
+    return { approved: isRecord(o.approved) ? o.approved : {}, disapproved: isRecord(o.disapproved) ? o.disapproved : {},
+      deleted: Array.isArray(o.deleted) ? o.deleted : [], materialized: isRecord(o.materialized) ? o.materialized : {} };
+  }
+  function lxCollAutoSave(s) { try { lxApkSet("autoCollState", s); } catch (e) {} }
+  function lxCollKey(type, name) { return type + ":" + lxFold(name); }
+  function lxCollNetCache() { var o = lxApkGet("collNetCache"); return isRecord(o) ? o : {}; }
+  function lxCollNetSave(c) { try { lxApkSet("collNetCache", c); } catch (e) {} }
+  var LX_COLL_SUGGESTIONS = [];
+  var LX_COLL_SIG = null;
+  var LX_COLL_WORK = null;
+  var LX_COLL_CSS_DONE = false;
+  function lxCollCss() {
+    if (LX_COLL_CSS_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.textContent = "@keyframes lxCollOpen{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}"
+        + "@keyframes lxCollIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}"
+        + ".lx-coll-open{animation:lxCollOpen .32s ease-out both}"
+        + ".lx-coll-layout-anim{animation:lxCollIn .3s ease-out both}"
+        + ".lx-coll-ctrl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:2px 0 10px}"
+        + ".lx-coll-ctrl .lx-coll-lbl{font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-right:2px}"
+        + ".lx-coll-chip{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 12px;font-size:12.5px;font-weight:500;white-space:nowrap}"
+        + ".lx-coll-chip[aria-pressed=true]{background:#D4A94E;color:#171205;font-weight:700}"
+        + ".lx-coll-mini{border-radius:999px;background:var(--surface2);color:var(--dim);padding:6px 10px;font-size:12px;white-space:nowrap}"
+        + ".lx-autocoll-ctrl{display:flex;gap:4px;align-items:center;flex-shrink:0}"
+        + ".lx-autocoll-ctrl button{border-radius:999px;width:28px;height:28px;font-size:14px;line-height:1;color:var(--dim);background:var(--surface2)}"
+        + ".lx-autocoll-ctrl button.lx-ok{background:#D4A94E;color:#171205;font-weight:700}"
+        + ".lx-autocoll-ctrl button.lx-ok[aria-pressed=true]{box-shadow:inset 0 0 0 2px rgba(23,18,5,.35)}"
+        + ".lx-sugg-card{overflow:hidden;border-radius:16px;background:var(--surface);margin-bottom:8px}"
+        + ".lx-sugg-head{display:flex;align-items:center;gap:8px;padding:12px}"
+        + ".lx-sugg-name{flex:1;min-width:0;text-align:left}"
+        + ".lx-sugg-name b{display:block;font-family:var(--font-display,inherit);font-size:16px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-sugg-name span{font-size:12px;color:var(--dim)}"
+        + ".lx-sugg-titles{padding:0 12px 12px;font-size:13px;color:var(--text)}"
+        + ".lx-sugg-titles div{padding:5px 0;border-top:1px solid var(--border)}"
+        + ".lx-rm{position:absolute;top:4px;right:4px;z-index:2;width:22px;height:22px;border-radius:999px;background:rgba(14,14,17,.75);color:#F5F1E8;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center}"
+        + ".lx-coll-grid--quadrado img{aspect-ratio:1/1 !important;object-fit:cover !important}"
+        + ".lx-coll-grid--texto img{display:none !important}"
+        + ".lx-coll-grid--texto{display:block !important}"
+        + ".lx-coll-grid--texto>*{display:block !important;width:100% !important}"
+        + ".lx-layout-pasta .lx-coll-list{display:grid !important;grid-template-columns:repeat(3,1fr);gap:10px}"
+        + ".lx-layout-pasta .lx-coll-list>*{margin-bottom:0 !important}"
+        + ".lx-folder{position:relative;border-radius:14px;overflow:hidden;background:var(--surface2);aspect-ratio:1/1;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;padding:2px}"
+        + ".lx-folder img{width:100%;height:100%;object-fit:cover;border-radius:8px}"
+        + ".lx-folder .lx-fb{display:flex;align-items:center;justify-content:center;background:#1a1a1e;color:#D4A94E;font-size:20px;font-weight:700;border-radius:8px}"
+        + ".lx-layout-pasta .lx-coll-list .lx-coll-open-card{grid-column:1/-1}"
+        + ".lx-layout-carrossel .lx-coll-list{display:flex !important;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;padding-bottom:6px}"
+        + ".lx-layout-carrossel .lx-coll-list>*{flex:0 0 78%;scroll-snap-align:start;margin-bottom:0 !important}"
+        + ".lx-layout-carrossel .lx-coll-list .lx-coll-open-card{flex-basis:100%}"
+        + ".lx-car-bg{position:absolute;inset:0;background-size:cover;background-position:center}"
+        + ".lx-car-bg:after{content:\"\";position:absolute;inset:0;background:linear-gradient(180deg,rgba(14,14,17,.15),rgba(14,14,17,.82))}"
+        + ".lx-layout-carrossel .lx-coll-card{position:relative;min-height:170px}"
+        + ".lx-layout-carrossel .lx-coll-card .lx-coll-head{position:relative;z-index:1}"
+        + ".lx-layout-carrossel .lx-coll-card .collection-name{color:#F5F1E8 !important;text-shadow:0 2px 10px rgba(0,0,0,.8)}"
+        + ".lx-restore-btn{position:fixed;right:16px;bottom:88px;z-index:60;width:46px;height:46px;border-radius:999px;background:var(--surface);border:1px solid #D4A94E;color:#D4A94E;font-size:20px;line-height:1;box-shadow:0 8px 24px rgba(0,0,0,.45)}"
+        + "@media (prefers-reduced-motion:reduce){.lx-coll-open,.lx-coll-layout-anim{animation:none}}";
+      document.head.appendChild(st);
+      LX_COLL_CSS_DONE = true;
+    } catch (e) {}
+  }
+  function lxCollCardOf(toggle) {
+    var el = toggle, guard = 0;
+    while (el && guard < 6) {
+      var cls = String(el.className || "");
+      if (cls.indexOf("rounded-2xl") >= 0 && cls.indexOf("overflow-hidden") >= 0) return el;
+      el = el.parentElement; guard++;
+    }
+    return toggle ? toggle.parentElement : null;
+  }
+  function lxCollToggleName(toggle) {
+    var nm = toggle.querySelector ? toggle.querySelector(".collection-name") : null;
+    return nm ? String(nm.textContent || "").trim() : "";
+  }
+  function lxCollToggleSub(toggle) {
+    try {
+      var spans = toggle.querySelectorAll ? toggle.querySelectorAll("span") : [];
+      for (var i = 0; i < spans.length; i++) {
+        var t = String(spans[i].textContent || "");
+        if (t.indexOf("título") >= 0) return spans[i];
+      }
+    } catch (e) {}
+    return null;
+  }
+  function lxCollIsAuto(toggle) {
+    var sub = lxCollToggleSub(toggle);
+    return !!sub && String(sub.textContent || "").indexOf("criada automaticamente") >= 0;
+  }
+  function lxCollAutoItemIds(name) {
+    try {
+      var cc = computeCollections();
+      var all = cc.collections || [];
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].auto && lxFold(all[i].name) === lxFold(name)) return all[i].itemIds || [];
+      }
+    } catch (e) {}
+    return [];
+  }
+  function lxCollStoredByName(name) {
+    try {
+      var d = loadDb();
+      var list = (d.collections || []).filter(function (c) { return lxFold(c.name) === lxFold(name); });
+      if (!list.length) return null;
+      var c = list[0];
+      var ids = (d.links || []).filter(function (l) { return l.collectionId === c.id; }).map(function (l) { return l.itemId; });
+      return { coll: c, itemIds: ids };
+    } catch (e) { return null; }
+  }
+  function lxCollMaterialize(type, name, kind, itemIds) {
+    try {
+      var ex = lxCollStoredByName(name);
+      if (ex) return ex.coll.id;
+      var res = ACTIONS.createCollection({ name: name, kind: kind, itemIds: itemIds || [] });
+      var st = lxCollAutoState();
+      st.materialized[lxCollKey(type, name)] = res && res.id;
+      lxCollAutoSave(st);
+      return res && res.id;
+    } catch (e) { return null; }
+  }
+  function lxCollPosterOf(itemId) {
+    try {
+      var it = findItem(itemId);
+      return it ? (it.posterUrl || it.backdropUrl || null) : null;
+    } catch (e) { return null; }
+  }
+  function lxCollFolderHtml(itemIds) {
+    var cells = "";
+    var shown = (itemIds || []).slice(0, 4);
+    for (var i = 0; i < 4; i++) {
+      var id = shown[i];
+      var url = id ? lxCollPosterOf(id) : null;
+      var title = "";
+      if (id) { try { var it = findItem(id); title = it ? it.title : ""; } catch (e) {} }
+      if (url) cells += "<img src=\"" + String(url).replace(/"/g, "") + "\" alt=\"\" loading=\"lazy\">";
+      else cells += "<span class=\"lx-fb\">" + (title ? String(title).trim().charAt(0).toUpperCase() : "·") + "</span>";
+    }
+    return cells;
+  }
+  function lxCollSuggestionsLocal() {
+    var out = [];
+    try {
+      var d = loadDb();
+      var items = d.items || [];
+      function group(keyFn, type, nameFn, subFn) {
+        var map = {}, order = [];
+        items.forEach(function (it) {
+          var keys = keyFn(it) || [];
+          keys.forEach(function (k) {
+            if (!k) return;
+            if (!map[k]) { map[k] = []; order.push(k); }
+            if (map[k].indexOf(it.id) < 0) map[k].push(it.id);
+          });
+        });
+        order.forEach(function (k) {
+          if (map[k].length >= 3) out.push({ type: type, name: nameFn(k), sub: subFn(k), kind: "saga", itemIds: map[k].slice() });
+        });
+      }
+      group(function (it) { return (it.genres || []).map(function (g) { return LX_GENRE_PT[g] || null; }); },
+        "tema", function (k) { return k; }, function () { return "Tema"; });
+      group(function (it) { return it.year ? [Math.floor(it.year / 10) * 10] : []; },
+        "decada", function (k) { return "Década de " + k; }, function () { return "Década"; });
+      group(function (it) { return (it.countries || []).map(function (c) { return LX_COUNTRY_PT[c] || c; }); },
+        "pais", function (k) { return k; }, function () { return "País"; });
+      group(function (it) {
+        var r = [];
+        if (it.runtimeMin && it.runtimeMin <= 40) r.push("curtas");
+        if ((it.genres || []).some(function (g) { return String(g).toLowerCase() === "animation" || String(g).toLowerCase() === "anime"; })) r.push("animacao");
+        return r;
+      }, "formato", function (k) { return k === "curtas" ? "Curtas-metragens" : "Animação"; },
+        function () { return "Formato"; });
+    } catch (e) {}
+    return out;
+  }
+  function lxCollMergeSuggestions(local, net) {
+    var all = local.concat(net || []);
+    var seen = {};
+    var storedNames = {};
+    try { (loadDb().collections || []).forEach(function (c) { storedNames[lxFold(c.name)] = true; }); } catch (e) {}
+    var st = lxCollAutoState();
+    var out = [];
+    all.forEach(function (s) {
+      var key = lxCollKey(s.type, s.name);
+      if (seen[key] || storedNames[lxFold(s.name)] || st.disapproved[key]) return;
+      seen[key] = true;
+      out.push(s);
+    });
+    out.sort(function (a, b) { return (b.itemIds.length - a.itemIds.length); });
+    return out.slice(0, 40);
+  }
+  var LX_COLL_TICK_PENDING = false;
+  function lxCollScheduleTick(delay) {
+    if (LX_COLL_TICK_PENDING) return;
+    LX_COLL_TICK_PENDING = true;
+    setTimeout(function () { LX_COLL_TICK_PENDING = false; lxCollNetTick(); }, delay);
+  }
+  function lxCollNetTick() {
+    try {
+      if (!LX_COLL_WORK) {
+        var d = loadDb();
+        var ids = [];
+        (d.items || []).forEach(function (it) { if (it.imdbId && ids.indexOf(it.imdbId) < 0) ids.push(it.imdbId); });
+        LX_COLL_WORK = { ids: ids, idx: 0, omdbDone: 0, phase: "series" };
+      }
+      var work = LX_COLL_WORK;
+      var cache = lxCollNetCache();
+      var now = Date.now();
+      var TTL = 30 * 24 * 60 * 60 * 1000;
+      function fresh(rec) { return rec && (now - (rec.at || 0) < TTL); }
+      if (work.phase === "series" || work.phase === "adapt") {
+        var batch = [];
+        while (work.idx < work.ids.length && batch.length < 10) {
+          var id = work.ids[work.idx++];
+          var rec = cache[id];
+          if (work.phase === "series" ? !(rec && fresh(rec) && ("seriesQid" in rec)) : !(rec && fresh(rec) && ("adapt" in rec))) batch.push(id);
+        }
+        if (!batch.length) {
+          work.phase = work.phase === "series" ? "adapt" : "omdb";
+          work.idx = 0;
+          if (work.phase === "omdb") return lxCollNetTick();
+          lxCollScheduleTick(300);
+          return;
+        }
+        var values = batch.map(function (x) { return "\"" + x + "\""; }).join(" ");
+        var sparql = work.phase === "series"
+          ? "SELECT ?imdb ?item ?series ?seriesLabel WHERE { VALUES ?imdb { " + values + " } ?item wdt:P345 ?imdb. OPTIONAL { ?item wdt:P179 ?series. ?series rdfs:label ?seriesLabel. FILTER(LANG(?seriesLabel) IN (\"pt-br\", \"pt\", \"en\")) } }"
+          : "SELECT ?imdb ?sourceType WHERE { VALUES ?imdb { " + values + " } ?item wdt:P345 ?imdb. ?item wdt:P144 ?source. ?source wdt:P31 ?sourceType. }";
+        fetchJsonRetry("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(sparql), 9000, 2)
+          .then(function (res) {
+            var bindings = isRecord(res) && isRecord(res["results"]) && Array.isArray(res["results"]["bindings"]) ? res["results"]["bindings"] : [];
+            var byId = {};
+            bindings.forEach(function (b) {
+              var imdb = isRecord(b["imdb"]) ? b["imdb"]["value"] : null;
+              if (!imdb) return;
+              if (!byId[imdb]) byId[imdb] = { seriesQid: null, seriesLabel: null, adapt: null };
+              if (work.phase === "series") {
+                var sq = isRecord(b["series"]) ? /Q\d+/.exec(b["series"]["value"]) : null;
+                var sl = isRecord(b["seriesLabel"]) ? b["seriesLabel"]["value"] : null;
+                if (sq) { byId[imdb].seriesQid = sq[0]; if (sl && !byId[imdb].seriesLabel) byId[imdb].seriesLabel = sl; }
+              } else {
+                var st = isRecord(b["sourceType"]) ? /Q\d+/.exec(b["sourceType"]["value"]) : null;
+                if (st) {
+                  var q = st[0];
+                  var a = null;
+                  if (["Q571", "Q8261", "Q2085381", "Q7725634"].indexOf(q) >= 0) a = "livros";
+                  else if (["Q1004", "Q8274", "Q245878"].indexOf(q) >= 0) a = "quadrinhos";
+                  else if (["Q7889", "Q7397"].indexOf(q) >= 0) a = "jogos";
+                  else if (["Q11424", "Q24869"].indexOf(q) >= 0) a = "remakes";
+                  if (a) byId[imdb].adapt = a;
+                }
+              }
+            });
+            var c2 = lxCollNetCache();
+            batch.forEach(function (id) {
+              var r = c2[id] || { at: now };
+              var got = byId[id];
+              if (work.phase === "series") { r.seriesQid = got ? got.seriesQid : null; r.seriesLabel = got ? got.seriesLabel : null; }
+              else { r.adapt = got ? got.adapt : null; }
+              r.at = now; c2[id] = r;
+            });
+            lxCollNetSave(c2);
+            lxCollBuildNetSuggestions();
+            lxCollScheduleTick(600);
+          }).catch(function () { lxCollScheduleTick(2000); });
+        return;
+      }
+      if (work.phase === "omdb") {
+        if (work.omdbDone >= 10) return;
+        var next = null;
+        while (work.idx < work.ids.length) {
+          var id2 = work.ids[work.idx++];
+          var rec2 = cache[id2];
+          if (!(rec2 && fresh(rec2) && ("studio" in rec2))) { next = id2; break; }
+        }
+        if (!next) return;
+        work.omdbDone++;
+        fetchJsonRetry("https://www.omdbapi.com/?i=" + encodeURIComponent(next) + "&plot=short&apikey=" + OMDB_KEY, 9000, 2)
+          .then(function (raw) {
+            var c2 = lxCollNetCache();
+            var r = c2[next] || { at: now };
+            var prod = isRecord(raw) ? String(raw["Production"] || "") : "";
+            r.studio = prod ? prod.split(",")[0].trim() || null : null;
+            var aw = isRecord(raw) ? String(raw["Awards"] || "") : "";
+            var prize = null;
+            if (/Won \d+ Oscars?/i.test(aw)) prize = "Vencedores do Oscar";
+            else if (/Nominated for \d+ Oscars?/i.test(aw)) prize = "Indicados ao Oscar";
+            else if (/Won \d+ Golden Globes?/i.test(aw)) prize = "Vencedores do Globo de Ouro";
+            else if (/Won \d+ BAFTAs?/i.test(aw)) prize = "Vencedores do BAFTA";
+            r.prize = prize;
+            r.at = now; c2[next] = r;
+            lxCollNetSave(c2);
+            lxCollBuildNetSuggestions();
+            lxCollScheduleTick(500);
+          }).catch(function () { lxCollScheduleTick(2000); });
+      }
+    } catch (e) {}
+  }
+  function lxCollBuildNetSuggestions() {
+    try {
+      var d = loadDb();
+      var items = d.items || [];
+      var cache = lxCollNetCache();
+      var net = [];
+      var seriesGroups = {};
+      var adaptGroups = {};
+      var studioGroups = {};
+      var prizeGroups = {};
+      items.forEach(function (it) {
+        var rec = it.imdbId ? cache[it.imdbId] : null;
+        if (!rec) return;
+        if (rec.seriesQid && rec.seriesLabel) {
+          if (!seriesGroups[rec.seriesQid]) seriesGroups[rec.seriesQid] = { label: rec.seriesLabel, itemIds: [], repQid: null };
+          if (seriesGroups[rec.seriesQid].itemIds.indexOf(it.id) < 0) seriesGroups[rec.seriesQid].itemIds.push(it.id);
+        }
+        if (rec.adapt) {
+          if (!adaptGroups[rec.adapt]) adaptGroups[rec.adapt] = [];
+          if (adaptGroups[rec.adapt].indexOf(it.id) < 0) adaptGroups[rec.adapt].push(it.id);
+        }
+        if (rec.studio) {
+          if (!studioGroups[rec.studio]) studioGroups[rec.studio] = [];
+          if (studioGroups[rec.studio].indexOf(it.id) < 0) studioGroups[rec.studio].push(it.id);
+        }
+        if (rec.prize) {
+          if (!prizeGroups[rec.prize]) prizeGroups[rec.prize] = [];
+          if (prizeGroups[rec.prize].indexOf(it.id) < 0) prizeGroups[rec.prize].push(it.id);
+        }
+      });
+      Object.keys(seriesGroups).forEach(function (qid) {
+        var g = seriesGroups[qid];
+        if (g.itemIds.length >= 2) {
+          net.push({ type: "universo", name: g.label, sub: "Universo", kind: "saga", itemIds: g.itemIds.slice(), parts: null });
+        }
+      });
+      var adaptNames = { livros: "Adaptações de livros", quadrinhos: "Adaptações de quadrinhos", jogos: "Adaptações de jogos", remakes: "Remakes" };
+      Object.keys(adaptGroups).forEach(function (a) {
+        if (adaptGroups[a].length >= 3) net.push({ type: "adaptacao", name: adaptNames[a] || a, sub: "Adaptação", kind: "saga", itemIds: adaptGroups[a].slice() });
+      });
+      Object.keys(studioGroups).forEach(function (s) {
+        if (studioGroups[s].length >= 3) net.push({ type: "estudio", name: s, sub: "Estúdio", kind: "saga", itemIds: studioGroups[s].slice() });
+      });
+      Object.keys(prizeGroups).forEach(function (p) {
+        if (prizeGroups[p].length >= 3) net.push({ type: "premio", name: p, sub: "Prêmio", kind: "saga", itemIds: prizeGroups[p].slice() });
+      });
+      LX_COLL_SUGGESTIONS = lxCollMergeSuggestions(lxCollSuggestionsLocal(), net);
+    } catch (e) {}
+  }
+  function lxCollRestoreList() {
+    var st = lxCollAutoState();
+    var list = [];
+    Object.keys(st.disapproved).forEach(function (k) {
+      var r = st.disapproved[k];
+      list.push({ key: k, kind: "disapproved", name: r.name, type: r.type, itemIds: r.itemIds || [] });
+    });
+    (st.deleted || []).forEach(function (r, i) {
+      list.push({ key: "deleted:" + i, kind: "deleted", name: r.name, type: "colecao", itemIds: r.itemIds || [], collKind: r.kind });
+    });
+    try {
+      var d = loadDb();
+      (d.dismissed || []).forEach(function (k) {
+        var m = /^(director|writer|actor):(.+)$/.exec(String(k));
+        if (m) list.push({ key: "prompt:" + k, kind: "prompt", name: m[2], type: "filmografia", dismissKey: k });
+      });
+    } catch (e) {}
+    return list;
+  }
+  function lxCollScan() {
+    try {
+      lxCollCss();
+      var section = document.querySelector ? document.querySelector('section[aria-label="Coleções"]') : null;
+      var restoreBtn = document.querySelector ? document.querySelector(".lx-restore-btn") : null;
+      if (!section) { if (restoreBtn) restoreBtn.style.display = "none"; return; }
+      var view = lxCollViewState();
+      var types = lxCollTypesState();
+      section.classList ? null : null;
+      var cls = String(section.className || "");
+      ["lx-layout-lista", "lx-layout-pasta", "lx-layout-carrossel"].forEach(function (c) { cls = cls.replace(c, ""); });
+      ["lx-grid-poster", "lx-grid-quadrado", "lx-grid-texto"].forEach(function (c) { cls = cls.replace(c, ""); });
+      section.className = (cls + " lx-layout-" + view.layout + " lx-grid-" + view.grid).replace(/\s+/g, " ").trim();
+      var head = section.querySelector ? section.querySelector(".lx-coll-ctrls") : null;
+      if (!head) {
+        head = lxEl("div", "lx-coll-ctrls");
+        var vrow = lxEl("div", "lx-coll-ctrl");
+        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Exibição"));
+        [["lista", "Lista"], ["pasta", "Pasta"], ["carrossel", "Carrossel"]].forEach(function (pair) {
+          var b = lxEl("button", "lx-coll-chip", pair[1]);
+          b.type = "button"; b.setAttribute("aria-pressed", view.layout === pair[0] ? "true" : "false");
+          b.setAttribute("data-layout", pair[0]);
+          b.addEventListener("click", function () {
+            var v = lxCollViewState(); v.layout = pair[0]; lxCollViewSave(v);
+            head.classList ? null : null; lxCollScan();
+          });
+          vrow.appendChild(b);
+        });
+        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Capas"));
+        [["poster", "Pôster"], ["quadrado", "Quadrado"], ["texto", "Texto"]].forEach(function (pair) {
+          var b2 = lxEl("button", "lx-coll-chip", pair[1]);
+          b2.type = "button"; b2.setAttribute("aria-pressed", view.grid === pair[0] ? "true" : "false");
+          b2.setAttribute("data-grid", pair[0]);
+          b2.addEventListener("click", function () {
+            var v = lxCollViewState(); v.grid = pair[0]; lxCollViewSave(v); lxCollScan();
+          });
+          vrow.appendChild(b2);
+        });
+        head.appendChild(vrow);
+        var trow = lxEl("div", "lx-coll-ctrl");
+        trow.appendChild(lxEl("span", "lx-coll-lbl", "Tipos"));
+        LX_COLL_TYPES.forEach(function (t) {
+          var c = lxEl("button", "lx-coll-chip", t.label);
+          c.type = "button"; c.setAttribute("aria-pressed", types.visible[t.id] ? "true" : "false");
+          c.setAttribute("data-type", t.id);
+          c.addEventListener("click", function () {
+            var s = lxCollTypesState(); s.visible[t.id] = !s.visible[t.id]; lxCollTypesSave(s); lxCollScan();
+          });
+          trow.appendChild(c);
+        });
+        var all = lxEl("button", "lx-coll-mini", "Todas");
+        all.type = "button";
+        all.addEventListener("click", function () {
+          var s = lxCollTypesState();
+          LX_COLL_TYPES.forEach(function (t) { s.visible[t.id] = true; });
+          lxCollTypesSave(s); lxCollScan();
+        });
+        var def = lxEl("button", "lx-coll-mini", "Padrão");
+        def.type = "button";
+        def.addEventListener("click", function () {
+          lxCollTypesSave({ visible: Object.assign({}, LX_COLL_DEFAULT_VISIBLE) }); lxCollScan();
+        });
+        trow.appendChild(all); trow.appendChild(def);
+        head.appendChild(trow);
+        if (section.firstChild) section.insertBefore(head, section.firstChild);
+        else section.appendChild(head);
+      } else {
+        var chips = head.querySelectorAll ? head.querySelectorAll(".lx-coll-chip") : [];
+        for (var ci = 0; ci < chips.length; ci++) {
+          var ch = chips[ci];
+          var lay = ch.getAttribute ? ch.getAttribute("data-layout") : null;
+          var gr = ch.getAttribute ? ch.getAttribute("data-grid") : null;
+          var ty = ch.getAttribute ? ch.getAttribute("data-type") : null;
+          if (lay) ch.setAttribute("aria-pressed", view.layout === lay ? "true" : "false");
+          else if (gr) ch.setAttribute("aria-pressed", view.grid === gr ? "true" : "false");
+          else if (ty) ch.setAttribute("aria-pressed", types.visible[ty] ? "true" : "false");
+        }
+      }
+      var h2s = section.querySelectorAll ? section.querySelectorAll("h2") : [];
+      for (var hi = 0; hi < h2s.length; hi++) {
+        var h = h2s[hi];
+        var ht = String(h.textContent || "").trim();
+        var vis = null, typeId = null;
+        if (ht === "Filmografias") { vis = types.visible.filmografia; typeId = "filmografia"; }
+        else if (ht === "Minhas coleções") { vis = types.visible.saga; typeId = "saga"; }
+        if (vis === null) continue;
+        h.style.display = vis ? "" : "none";
+        var sib = h.nextElementSibling;
+        var guard = 0;
+        while (sib && guard < 4) {
+          guard++;
+          var tag = sib.tagName || "";
+          if (tag === "H2") break;
+          if (sib.className && String(sib.className).indexOf("lx-") === 0) break;
+          if (typeId === "saga" && tag === "FORM") { sib.style.display = vis ? "" : "none"; break; }
+          sib.style.display = vis ? "" : "none";
+          sib = sib.nextElementSibling;
+        }
+      }
+      var lists = section.querySelectorAll ? section.querySelectorAll("div.mb-5.space-y-2, div.mb-3.space-y-2") : [];
+      for (var li2 = 0; li2 < lists.length; li2++) {
+        var lcls = String(lists[li2].className || "");
+        if (lcls.indexOf("lx-coll-list") < 0) lists[li2].className = lcls + " lx-coll-list";
+      }
+      var toggles = section.querySelectorAll ? section.querySelectorAll(".collection-toggle") : [];
+      var st = lxCollAutoState();
+      for (var ti = 0; ti < toggles.length; ti++) {
+        var tg = toggles[ti];
+        var card = lxCollCardOf(tg);
+        if (!card) continue;
+        var name = lxCollToggleName(tg);
+        var auto = lxCollIsAuto(tg);
+        var key = lxCollKey(auto ? "filmografia" : "colecao", name);
+        if (auto && st.disapproved[key]) { card.style.display = "none"; continue; }
+        card.style.display = "";
+        if (String(card.className || "").indexOf("lx-coll-card") < 0) card.className = String(card.className || "") + " lx-coll-card";
+        var expanded = tg.getAttribute ? tg.getAttribute("aria-expanded") === "true" : false;
+        var ccls = String(card.className || "");
+        if (expanded && ccls.indexOf("lx-coll-open-card") < 0) card.className = ccls + " lx-coll-open-card";
+        if (!expanded) card.className = String(card.className || "").replace("lx-coll-open-card", "").replace(/\s+/g, " ").trim();
+        var header = tg.parentElement;
+        if (auto && header && !header.querySelector(".lx-autocoll-ctrl")) {
+          var ctrl = lxEl("div", "lx-autocoll-ctrl");
+          var okB = lxEl("button", "lx-ok", "✓");
+          okB.type = "button"; okB.setAttribute("aria-label", "Manter a coleção " + name);
+          okB.setAttribute("aria-pressed", st.approved[key] ? "true" : "false");
+          okB.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2); lxCollScan();
+          });
+          var noB = lxEl("button", null, "✕");
+          noB.type = "button"; noB.setAttribute("aria-label", "Dispensar a coleção " + name);
+          noB.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var s2 = lxCollAutoState();
+            s2.disapproved[key] = { type: "filmografia", name: name, kind: "filmography", itemIds: lxCollAutoItemIds(name), at: Date.now() };
+            delete s2.approved[key];
+            lxCollAutoSave(s2); lxCollScan();
+          });
+          var edB = lxEl("button", null, "✎");
+          edB.type = "button"; edB.setAttribute("aria-label", "Editar a coleção " + name);
+          edB.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
+            lxRefreshApp();
+            setTimeout(function () { lxCollScan(); }, 800);
+          });
+          ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);
+          header.appendChild(ctrl);
+        }
+        if (expanded) {
+          var expDiv = null;
+          var kids = card.children || [];
+          for (var ki = 0; ki < kids.length; ki++) {
+            if (String(kids[ki].className || "").indexOf("view-enter") >= 0) { expDiv = kids[ki]; break; }
+          }
+          if (expDiv) {
+            if (String(expDiv.className || "").indexOf("lx-coll-open") < 0) expDiv.className = String(expDiv.className || "") + " lx-coll-open";
+            var grid = expDiv.querySelector ? expDiv.querySelector("div.grid") : null;
+            if (grid) {
+              var gcls = String(grid.className || "").replace(/lx-coll-grid--\w+/g, "").trim();
+              grid.className = gcls + " lx-coll-grid--" + view.grid;
+              var cells = grid.querySelectorAll ? grid.querySelectorAll("button") : [];
+              var collRef = auto ? null : lxCollStoredByName(name);
+              var ids = auto ? lxCollAutoItemIds(name) : (collRef ? collRef.itemIds : []);
+              for (var ci2 = 0; ci2 < cells.length; ci2++) {
+                var cell = cells[ci2];
+                if (cell.querySelector && cell.querySelector(".lx-rm")) continue;
+                var rm = lxEl("span", "lx-rm", "×");
+                rm.setAttribute("role", "button");
+                rm.setAttribute("aria-label", "Tirar este título da coleção");
+                (function (cellEl) {
+                  rm.addEventListener("click", function (ev) {
+                    ev.stopPropagation(); ev.preventDefault();
+                    var title = String(cellEl.textContent || "").replace(/×/g, "").trim();
+                    var it = lxFindItemByTitle(title);
+                    if (!it) return;
+                    if (auto) {
+                      var rest = ids.filter(function (x) { return x !== it.id; });
+                      lxCollMaterialize("filmografia", name, "filmography", rest);
+                    } else if (collRef) {
+                      var rest2 = collRef.itemIds.filter(function (x) { return x !== it.id; });
+                      ACTIONS.setCollectionItems({ collectionId: collRef.coll.id, itemIds: rest2 });
+                    }
+                    lxRefreshApp();
+                    setTimeout(function () { lxCollScan(); }, 800);
+                  });
+                })(cell);
+                try {
+                  var cs = String(cell.className || "");
+                  if (cs.indexOf("relative") < 0) cell.className = cs + " relative";
+                  cell.appendChild(rm);
+                } catch (e) {}
+              }
+            }
+          }
+        }
+        if (view.layout === "pasta" || view.layout === "carrossel") {
+          var ids2 = auto ? lxCollAutoItemIds(name) : (function () { var r = lxCollStoredByName(name); return r ? r.itemIds : []; })();
+          var headRow = tg.parentElement;
+          if (view.layout === "pasta" && headRow && !card.querySelector(".lx-folder")) {
+            var folder = lxEl("div", "lx-folder");
+            folder.innerHTML = lxCollFolderHtml(ids2);
+            folder.addEventListener("click", function () { try { tg.click(); } catch (e) {} });
+            card.insertBefore(folder, card.firstChild);
+          }
+          if (view.layout === "carrossel" && !card.querySelector(".lx-car-bg")) {
+            var bgUrl = ids2.length ? lxCollPosterOf(ids2[0]) : null;
+            var bg = lxEl("div", "lx-car-bg");
+            if (bgUrl) bg.style.backgroundImage = "url(\"" + String(bgUrl).replace(/"/g, "") + "\")";
+            else bg.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)";
+            card.insertBefore(bg, card.firstChild);
+          }
+          if (view.layout === "lista") {
+            var f = card.querySelector ? card.querySelector(".lx-folder") : null;
+            if (f && f.parentElement) f.parentElement.removeChild(f);
+            var b2 = card.querySelector ? card.querySelector(".lx-car-bg") : null;
+            if (b2 && b2.parentElement) b2.parentElement.removeChild(b2);
+          }
+        }
+      }
+      var sugg = LX_COLL_SUGGESTIONS;
+      LX_COLL_TYPES.forEach(function (t) {
+        if (t.id === "filmografia" || t.id === "saga") return;
+        var list = sugg.filter(function (s) { return s.type === t.id; });
+        var sec = section.querySelector ? section.querySelector('.lx-coll-type[data-type="' + t.id + '"]') : null;
+        if (!types.visible[t.id] || !list.length) { if (sec) sec.style.display = "none"; return; }
+        if (!sec) {
+          sec = lxEl("div", "lx-coll-type lx-coll-layout-anim");
+          sec.setAttribute("data-type", t.id);
+          section.appendChild(sec);
+        }
+        sec.style.display = "";
+        var sig = list.map(function (s) { return s.name + ":" + s.itemIds.length; }).join("|");
+        if (sec.getAttribute("data-sig") === sig) return;
+        sec.setAttribute("data-sig", sig);
+        while (sec.firstChild) sec.removeChild(sec.firstChild);
+        sec.appendChild(lxEl("h2", "font-display mb-2 text-lg text-[var(--text)]", t.label));
+        list.forEach(function (s) {
+          var card2 = lxEl("div", "lx-sugg-card lx-coll-card");
+          var head2 = lxEl("div", "lx-sugg-head");
+          var nm = lxEl("button", "lx-sugg-name");
+          nm.type = "button";
+          nm.innerHTML = "<b></b><span></span>";
+          var bEl = nm.querySelector ? nm.querySelector("b") : null;
+          var sEl = nm.querySelector ? nm.querySelector("span") : null;
+          if (bEl) bEl.textContent = s.name;
+          if (sEl) sEl.textContent = s.itemIds.length + " títulos · sugerido automaticamente · " + (s.sub || t.label);
+          nm.addEventListener("click", function () {
+            var tl = card2.querySelector ? card2.querySelector(".lx-sugg-titles") : null;
+            if (tl) tl.style.display = tl.style.display === "none" ? "" : "none";
+          });
+          head2.appendChild(nm);
+          var ok2 = lxEl("button", "lx-coll-chip", "✓ Manter");
+          ok2.type = "button";
+          ok2.addEventListener("click", function () {
+            lxCollMaterialize(s.type, s.name, s.kind || "saga", s.itemIds);
+            lxRefreshApp();
+            setTimeout(function () { lxCollBuildNetSuggestions(); lxCollScan(); }, 800);
+          });
+          var no2 = lxEl("button", "lx-coll-chip", "✕");
+          no2.type = "button";
+          no2.addEventListener("click", function () {
+            var st2 = lxCollAutoState();
+            st2.disapproved[lxCollKey(s.type, s.name)] = { type: s.type, name: s.name, kind: s.kind || "saga", itemIds: s.itemIds, at: Date.now() };
+            lxCollAutoSave(st2);
+            lxCollBuildNetSuggestions(); lxCollScan();
+          });
+          head2.appendChild(ok2); head2.appendChild(no2);
+          card2.appendChild(head2);
+          var titles = lxEl("div", "lx-sugg-titles");
+          titles.style.display = "none";
+          s.itemIds.forEach(function (id) {
+            var it = null;
+            try { it = findItem(id); } catch (e) {}
+            if (!it) return;
+            titles.appendChild(lxEl("div", null, it.title + (it.year ? " (" + it.year + ")" : "")));
+          });
+          card2.appendChild(titles);
+          sec.appendChild(card2);
+        });
+      });
+      var rlist = lxCollRestoreList();
+      if (!restoreBtn) {
+        restoreBtn = lxEl("button", "lx-restore-btn", "↺");
+        restoreBtn.type = "button";
+        restoreBtn.setAttribute("aria-label", "Restaurar coleções dispensadas ou apagadas");
+        restoreBtn.addEventListener("click", function () { lxCollRestorePanel(); });
+        document.body.appendChild(restoreBtn);
+      }
+      restoreBtn.style.display = rlist.length ? "" : "none";
+      var collSig = "";
+      try { var dbItems = loadDb().items || []; collSig = dbItems.length + ":" + dbItems.reduce(function (m, it) { return Math.max(m, it.id || 0); }, 0); } catch (e) {}
+      if (collSig !== LX_COLL_SIG) { LX_COLL_SIG = collSig; lxCollBuildNetSuggestions(); }
+      lxCollScheduleTick(1200);
+    } catch (e) { /* a aba Coleções segue como a original */ }
+  }
+  function lxCollRestorePanel() {
+    try {
+      var old = document.querySelector ? document.querySelector(".lx-restore-panel") : null;
+      if (old) { if (old.parentElement) old.parentElement.removeChild(old); return; }
+      var list = lxCollRestoreList();
+      var overlay = lxEl("div", "lx-restore-panel");
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-label", "Coleções dispensadas e apagadas");
+      overlay.innerHTML = "<div style=\"position:fixed;inset:0;z-index:9999;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55);padding:16px\">"
+        + "<div style=\"width:100%;max-width:420px;border-radius:20px;border:1px solid var(--border);background:var(--surface);padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.4)\">"
+        + "<p style=\"margin:0 0 4px;font-family:var(--font-display,inherit);font-size:18px;color:var(--text)\">Coleções guardadas</p>"
+        + "<p style=\"margin:0 0 12px;font-size:13px;color:var(--dim)\">As que foram dispensadas, apagadas ou recusadas — toque em Restaurar para trazer de volta.</p>"
+        + "<div class=\"lx-restore-list\"></div>"
+        + "<button type=\"button\" data-act=\"close\" style=\"width:100%;margin-top:14px;border-radius:999px;background:var(--surface2);padding:11px;font-size:14px;color:var(--text)\">Fechar</button>"
+        + "</div></div>";
+      var listEl = overlay.querySelector ? overlay.querySelector(".lx-restore-list") : null;
+      if (!list.length && listEl) {
+        listEl.appendChild(lxEl("p", null, "Nada por aqui — nenhuma coleção dispensada ou apagada."));
+      }
+      list.forEach(function (r) {
+        var row = lxEl("div", "lx-balloon-row");
+        row.appendChild(lxEl("span", null, r.name + " · " + (r.type === "filmografia" ? "Filmografia" : r.type === "colecao" ? "Coleção" : r.type === "prompt" ? "Filmografia (2 títulos)" : r.type)));
+        var b = lxEl("button", "lx-gold-btn", "Restaurar");
+        b.type = "button";
+        b.addEventListener("click", function () {
+          b.disabled = true; b.textContent = "Restaurando…";
+          try {
+            var st2 = lxCollAutoState();
+            if (r.kind === "disapproved") { delete st2.disapproved[r.key]; lxCollAutoSave(st2); }
+            else if (r.kind === "deleted") {
+              st2.deleted = st2.deleted.filter(function (x) { return x !== st2.deleted[Number(r.key.split(":")[1])]; });
+              lxCollAutoSave(st2);
+              ACTIONS.createCollection({ name: r.name, kind: r.collKind || "saga", itemIds: r.itemIds || [] });
+            } else if (r.kind === "prompt") {
+              var d = loadDb();
+              d.dismissed = (d.dismissed || []).filter(function (k) { return k !== r.dismissKey; });
+              saveDb();
+            }
+          } catch (e) {}
+          lxRefreshApp();
+          setTimeout(function () { if (overlay.parentElement) overlay.parentElement.removeChild(overlay); lxCollScan(); }, 500);
+        });
+        row.appendChild(b);
+        if (listEl) listEl.appendChild(row);
+      });
+      overlay.addEventListener("click", function (ev) {
+        var t = ev.target;
+        if (t && t.getAttribute && t.getAttribute("data-act") === "close") {
+          if (overlay.parentElement) overlay.parentElement.removeChild(overlay);
+        }
+      });
+      document.body.appendChild(overlay);
+    } catch (e) {}
+  }
+  try {
+    var lxOrigDeleteCollection = ACTIONS.deleteCollection;
+    if (typeof lxOrigDeleteCollection === "function" && !ACTIONS.deleteCollection.__lxArchive) {
+      var lxWrappedDeleteCollection = function (args) {
+        try {
+          var d = loadDb();
+          var c = (d.collections || []).filter(function (x) { return x.id === args.id; })[0];
+          if (c) {
+            var ids = (d.links || []).filter(function (l) { return l.collectionId === c.id; }).map(function (l) { return l.itemId; });
+            var st = lxCollAutoState();
+            st.deleted.push({ name: c.name, kind: c.kind, itemIds: ids, at: Date.now() });
+            lxCollAutoSave(st);
+          }
+        } catch (e) {}
+        return lxOrigDeleteCollection(args);
+      };
+      lxWrappedDeleteCollection.__lxArchive = true;
+      ACTIONS.deleteCollection = lxWrappedDeleteCollection;
+    }
+  } catch (e) {}
+  window.__lxColl = { types: lxCollTypesState, view: lxCollViewState, suggestions: function () { return LX_COLL_SUGGESTIONS; },
+    scan: lxCollScan, compute: lxCollBuildNetSuggestions, restoreList: lxCollRestoreList,
+    autoState: lxCollAutoState, netTick: lxCollNetTick, materialize: lxCollMaterialize };
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxCollObs = new MutationObserver(function () { lxCollScan(); });
+      lxCollObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+  try { setInterval(function () { lxCollScan(); }, 1000); } catch (e) {}
+  try { lxCollScan(); lxCollBuildNetSuggestions(); } catch (e) {}

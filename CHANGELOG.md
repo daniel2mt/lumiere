@@ -122,6 +122,61 @@ arquivo `.apk` anexado. Não é Play Store.
   sido feito ainda no APK antigo. O replay da v7 foi removido e o
   marcador velho é apagado ao abrir no menu. Com a intro ou os sons
   desligados, continua sem tocar.
+- Sombreado com degradê desligado, maior e mais escuro, em TODA a
+  descrição na frente do cartaz (2026-12-09): não é só o título —
+  título, ano/duração, direção, roteiro, elenco e a nota agora levam
+  o mesmo sombreado amplo e esfumaçado, para a leitura não depender
+  da imagem que fica atrás. Com o degradê ligado, nada muda.
+- Botão "Não detectados" na importação (2026-12-09): ao importar
+  listas, sagas e filmografias, o que não for detectado aparece num
+  botãozinho na mesma tela, com o balão dentro dele: caixinha por
+  item para marcar que achou, "Achei todos", "Apagar todos" e apagar
+  por item. O botão só aparece quando há pendências; com o balão
+  vazio, ele some. Detectar de novo limpa os dispensados.
+- Tipo da obra reconhecido na hora de adicionar (2026-12-09): obra
+  episódica não instala mais como filme. Ao adicionar, se a obra for
+  série ou anime, o app oferece Séries e/ou Animes — com caixinha por
+  lugar, podendo ir para dois lugares ao mesmo tempo. A decisão é
+  lembrada, para não perguntar de novo. Na importação em massa, os
+  títulos em dúvida sobre o tipo não entram na categoria errada: ficam
+  por último, num balão, para marcar Filme, Série ou Anime.
+- Detecção de coleções melhorada (2026-12-09): "filmografia
+  Tarantino" agora reconhece o Tarantino só pelo sobrenome (e pergunta
+  quando há mais de uma pessoa com o mesmo sobrenome). "Saga Alien"
+  pergunta antes: saga do Ridley Scott, tema, ou as duas — e a coleção
+  é criada com nome claro, tipo "Alien de Ridley Scott", para quem
+  clicar entender de qual Alien se trata. Vale para qualquer saga,
+  trilogia, coletânea ou filmografia.
+- Nomes de famosos corrigidos (2026-12-09): a fonte devolvia entidades
+  HTML nos nomes (ex.: "Shin&apos;ichiro Watanabe", do Cowboy Bebop) e
+  o app mostrava o código cru na tela. Agora as entidades são
+  decodificadas ao ler e ao gravar, e os itens já salvos são limpos na
+  abertura — sem inventar acento que a fonte não traz.
+- Pesquisa: título e capa abrem a prévia (2026-12-09): clicar no título
+  ou na capa abre a telinha da obra; clicar em "Adicionar" só adiciona
+  e mostra o ok ("No catálogo"), sem abrir a ficha — dá para adicionar
+  várias de uma vez, sem voltar uma por uma.
+- Notificações mais curtas e com transição (2026-12-09): os avisos de
+  cima duram 3,75 s em vez de 6 s, entram deslizando e saem deslizando
+  — inclusive ao clicar no xzinho. Avisos de trabalho em andamento e o
+  do backup pronto continuam até terminar ou até o toque.
+- Coleções: tipos, filtro, exibição e aprovação (2026-12-09): a lista
+  agora tem tipos — Filmografias, Sagas, Universos, Por tema, Por
+  década, Por estúdio, Por país, Por prêmio, Por adaptação e Por
+  formato — com um filtro para marcar quais ficam visíveis (padrão:
+  Filmografias, Sagas, Universos, Por tema e Por década; o resto fica
+  escondido mas continua se atualizando, e aparece quando marcado;
+  "Todas" mostra tudo, "Padrão" volta aos 5). Sagas, trilogias e
+  coletâneas são detectadas do catálogo e sugeridas com o nome certo,
+  junto com os outros tipos. Exibição em Lista (padrão), Pasta
+  (quadradinho com pôsteres pequenininhos) ou Carrossel (cartões largos
+  com imagem de fundo, deslizando para o lado) — as três com P/M/G
+  (Pôster, Quadrado, Texto) e transiçãozinha de abrir. As coleções
+  automáticas vêm com aprovação (✓ fica, ✕ dispensa); o que for
+  dispensado ou apagado volta por um botãozinho no canto; e dá para
+  apagar e editar as automáticas (tirar ou colocar títulos), porque o
+  algoritmo pode falhar. Tudo no desenho do Lumière: preto cinema e
+  dourado, simples e minimalista.
 - Transições do onboarding no APK: as páginas da introdução
   (bem-vindo → categorias → extras) agora entram com deslize
   direcional — para a frente, da direita; voltando, da esquerda —

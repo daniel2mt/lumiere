@@ -52,6 +52,7 @@ let tmdbMock = null;
 let wikiMock = null;
 let jwMock = null;
 let omdbMock = null;
+let tvmazeMock = null;
 let thumbStatus = 200;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -63,6 +64,10 @@ global.fetch = async (input, init) => {
   }
   if (url.indexOf("api.themoviedb.org/3") >= 0 && tmdbMock) {
     return new Response(JSON.stringify(tmdbMock(url)), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (url.indexOf("api.tvmaze.com") >= 0 && tvmazeMock) {
+    const r = tvmazeMock(url);
+    if (r !== null && r !== undefined) return new Response(JSON.stringify(r), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   if (url.indexOf("omdbapi.com") >= 0 && omdbMock) {
     const r = omdbMock(url);
@@ -994,6 +999,161 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     cardsNoKey.children[0].className !== "lx-gemini-status"
     && cardsNoKey.children[0].style.display !== "none"
     && textsNoKey.join(" ").indexOf("Identificação por foto e vídeo") >= 0, textsNoKey);
+
+  // ---- Update 2026-12-09 (2º commit): sombra, nomes, tipo da obra,
+  // não detectados, busca, notificações, coleções e detecção ----
+  // Sombreado com degradê desligado: cobre TODA a descrição na frente
+  // do cartaz (título, ano, direção, roteiro, elenco, nota), não só o
+  // título — a correção do Daniel depois do primeiro sombreado.
+  check("sombreado cobre toda a descrição na frente do cartaz",
+    global.__lxDetailShadow && global.__lxDetailShadow.applied() === true
+    && global.document.head.children.some((el) => String(el.textContent || "").indexOf(".detail-art-text,.detail-art-text *") >= 0
+      && String(el.textContent || "").indexOf("0 0 110px") >= 0
+      && String(el.textContent || "").indexOf("Notas dos sites") >= 0), null);
+  // Nomes: a fonte devolve entidades HTML ("Shin&apos;ichiro") e o app
+  // mostrava a entidade crua — o Watanabe do Cowboy Bebop.
+  check("nomes: entidade HTML vira apóstrofo",
+    global.__lxNames && global.__lxNames.clean("Shin&apos;ichiro Watanabe") === "Shin'ichiro Watanabe"
+    && global.__lxNames.clean("A &amp; B") === "A & B"
+    && global.__lxNames.clean("N/A") === null, null);
+  check("nomes: lista limpa, sem N/A e sem duplicar",
+    JSON.stringify(global.__lxNames.cleanList(["A &apos;B", "N/A", "A 'B"])) === JSON.stringify(["A 'B"]), null);
+  // Tipo da obra: candidatos por tipo verificado.
+  check("tipo: candidatos por tipo verificado",
+    JSON.stringify(global.__lxKind.candidates("film")) === JSON.stringify(["film"])
+    && JSON.stringify(global.__lxKind.candidates("series")) === JSON.stringify(["series"])
+    && JSON.stringify(global.__lxKind.candidates("anime")) === JSON.stringify(["anime", "series"])
+    && JSON.stringify(global.__lxKind.candidates("anime-movie")) === JSON.stringify(["film", "anime"]), null);
+  // Não detectados: merge puro (o que some, o que fica, o que não volta).
+  const ndMerge = global.__lxImport.merge;
+  const m1 = ndMerge({ items: [], dismissed: [] }, ["filmografia Tarantino", "Saga Alien"]);
+  check("não detectados: merge soma as linhas novas",
+    m1.items.length === 2 && m1.items[0].raw === "filmografia Tarantino", m1);
+  const m2 = ndMerge({ items: [{ raw: "filmografia Tarantino", found: false }, { raw: "Saga Alien", found: true }], dismissed: [] }, ["Saga Alien"]);
+  check("não detectados: linha detectada some, a marcada como achada fica",
+    m2.items.length === 1 && m2.items[0].raw === "Saga Alien" && m2.items[0].found === true, m2);
+  const m3 = ndMerge({ items: [], dismissed: ["Saga Alien"] }, ["Saga Alien"]);
+  check("não detectados: linha dispensada não volta no merge", m3.items.length === 0, m3);
+  // Detecção de coleções: sobrenome e nome desambiguado.
+  check("detecção: sobrenome e nome desambiguado",
+    global.__lxConcepts.fold("Quentin Tarantino") === "quentin tarantino"
+    && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
+    && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
+  // Notificações: 3,75 s (não 6 s) e só encurta o aviso descartável.
+  check("notificação dura 3,75 s",
+    global.__lxToast && global.__lxToast.durationMs === 3750, null);
+  const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
+    textContent: text,
+    querySelectorAll: (sel) => {
+      if (sel === '[role="progressbar"]') return hasProgress ? [{}] : [];
+      if (sel === ".animate-pulse") return hasPulse ? [{}] : [];
+      return [];
+    },
+    querySelector: (sel) => (hasX && (sel.indexOf("Dispensar aviso") >= 0 || sel.indexOf("Dismiss notice") >= 0) ? {} : null),
+  });
+  check("notificação: encurta o aviso normal",
+    global.__lxToast.shouldShorten(fakeBanner("Naruto adicionado ao catálogo", false, false, true)) === true, null);
+  check("notificação: não encurta o aviso do backup pronto",
+    global.__lxToast.shouldShorten(fakeBanner("Backup automático pronto para enviar", false, false, true)) === false, null);
+  check("notificação: não encurta aviso de trabalho em andamento",
+    global.__lxToast.shouldShorten(fakeBanner("Buscando…", true, false, true)) === false, null);
+  // Busca: supressão da telinha depois do Adicionar.
+  check("busca: supressão começa desligada", global.__lxSearch.isArmed() === false, null);
+  global.__lxSearch.arm();
+  check("busca: arm() liga a supressão", global.__lxSearch.isArmed() === true, null);
+  const catDetailBtn = { textContent: "← Voltar",
+    parentElement: { textContent: "Assistir em breve · Assistido", parentElement: null },
+    clicked: false, click: function () { this.clicked = true; } };
+  check("busca: detalhe do catálogo é reconhecível",
+    global.__lxSearch.isCatalogDetail(catDetailBtn) === true, null);
+  const suggDetailBtn = { textContent: "← Voltar",
+    parentElement: { textContent: "Adicionar ao catálogo", parentElement: null },
+    clicked: false, click: function () { this.clicked = true; } };
+  check("busca: prévia da sugestão não é confundida com detalhe do catálogo",
+    global.__lxSearch.isCatalogDetail(suggDetailBtn) === false, null);
+  const docQSA2 = global.document.querySelectorAll;
+  global.document.querySelectorAll = (sel) => (sel === 'button[aria-label="Voltar"]' ? [catDetailBtn] : []);
+  check("busca: fechar o detalhe do catálogo clica o Voltar",
+    global.__lxSearch.closeDetail() === true && catDetailBtn.clicked === true, { clicked: catDetailBtn.clicked });
+  global.document.querySelectorAll = docQSA2;
+  // Coleções: filtro com os 5 tipos marcados por padrão e Lista como padrão.
+  check("coleções: 5 tipos visíveis por padrão",
+    (() => { const v = global.__lxColl.types().visible;
+      return v.filmografia && v.saga && v.universo && v.tema && v.decada
+        && !v.estudio && !v.pais && !v.premio && !v.adaptacao && !v.formato; })(), global.__lxColl.types().visible);
+  check("coleções: exibição padrão é Lista com pôster",
+    global.__lxColl.view().layout === "lista" && global.__lxColl.view().grid === "poster", global.__lxColl.view());
+  // OMDb mock para os testes de tipo/nomes/coleções.
+  const savedOmdbMock = omdbMock;
+  omdbMock = (url) => {
+    const m = /[?&]i=(tt\d+)/.exec(url);
+    const id = m ? m[1] : null;
+    const base = { Response: "True", Rated: "N/A", Metascore: "N/A", imdbRating: "8.9", imdbVotes: "1000", Ratings: [{ Source: "Internet Movie Database", Value: "8.9/10" }] };
+    if (id === "tt0110912") return Object.assign({}, base, { Title: "Pulp Fiction", Year: "1994", Runtime: "154 min", Genre: "Crime, Drama", Director: "Quentin Tarantino", Writer: "Quentin Tarantino", Actors: "John Travolta, Samuel L. Jackson", Plot: "Test.", Language: "English", Country: "United States", Awards: "Won 1 Oscar. 10 wins.", Poster: "N/A", imdbID: id, Type: "movie" });
+    if (id === "tt0409591") return Object.assign({}, base, { Title: "Naruto", Year: "2002–2007", Runtime: "23 min", Genre: "Animation, Action, Adventure", Director: "Hayato Date", Writer: "Masashi Kishimoto", Actors: "Junko Takeuchi", Plot: "Test.", Language: "Japanese", Country: "Japan", Awards: "N/A", Poster: "N/A", imdbID: id, Type: "series" });
+    if (id === "tt0111161") return Object.assign({}, base, { Title: "Um Sonho de Liberdade", Year: "1994", Runtime: "142 min", Genre: "Drama", Director: "Frank Darabont", Writer: "Stephen King, Frank Darabont", Actors: "Tim Robbins, Morgan Freeman", Plot: "Test.", Language: "English", Country: "United States", Awards: "Nominated for 7 Oscars.", Poster: "N/A", imdbID: id, Type: "movie" });
+    if (id === "tt9999999") return Object.assign({}, base, { Title: "Filme Teste", Year: "2020", Runtime: "100 min", Genre: "Drama", Director: "Agnès Varda", Writer: "Jean-Luc Godard &amp; François Truffaut", Actors: "Ator Teste", Plot: "Test.", Language: "French", Country: "France", Awards: "N/A", Poster: "N/A", imdbID: id, Type: "movie" });
+    return null;
+  };
+  // Verificação do tipo direto na fonte.
+  check("tipo: filme verificado como filme",
+    (await global.__lxKind.verify({ kind: "film", imdbId: "tt0110912" })) === "film", null);
+  check("tipo: Naruto verificado como anime (não filme)",
+    (await global.__lxKind.verify({ kind: "film", imdbId: "tt0409591" })) === "anime", null);
+  // Filme de verdade entra normal na aba Filmes — e o nome com entidade
+  // HTML é gravado limpo (o caso do Watanabe, com filme para não cair
+  // no balão de escolha de tipo).
+  const testFilm = await callAction("addFromSearch", { kind: "film", imdbId: "tt9999999", displayTitle: null });
+  check("nomes: escritor com entidade HTML é gravado limpo",
+    !!testFilm.data && !!testFilm.data.item
+    && JSON.stringify(testFilm.data.item.writers) === JSON.stringify(["Jean-Luc Godard & François Truffaut"]), testFilm);
+  // Episódico na importação em massa: não entra como filme — vira dúvida
+  // para o balão (rejeita, a linha fica como encontrada).
+  global.__lxKind.setBulk(true);
+  const narutoBulk = await callAction("addFromSearch", { kind: "film", imdbId: "tt0409591", displayTitle: "Naruto" });
+  check("tipo: Naruto em massa não entra como filme (vira dúvida)",
+    !!narutoBulk.error && /lx-kind-doubt/.test(narutoBulk.error)
+    && global.__lxKind.doubts().some((d) => d.imdbId === "tt0409591" && d.verifiedKind === "anime"
+      && JSON.stringify(d.candidates) === JSON.stringify(["anime", "series"])), narutoBulk);
+  global.__lxKind.setBulk(false);
+  // Decisão lembrada: depois de escolher Anime, adicionar de novo usa a
+  // decisão sem perguntar outra vez.
+  global.__lxKind.remember({ imdbId: "tt0409591" }, ["anime"]);
+  const narutoAgain = await callAction("addFromSearch", { kind: "film", imdbId: "tt0409591", displayTitle: "Naruto" });
+  check("tipo: decisão lembrada instala no lugar certo sem perguntar",
+    !!narutoAgain.data && !!narutoAgain.data.item && narutoAgain.data.item.kind === "anime", narutoAgain);
+  // Sobrenome: "filmografia Tarantino" resolve para Quentin Tarantino.
+  const savedTvmazeMock = tvmazeMock;
+  tvmazeMock = (url) => {
+    if (url.indexOf("search/people") >= 0) return [{ person: { id: 1, name: "Quentin Tarantino" } }];
+    if (url.indexOf("people/1/castcredits") >= 0) return [{ _embedded: { show: { id: 1, name: "Pulp Fiction", premiered: "1994-10-14", genres: ["Crime"], rating: { average: 8.9 }, type: "Scripted", status: "Ended", externals: { imdb: "tt0110912" }, image: { medium: null, original: null }, network: null, webChannel: null } } }];
+    if (url.indexOf("people/1/crewcredits") >= 0) return [];
+    return null;
+  };
+  const tarantino = await callAction("expandConcept", { concept: "filmography", subject: "Tarantino", kind: "film", lang: "pt" });
+  check("detecção: filmografia Tarantino resolve o sobrenome",
+    !!tarantino.data && Array.isArray(tarantino.data.suggestions) && tarantino.data.suggestions.length === 1
+    && tarantino.data.suggestions[0].title === "Pulp Fiction", tarantino);
+  tvmazeMock = savedTvmazeMock;
+  // Coleções: apagar arquiva para o restauro, e materializar cria a coleção.
+  const made = await callAction("createCollection", { name: "Teste Arquivo", kind: "saga", itemIds: [1] });
+  const madeId = made.data && made.data.id;
+  check("coleções: criar coleção funciona", !!madeId, made);
+  const del = await callAction("deleteCollection", { id: madeId });
+  check("coleções: apagar arquiva para restaurar depois",
+    !!del.data && global.__lxColl.restoreList().some((r) => r.kind === "deleted" && r.name === "Teste Arquivo"), global.__lxColl.restoreList());
+  const matId = global.__lxColl.materialize("universo", "Alien", "saga", [1]);
+  const stAfterMat = await callAction("getState", {});
+  check("coleções: materializar cria a coleção sugerida",
+    !!matId && stAfterMat.data && stAfterMat.data.collections.some((c) => c.name === "Alien"), stAfterMat.data && stAfterMat.data.collections);
+  await callAction("deleteCollection", { id: matId });
+  // Década: com 3 filmes dos anos 1990 no catálogo, a sugestão aparece.
+  await callAction("addFromSearch", { kind: "film", imdbId: "tt0110912", displayTitle: null });
+  await callAction("addFromSearch", { kind: "film", imdbId: "tt0111161", displayTitle: null });
+  global.__lxColl.compute();
+  check("coleções: sugestão Por década aparece com 3 títulos",
+    global.__lxColl.suggestions().some((s) => s.type === "decada" && s.name === "Década de 1990"), global.__lxColl.suggestions());
+  omdbMock = savedOmdbMock;
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */
   console.log("== vendor/unrar.js (test.rar real) ==");
