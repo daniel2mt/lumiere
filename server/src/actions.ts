@@ -201,10 +201,28 @@ async function fetchJson(url: string, timeoutMs = 9000): Promise<unknown> {
   return (await res.json()) as unknown;
 }
 
+// The free sources fail now and then (a shared daily limit, a
+// network wobble, a slow answer). One or two quiet retries with a
+// short pause keep the same search from coming back different —
+// or empty — on every attempt (the discipline the Web version's
+// search proved out before it was ported here).
+async function fetchJsonRetry(url: string, timeoutMs = 9000, attempts = 2): Promise<unknown> {
+  let lastError: unknown = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fetchJson(url, timeoutMs);
+    } catch (e) {
+      lastError = e;
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("fetch failed");
+}
+
 // ---------- generic slow-lookup cache (kv_cache) ----------
 // Search results, Wikidata localized titles, person bios and
-// synopsis translations are expensive multi-request lookups whose
-// answers barely change. They are cached in the DB (best-effort:
+// the search's own learned dictionary are expensive multi-request
+// lookups whose answers barely change. They are cached in the DB (best-effort:
 // any cache failure just means the lookup runs live again) so a
 // repeated search or bio opens in milliseconds instead of seconds.
 
@@ -556,24 +574,39 @@ async function omdbSearch(
   query: string,
   type: "movie" | "series",
 ): Promise<Array<{ imdbId: string; title: string; year: number | null; poster: string | null }>> {
-  try {
-    const d = await fetchJson(
-      `https://www.omdbapi.com/?s=${encodeURIComponent(query)}&type=${type}&apikey=${OMDB_KEY}`,
-    );
-    if (!isRecord(d) || d["Response"] === "False" || !Array.isArray(d["Search"])) return [];
-    const out: Array<{ imdbId: string; title: string; year: number | null; poster: string | null }> = [];
-    for (const r of d["Search"]) {
-      if (!isRecord(r)) continue;
-      const imdbId = str(r["imdbID"]);
-      const title = str(r["Title"]);
-      if (!imdbId || !title) continue;
-      const y = num(String(str(r["Year"]) ?? "").slice(0, 4));
-      out.push({ imdbId, title, year: y, poster: str(r["Poster"]) });
+  const url = `https://www.omdbapi.com/?s=${encodeURIComponent(query)}&type=${type}&apikey=${OMDB_KEY}`;
+  // The free OMDb key has a shared request limit: when it bursts,
+  // the answer is "Request limit reached" — and without a retry
+  // the search used to fall to the reserve sources and come back
+  // as something else (or nothing). A limit answer and a network
+  // failure each earn one more attempt after a short pause.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const d = await fetchJson(url, 7000);
+      if (isRecord(d) && d["Response"] === "False" && /limit/i.test(String(d["Error"] ?? "")) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      if (!isRecord(d) || d["Response"] === "False" || !Array.isArray(d["Search"])) return [];
+      const out: Array<{ imdbId: string; title: string; year: number | null; poster: string | null }> = [];
+      for (const r of d["Search"]) {
+        if (!isRecord(r)) continue;
+        const imdbId = str(r["imdbID"]);
+        const title = str(r["Title"]);
+        if (!imdbId || !title) continue;
+        const y = num(String(str(r["Year"]) ?? "").slice(0, 4));
+        out.push({ imdbId, title, year: y, poster: str(r["Poster"]) });
+      }
+      return out;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
+      return [];
     }
-    return out;
-  } catch {
-    return [];
   }
+  return [];
 }
 
 // ---------- TVMaze ----------
@@ -739,25 +772,144 @@ async function kitsuEpisodeRomaji(kitsuId: string): Promise<Map<string, string>>
 
 // ---------- shared helpers ----------
 
-async function translateSynopsis(ctx: Ctx, plotEn: string | null): Promise<string | null> {
-  if (!plotEn) return null;
-  // The same synopsis is translated once, ever: the translation is
-  // cached by the source text, so previews and adds of a title seen
-  // before never pay the inference call again.
-  const cacheKey = `syn:${hashStr(plotEn)}`;
-  const cached = await kvGet(ctx, cacheKey, 30 * 24 * 60 * 60 * 1000);
-  if (cached !== null) return cached || null;
+// ---------- official synopses (Portuguese + English, never AI) ----------
+// Daniel's ruling, ported from the Web version: the Portuguese
+// synopsis is the OFFICIAL one a real source publishes — never a
+// machine translation of the English text. The chain is: TMDB's
+// pt-BR overview (with the user's own synced key) → the Portuguese
+// Wikipedia article's lead extract → nothing (the English synopsis
+// the other sources already gave stays, alone). The old
+// ctx.inference translation is gone from the synopsis path
+// entirely.
+
+// Resolves a work to its TMDB entry: by IMDb ID when there is
+// one, else by title + year. Films try "movie" first; series and
+// anime try "tv" first (a cinema anime falls back to "movie").
+async function tmdbResolveRef(
+  ctx: Ctx,
+  kind: "film" | "series" | "anime",
+  imdbId: string | null,
+  title: string | null,
+  year: number | null,
+): Promise<{ media: "movie" | "tv"; id: number } | null> {
+  const { tmdb: key } = await artworkKeys(ctx);
+  if (!key) return null;
+  const order: Array<"movie" | "tv"> = kind === "film" ? ["movie", "tv"] : ["tv", "movie"];
+  const searchOne = async (media: "movie" | "tv", withYear: boolean): Promise<{ media: "movie" | "tv"; id: number } | null> => {
+    if (!title) return null;
+    const yp = withYear && year ? (media === "movie" ? `&year=${year}` : `&first_air_date_year=${year}`) : "";
+    try {
+      const d = await fetchJson(
+        `https://api.themoviedb.org/3/search/${media}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(title)}${yp}`,
+        9000,
+      );
+      if (isRecord(d) && Array.isArray(d["results"])) {
+        const first = d["results"][0];
+        if (isRecord(first)) {
+          const id = num(first["id"]);
+          if (id !== null) return { media, id };
+        }
+      }
+    } catch {
+      // one media type down: the other may still answer
+    }
+    return null;
+  };
+  if (imdbId) {
+    try {
+      const d = await fetchJson(
+        `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id`,
+        9000,
+      );
+      if (isRecord(d)) {
+        for (const media of order) {
+          const list = d[`${media}_results`];
+          const first = Array.isArray(list) ? list[0] : undefined;
+          if (isRecord(first)) {
+            const id = num(first["id"]);
+            if (id !== null) return { media, id };
+          }
+        }
+      }
+    } catch {
+      // find failed: fall through to the title search
+    }
+  }
+  for (const media of order) {
+    const hit = (await searchOne(media, true)) ?? (year ? await searchOne(media, false) : null);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// TMDB's own pt-BR overview — the official Brazilian synopsis
+// TMDB carries for the work. Needs the user's synced key; without
+// one (or without a pt-BR overview) it answers null.
+async function tmdbPtOverview(
+  ctx: Ctx,
+  kind: "film" | "series" | "anime",
+  imdbId: string | null,
+  title: string | null,
+  year: number | null,
+): Promise<string | null> {
+  const { tmdb: key } = await artworkKeys(ctx);
+  if (!key) return null;
+  const ref = await tmdbResolveRef(ctx, kind, imdbId, title, year);
+  if (!ref) return null;
   try {
-    const pt = await ctx.inference.complete(
-      `Traduza a sinopse de filme/série abaixo para português brasileiro, mantendo o tom e sem adicionar informações:\n\n${plotEn}`,
-      { schema: z.string(), timeout_secs: 30 },
+    const d = await fetchJson(
+      `https://api.themoviedb.org/3/${ref.media}/${ref.id}?api_key=${encodeURIComponent(key)}&language=pt-BR`,
+      9000,
     );
-    const out = pt.trim() || null;
-    if (out) await kvPut(ctx, cacheKey, out);
-    return out;
+    const o = isRecord(d) ? str(d["overview"]) : null;
+    return o && o.trim() ? o.trim() : null;
   } catch {
     return null;
   }
+}
+
+// The Portuguese Wikipedia's own lead paragraph for the work —
+// an official published synopsis in Portuguese, written by the
+// article's editors (not a translation made by this app).
+async function wikiPtSynopsis(title: string | null): Promise<string | null> {
+  if (!title) return null;
+  try {
+    const d = await fetchJsonRetry(
+      `https://pt.wikipedia.org/w/api.php?action=opensearch&format=json&limit=1&search=${encodeURIComponent(title)}`,
+      8000,
+      2,
+    );
+    const t = Array.isArray(d) && Array.isArray(d[1]) ? str(d[1][0]) : null;
+    if (!t) return null;
+    const s = await fetchJsonRetry(
+      `https://pt.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(t.replace(/ /g, "_"))}`,
+      8000,
+      2,
+    );
+    const ex = isRecord(s) ? str(s["extract"]) : null;
+    return ex && ex.trim().length >= 60 ? ex.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+// The official Portuguese synopsis for a work: TMDB pt-BR first,
+// Portuguese Wikipedia second, null when neither publishes one —
+// the caller then keeps the English synopsis on its own, exactly
+// as Daniel ruled ("caso não haja uma tradução em português,
+// manter em inglês").
+async function fetchOfficialPtSynopsis(
+  ctx: Ctx,
+  args: {
+    kind: "film" | "series" | "anime";
+    imdbId: string | null;
+    title: string | null;
+    year: number | null;
+  },
+): Promise<string | null> {
+  const fromTmdb = await tmdbPtOverview(ctx, args.kind, args.imdbId, args.title, args.year);
+  if (fromTmdb) return fromTmdb;
+  return wikiPtSynopsis(args.title);
 }
 
 async function normalizeCandidates(ctx: Ctx, query: string): Promise<string[]> {
@@ -907,6 +1059,928 @@ async function wikidataLocalizedTitles(
       .filter((id) => searchedOk.has(id) && (!qids.has(id) || entitiesOk))
       .map((id) => kvPut(ctx, cacheKey(id), JSON.stringify(out.get(id) ?? []))),
   );
+  return out;
+}
+
+/* ---------- Wikidata direct: core, poster and family ----------
+   Ported from the Web version, where Daniel approved it: almost
+   everything in the search used to pass through OMDb — Wikidata
+   titles only became suggestions after OMDb confirmed them, and
+   the work's "family" (the other films of the saga) only appeared
+   through an OMDb search with the original title. The OMDb key
+   here is the public, shared one ("thewdb"), which lives with its
+   daily limit burst: when it falls, a Portuguese search collapsed
+   to "only what is in the catalog + the identified work with no
+   poster" — the state the person actually saw, however well the
+   identifier did. The functions below take OMDb out of the
+   mandatory path: the work's core (IMDb ID, year, names,
+   Wikipedia articles) comes from the Wikidata item itself; the
+   poster is the lead image of the work's Wikipedia article
+   (Portuguese first, English as fallback — in a film's article
+   that image is the poster); and the family comes from the
+   item's "part of the series" link (P179) — a whole trilogy in
+   one query. All public sources, no key. */
+
+function wdClaimStr(ent: Record<string, unknown>, prop: string): string | null {
+  const claims = isRecord(ent["claims"]) ? ent["claims"][prop] : null;
+  if (!Array.isArray(claims)) return null;
+  for (const c of claims) {
+    if (!isRecord(c) || !isRecord(c["mainsnak"]) || !isRecord(c["mainsnak"]["datavalue"])) continue;
+    const dv = c["mainsnak"]["datavalue"]["value"];
+    if (typeof dv === "string" && dv) return dv;
+    if (isRecord(dv) && typeof dv["id"] === "string") return dv["id"];
+  }
+  return null;
+}
+
+function wdClaimYear(ent: Record<string, unknown>, prop: string): number | null {
+  const claims = isRecord(ent["claims"]) ? ent["claims"][prop] : null;
+  if (!Array.isArray(claims) || claims.length === 0) return null;
+  const first = claims[0];
+  const dv = isRecord(first) && isRecord(first["mainsnak"]) && isRecord(first["mainsnak"]["datavalue"])
+    ? first["mainsnak"]["datavalue"]["value"]
+    : null;
+  const t = isRecord(dv) ? String(dv["time"] ?? "") : "";
+  const m = t.match(/(\d{4})/);
+  return m ? Number(m[1]) : null;
+}
+
+function wdClaimIds(ent: Record<string, unknown>, prop: string): string[] {
+  const claims = isRecord(ent["claims"]) ? ent["claims"][prop] : null;
+  const out: string[] = [];
+  if (!Array.isArray(claims)) return out;
+  for (const c of claims) {
+    if (!isRecord(c) || !isRecord(c["mainsnak"]) || !isRecord(c["mainsnak"]["datavalue"])) continue;
+    const dv = c["mainsnak"]["datavalue"]["value"];
+    if (isRecord(dv) && typeof dv["id"] === "string" && !out.includes(dv["id"])) out.push(dv["id"]);
+  }
+  return out;
+}
+
+const WD_FILM_TYPES: Record<string, true> = { Q11424: true, Q24862: true, Q202866: true, Q506240: true };
+const WD_SERIES_TYPES: Record<string, true> = { Q5398426: true, Q63952888: true, Q113671041: true };
+
+function stripArticleSuffix(t: string): string {
+  return String(t || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+}
+
+interface WdCore {
+  imdbId: string | null;
+  year: number | null;
+  ptName: string | null;
+  enLabel: string | null;
+  wikiPt: string | null;
+  wikiEn: string | null;
+  types: string[];
+}
+
+function wdCoreFromEntity(ent: Record<string, unknown>): WdCore | null {
+  if (!isRecord(ent)) return null;
+  const lab = (lg: string): string | null => {
+    const v = isRecord(ent["labels"]) ? ent["labels"][lg] : null;
+    return isRecord(v) && typeof v["value"] === "string" ? v["value"] : null;
+  };
+  const links = isRecord(ent["sitelinks"]) ? ent["sitelinks"] : {};
+  const wikiPt = isRecord(links["ptwiki"]) ? str(links["ptwiki"]["title"]) : null;
+  const wikiEn = isRecord(links["enwiki"]) ? str(links["enwiki"]["title"]) : null;
+  const ptName = lab("pt-br") ?? lab("pt") ?? (wikiPt ? stripArticleSuffix(wikiPt) : null);
+  const enLabel = lab("en") ?? wikiEn;
+  const imdbRaw = wdClaimStr(ent, "P345");
+  return {
+    imdbId: imdbRaw && /^tt\d+$/.test(imdbRaw) ? imdbRaw : null,
+    year: wdClaimYear(ent, "P577") ?? wdClaimYear(ent, "P580"),
+    ptName,
+    enLabel,
+    wikiPt,
+    wikiEn,
+    types: wdClaimIds(ent, "P31"),
+  };
+}
+
+async function wikidataEntitiesCore(ids: string[]): Promise<Record<string, WdCore>> {
+  const list = [...new Set(ids.filter(Boolean))].slice(0, 20);
+  if (list.length === 0) return {};
+  try {
+    const g = await fetchJsonRetry(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=${encodeURIComponent("claims|labels|sitelinks")}&languages=${encodeURIComponent("pt-br|pt|en")}&ids=${list.join("|")}`,
+      9000,
+      3,
+    );
+    const map = isRecord(g) && isRecord(g["entities"]) ? g["entities"] : {};
+    const out: Record<string, WdCore> = {};
+    for (const id of list) {
+      const ent = map[id];
+      if (!isRecord(ent)) continue;
+      const c = wdCoreFromEntity(ent);
+      if (c) out[id] = c;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function wdKindOk(types: string[] | undefined, kind: "film" | "series" | "anime"): boolean {
+  if (kind === "anime" || !types || types.length === 0) return true;
+  const hasFilm = types.some((t) => WD_FILM_TYPES[t]);
+  const hasSeries = types.some((t) => WD_SERIES_TYPES[t]);
+  if (kind === "film") return !(hasSeries && !hasFilm);
+  if (kind === "series") return !(hasFilm && !hasSeries);
+  return true;
+}
+
+// Posters in batch from the lead images of Wikipedia articles:
+// ONE request for several titles. Returns { normalizedTitle: url }
+// of REMOTE urls — the search's poster pipeline stores the bytes
+// locally under each suggestion's own key, like every other
+// source's covers.
+async function wikiPostersRemote(titles: Array<string | null | undefined>, lang: "pt" | "en"): Promise<Record<string, string>> {
+  const list: string[] = [];
+  const seen = new Set<string>();
+  for (const t of titles) {
+    if (t && !seen.has(normTitle(t))) {
+      seen.add(normTitle(t));
+      list.push(t);
+    }
+  }
+  const capped = list.slice(0, 20);
+  if (capped.length === 0) return {};
+  try {
+    const d = await fetchJsonRetry(
+      `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages&piprop=thumbnail&pithumbsize=500&redirects=1&titles=${encodeURIComponent(capped.join("|"))}`,
+      8000,
+      2,
+    );
+    const q = isRecord(d) && isRecord(d["query"]) ? d["query"] : {};
+    const pages = isRecord(q["pages"]) ? q["pages"] : {};
+    const byTitle: Record<string, string> = {};
+    for (const pg of Object.values(pages)) {
+      if (isRecord(pg) && typeof pg["title"] === "string" && isRecord(pg["thumbnail"]) && typeof pg["thumbnail"]["source"] === "string") {
+        byTitle[pg["title"]] = pg["thumbnail"]["source"].split("?")[0] as string;
+      }
+    }
+    const resolveTitle = (t: string): string => {
+      let cur = t;
+      let guard = 0;
+      const normalized = Array.isArray(q["normalized"]) ? q["normalized"] : [];
+      for (const n of normalized) {
+        if (isRecord(n) && n["from"] === cur && typeof n["to"] === "string") cur = n["to"];
+      }
+      const reds = Array.isArray(q["redirects"]) ? q["redirects"] : [];
+      while (guard++ < 5) {
+        let nxt: string | null = null;
+        for (const r of reds) {
+          if (isRecord(r) && r["from"] === cur && typeof r["to"] === "string") nxt = r["to"];
+        }
+        if (!nxt || nxt === cur) break;
+        cur = nxt;
+      }
+      return cur;
+    };
+    const out: Record<string, string> = {};
+    for (const t of capped) {
+      const img = byTitle[resolveTitle(t)];
+      if (img) out[normTitle(t)] = img;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function wikiPosterFor(titlePt: string | null, titleEn: string | null): Promise<string | null> {
+  if (!titlePt && !titleEn) return null;
+  try {
+    if (titlePt) {
+      const m = await wikiPostersRemote([titlePt], "pt");
+      const u = m[normTitle(titlePt)];
+      if (u || !titleEn) return u ?? null;
+    }
+    if (titleEn) {
+      const m2 = await wikiPostersRemote([titleEn], "en");
+      return m2[normTitle(titleEn)] ?? null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+interface WdRow {
+  imdbId: string;
+  title: string;
+  titleLocal: string | null;
+  year: number | null;
+  posterRemote: string | null;
+  types?: string[];
+  _wp?: string | null;
+  _we?: string | null;
+}
+
+// Fills the posters of a list of Wikidata rows (temp fields
+// _wp/_we = the pt/en article titles), in batch: one request for
+// Portuguese, another only for whoever was left without.
+async function fillWikiPostersRemote(rows: WdRow[]): Promise<WdRow[]> {
+  if (rows.length === 0) return rows;
+  const done = (rs: WdRow[]): WdRow[] => {
+    for (const r of rs) {
+      delete r._wp;
+      delete r._we;
+    }
+    return rs;
+  };
+  try {
+    const mp = await wikiPostersRemote(rows.map((r) => r._wp), "pt");
+    for (const r of rows) {
+      if (r._wp && mp[normTitle(r._wp)]) r.posterRemote = mp[normTitle(r._wp)] ?? null;
+    }
+    const missing = rows.filter((r) => !r.posterRemote && r._we);
+    if (missing.length === 0) return done(rows);
+    const me = await wikiPostersRemote(missing.map((r) => r._we), "en");
+    for (const r of missing) {
+      if (r._we && me[normTitle(r._we)]) r.posterRemote = me[normTitle(r._we)] ?? null;
+    }
+    return done(rows);
+  } catch {
+    return done(rows);
+  }
+}
+
+async function wikidataQidByImdb(ctx: Ctx, imdbId: string | null): Promise<string | null> {
+  if (!imdbId) return null;
+  const ck = `qid:${imdbId}`;
+  const c = await kvGet(ctx, ck, 30 * 24 * 60 * 60 * 1000);
+  if (c !== null) return c ? c : null;
+  try {
+    const sparql = `SELECT ?item WHERE { ?item wdt:P345 "${imdbId}" } LIMIT 1`;
+    const d = await fetchJsonRetry(
+      `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+      8000,
+      3,
+    );
+    const b = isRecord(d) && isRecord(d["results"]) && Array.isArray(d["results"]["bindings"]) ? d["results"]["bindings"] : [];
+    const first = b[0];
+    const v = isRecord(first) && isRecord(first["item"]) ? first["item"]["value"] : null;
+    const m = typeof v === "string" ? /Q\d+/.exec(v) : null;
+    const qid = m ? m[0] : null;
+    await kvPut(ctx, ck, qid ?? "");
+    return qid;
+  } catch {
+    return null;
+  }
+}
+
+// The work's family: whoever shares the same series (P179) in
+// Wikidata — the other films of the saga, the other series of
+// the franchise — already with IMDb ID, year, Portuguese name and
+// Wikipedia poster. It is what makes "Senhor dos Anéis" bring
+// the whole trilogy even with OMDb down.
+async function wikidataSeriesSiblings(
+  ctx: Ctx,
+  qid: string | null,
+  kind: "film" | "series" | "anime",
+): Promise<WdRow[]> {
+  if (!qid) return [];
+  const clean = (rows: WdRow[]): WdRow[] =>
+    rows.map((r) => ({ imdbId: r.imdbId, title: r.title, titleLocal: r.titleLocal, year: r.year, posterRemote: r.posterRemote }));
+  // A work's family practically never changes: it is kept for 30
+  // days. Besides the speed, it spares Wikidata's SPARQL, which
+  // rate-limits bursts — it falling over was what made the family
+  // vanish from one hour to the next in a run of searches.
+  const ck = `fam:${qid}`;
+  const cached = await kvGet(ctx, ck, 30 * 24 * 60 * 60 * 1000);
+  if (cached !== null) {
+    try {
+      const all = JSON.parse(cached) as unknown;
+      if (Array.isArray(all)) {
+        return clean(
+          (all as WdRow[]).filter((r) => r && typeof r.imdbId === "string" && wdKindOk(r.types, kind)),
+        );
+      }
+    } catch {
+      // unreadable entry: resolve live below
+    }
+  }
+  try {
+    const sparql = `SELECT ?part ?imdb WHERE { wd:${qid} wdt:P179 ?series. ?part wdt:P179 ?series. OPTIONAL { ?part wdt:P345 ?imdb. } }`;
+    const d = await fetchJsonRetry(
+      `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+      9000,
+      3,
+    );
+    const b = isRecord(d) && isRecord(d["results"]) && Array.isArray(d["results"]["bindings"]) ? d["results"]["bindings"] : [];
+    const ids: string[] = [];
+    for (const x of b) {
+      if (!isRecord(x) || !isRecord(x["part"])) continue;
+      const v = x["part"]["value"];
+      const m = typeof v === "string" ? /Q\d+/.exec(v) : null;
+      if (m && !ids.includes(m[0]) && m[0] !== qid) ids.push(m[0]);
+    }
+    const capped = ids.slice(0, 10);
+    if (capped.length === 0) {
+      await kvPut(ctx, ck, "[]");
+      return [];
+    }
+    const map = await wikidataEntitiesCore(capped);
+    const rows: WdRow[] = [];
+    for (const id of capped) {
+      const core = map[id];
+      if (!core || !core.imdbId) continue;
+      if (!core.enLabel && !core.ptName) continue;
+      rows.push({
+        imdbId: core.imdbId,
+        title: core.enLabel ?? (core.ptName as string),
+        titleLocal: core.ptName && core.enLabel && normTitle(core.ptName) !== normTitle(core.enLabel) ? core.ptName : null,
+        year: core.year,
+        posterRemote: null,
+        types: core.types,
+        _wp: core.wikiPt ?? core.ptName,
+        _we: core.wikiEn ?? core.enLabel,
+      });
+    }
+    // If reading the items failed (empty map), nothing is
+    // cached: a "no family" recorded in a bad moment would last
+    // 30 days.
+    if (rows.length === 0) {
+      if (Object.keys(map).length > 0) await kvPut(ctx, ck, "[]");
+      return [];
+    }
+    const filled = await fillWikiPostersRemote(rows);
+    await kvPut(ctx, ck, JSON.stringify(filled));
+    return clean(filled.filter((r) => wdKindOk(r.types, kind)));
+  } catch {
+    return [];
+  }
+}
+
+// Resolves the title in Wikidata, in the searcher's language: the
+// path that finds the film by its Portuguese name ("Clube da
+// Luta"), which OMDb — an English index — does not know. The rows
+// are born from the Wikidata item itself (label, year, IMDb ID):
+// they used to have to pass through OMDb to exist, and with the
+// shared key at its limit the whole source answered empty. The
+// poster comes afterwards, through the suggestions' poster route
+// (Wikipedia), without depending on OMDb.
+async function wikidataSearchRows(
+  titleQ: string,
+  kind: "film" | "series" | "anime",
+  lang: string,
+): Promise<WdRow[]> {
+  const lg = lang === "en" ? "en" : "pt";
+  try {
+    const d = await fetchJsonRetry(
+      `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=8&language=${lg}&uselang=${lg}&search=${encodeURIComponent(titleQ)}`,
+      9000,
+      3,
+    );
+    const ents = isRecord(d) && Array.isArray(d["search"]) ? d["search"] : [];
+    const ids: string[] = [];
+    for (const e of ents) {
+      if (isRecord(e) && typeof e["id"] === "string" && ids.length < 8) ids.push(e["id"]);
+    }
+    if (ids.length === 0) return [];
+    const map = await wikidataEntitiesCore(ids);
+    const rows: WdRow[] = [];
+    for (const id of ids) {
+      const core = map[id];
+      if (!core || !core.imdbId) continue;
+      if (!wdKindOk(core.types, kind)) continue;
+      if (!core.enLabel && !core.ptName) continue;
+      rows.push({
+        imdbId: core.imdbId,
+        title: core.enLabel ?? (core.ptName as string),
+        titleLocal: core.ptName && core.enLabel && normTitle(core.ptName) !== normTitle(core.enLabel) ? core.ptName : null,
+        year: core.year,
+        posterRemote: null,
+        _wp: core.wikiPt ?? core.ptName,
+        _we: core.wikiEn ?? core.enLabel,
+      });
+    }
+    const filled = await fillWikiPostersRemote(rows);
+    return filled.slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+/* ---------- Portuguese-title identifier ----------
+   The problem: the sources that confirm a title (OMDb, TVMaze)
+   only index the English name. Whoever typed "Clube da Luta"
+   depended on a fragile chain — Wikidata finds the item, the
+   IMDb ID comes from there, and the final confirmation was OMDb
+   on the shared public key, which lives over its limit; when it
+   failed, the work vanished and the Portuguese search came back
+   empty, or different every time. This identifier inverts the
+   order: BEFORE the main search, the typed title is resolved to
+   the work (IMDb ID, original title, year) by similarity with
+   the Portuguese titles Wikipedia and Wikidata know — label,
+   aliases and the Portuguese article's title, which is the
+   work's Brazilian name. With the work identified, the search
+   also runs with the ORIGINAL title, which is what the English
+   sources understand. And every confirmed identification is
+   learned in a dictionary (kv): next time, the same Portuguese
+   title is recognized instantly, with no network at all.
+   "ptdict:v3": earlier versions could learn wrong identifications
+   and restart clean for other reasons — any address learned by
+   an older version is abandoned, and new records also keep the
+   work's Wikidata item (qid), the door to its family and to the
+   OMDb-free poster. */
+
+interface PtDictRec {
+  imdbId: string;
+  titleOrig: string | null;
+  titlePt: string | null;
+  year: number | null;
+  kind: string | null;
+  qid: string | null;
+  at: number;
+}
+
+const PTDICT_KEY = "ptdict:v3";
+
+async function ptDictRead(ctx: Ctx): Promise<Record<string, PtDictRec>> {
+  const raw = await kvGet(ctx, PTDICT_KEY, 180 * 24 * 60 * 60 * 1000);
+  if (raw) {
+    try {
+      const o = JSON.parse(raw) as unknown;
+      if (isRecord(o)) return o as Record<string, PtDictRec>;
+    } catch {
+      // unreadable dictionary: relearn from zero
+    }
+  }
+  return {};
+}
+
+async function ptDictLearn(ctx: Ctx, qn: string, rec: PtDictRec): Promise<void> {
+  if (!qn || !rec.imdbId) return;
+  const d = await ptDictRead(ctx);
+  if (d[qn] && d[qn].imdbId === rec.imdbId) return;
+  d[qn] = rec;
+  // Learn the article-less form too: next time, typing the title
+  // without its leading "O"/"A" recognizes the work offline.
+  const qc = stripLeadArticle(qn);
+  if (qc && qc !== qn && !d[qc]) d[qc] = rec;
+  const keys = Object.keys(d);
+  if (keys.length > 400) {
+    keys.sort((a, b) => (d[a]?.at ?? 0) - (d[b]?.at ?? 0));
+    for (const k of keys.slice(0, keys.length - 400)) delete d[k];
+  }
+  await kvPut(ctx, PTDICT_KEY, JSON.stringify(d));
+}
+
+interface IdentifiedWork {
+  imdbId: string;
+  titleOrig: string | null;
+  titlePt: string | null;
+  year: number | null;
+  sim: number;
+  qid: string | null;
+  wikiPt: string | null;
+  wikiEn: string | null;
+}
+
+// Candidate titles from Wikipedia's own full-text search: the
+// path that resolves a search by SUBTITLE alone. Whoever types
+// "as duas torres" has no article with that name — but the full
+// text finds the article "O Senhor dos Anéis: As Duas Torres",
+// and that full title is what the other sources recognize.
+async function wikiSearchTitles(query: string, lang: string): Promise<string[]> {
+  const hosts = lang === "en" ? ["en", "pt"] : ["pt", "en"];
+  const lists = await Promise.all(
+    hosts.map(async (h) => {
+      try {
+        const d = await fetchJsonRetry(
+          `https://${h}.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=8&srsearch=${encodeURIComponent(query)}`,
+          7000,
+          2,
+        );
+        const qi = isRecord(d) && isRecord(d["query"]) ? d["query"] : {};
+        return (Array.isArray(qi["search"]) ? qi["search"] : [])
+          .map((r) => (isRecord(r) && typeof r["title"] === "string" ? r["title"] : null))
+          .filter((t): t is string => !!t);
+      } catch {
+        return [] as string[];
+      }
+    }),
+  );
+  const out: string[] = [];
+  for (const l of lists) for (const t of l) if (!out.includes(t)) out.push(t);
+  return out;
+}
+
+// Wikipedia's "did you mean": its full-text search corrects the
+// spelling even when no article carries the wrong term ("clubi
+// da luta" → "clube da luta"; "breking bad" → "breaking bad").
+// Asked in both languages; returns the cleaned suggestions — the
+// correction the exact-match title sources cannot make alone.
+async function wikiDidYouMean(query: string, lang: string): Promise<string[]> {
+  const hosts = lang === "en" ? ["en", "pt"] : ["pt", "en"];
+  const r = await Promise.all(
+    hosts.map(async (h) => {
+      try {
+        const d = await fetchJsonRetry(
+          `https://${h}.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=1&srsearch=${encodeURIComponent(query)}`,
+          7000,
+          2,
+        );
+        const qi = isRecord(d) && isRecord(d["query"]) ? d["query"] : {};
+        const info = isRecord(qi["searchinfo"]) ? qi["searchinfo"] : {};
+        return typeof info["suggestion"] === "string" && info["suggestion"] ? info["suggestion"] : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return r.filter((x): x is string => !!x);
+}
+
+// Lookalike titles from the user's-language Wikipedia opensearch,
+// which tolerates typos the film databases do not.
+async function wikiFuzzyTitles(query: string, lang: string): Promise<string[]> {
+  const host = lang === "pt" ? "pt" : "en";
+  try {
+    const d = await fetchJsonRetry(
+      `https://${host}.wikipedia.org/w/api.php?action=opensearch&format=json&limit=5&search=${encodeURIComponent(query)}`,
+      7000,
+      2,
+    );
+    return Array.isArray(d) && Array.isArray(d[1]) ? d[1].filter((t): t is string => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+// Resolves the typed title to the work. Returns the identified
+// work or null.
+async function identifyPtTitle(
+  ctx: Ctx,
+  titleQ: string,
+  kind: "film" | "series" | "anime",
+  lang: string,
+  yearHint: number | null,
+): Promise<IdentifiedWork | null> {
+  const qn = normTitle(titleQ);
+  if (!qn) return null;
+  // The dictionary is also consulted without the article: whoever
+  // learned "o senhor dos aneis" recognizes "senhor dos aneis"
+  // on the spot.
+  const dict = await ptDictRead(ctx);
+  const hit = dict[qn] ?? dict[stripLeadArticle(qn)];
+  if (hit && hit.imdbId && (!hit.kind || hit.kind === kind)) {
+    return {
+      imdbId: hit.imdbId,
+      titleOrig: hit.titleOrig,
+      titlePt: hit.titlePt ?? titleQ,
+      year: hit.year,
+      sim: 1,
+      qid: hit.qid ?? null,
+      wikiPt: null,
+      wikiEn: null,
+    };
+  }
+  // The person's own catalog: a near-exact name match against a
+  // title they already have identifies the work with no network.
+  try {
+    const db = ctx.db<typeof schema>();
+    const rows = await db.select().from(schema.items).where(eq(schema.items.kind, kind));
+    for (const it of rows) {
+      if (!it.imdbId) continue;
+      const names = [it.title, it.originalTitle, it.titleEn].filter((n): n is string => !!n);
+      if (names.some((n) => titleSimilarity(titleQ, n) >= 0.99)) {
+        const rec: IdentifiedWork = {
+          imdbId: it.imdbId,
+          titleOrig: it.originalTitle ?? it.title,
+          titlePt: it.title,
+          year: it.year,
+          sim: 1,
+          qid: null,
+          wikiPt: null,
+          wikiEn: null,
+        };
+        await ptDictLearn(ctx, qn, {
+          imdbId: rec.imdbId, titleOrig: rec.titleOrig, titlePt: rec.titlePt,
+          year: rec.year, kind, qid: null, at: Date.now(),
+        });
+        return rec;
+      }
+    }
+  } catch {
+    // the catalog shortcut is a speed layer: skip it on failure
+  }
+  if (lang !== "pt") return null;
+  // Wikidata separates pt (Portugal) from pt-br (Brazil): the
+  // Brazilian title is often a pt-br ALIAS — "Clube da Luta" is a
+  // pt-br alias of an item whose pt label is "Clube de Combate".
+  // Searching only in pt was searching in the wrong language.
+  // The sources are asked with ALL the typing's variants:
+  // article-less, with the article in both genders, unaccented.
+  const variants = queryVariants(titleQ);
+  const searchJobs: Array<Promise<unknown>> = [];
+  for (const v of variants) {
+    for (const lg of ["pt-br", "pt"]) {
+      searchJobs.push(
+        fetchJsonRetry(
+          `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=6&language=${lg}&uselang=${lg}&search=${encodeURIComponent(v)}`,
+          8000,
+          3,
+        ).catch(() => null),
+      );
+    }
+  }
+  const searchP = Promise.all(searchJobs).then((rs) => {
+    const out: string[] = [];
+    for (const sd of rs) {
+      if (isRecord(sd) && Array.isArray(sd["search"])) {
+        for (const e of sd["search"]) {
+          if (isRecord(e) && typeof e["id"] === "string" && !out.includes(e["id"]) && out.length < 10) out.push(e["id"]);
+        }
+      }
+    }
+    return out;
+  });
+  const wikiJobs = variants.map((v) =>
+    fetchJsonRetry(
+      `https://pt.wikipedia.org/w/api.php?action=opensearch&format=json&limit=6&search=${encodeURIComponent(v)}`,
+      8000,
+      3,
+    ).catch(() => null),
+  );
+  // The full-text search joins in too: it is what turns a
+  // subtitle-only search ("as duas torres") into the full title's
+  // article, the candidate this identifier knows how to resolve.
+  // And it goes FIRST in the article queue: its titles are
+  // relevance-ordered and the first is usually the film's own
+  // article. When the opensearch titles went first, the queue's
+  // 8 slots filled before it and the right article was never
+  // even examined — the work stayed invisible to the identifier.
+  const wikiFtP = wikiSearchTitles(titleQ, lang).catch(() => [] as string[]);
+  const wikiP = Promise.all([Promise.all(wikiJobs), wikiFtP]).then((res2) => {
+    const arts: string[] = [];
+    const seenA = new Set<string>();
+    const pushArts = (list: string[], cap: number) => {
+      for (const t of list.slice(0, cap)) {
+        const k = normTitle(t);
+        if (t && !seenA.has(k)) {
+          seenA.add(k);
+          arts.push(t);
+        }
+      }
+    };
+    pushArts(res2[1], 5);
+    for (const d of res2[0]) {
+      if (Array.isArray(d) && Array.isArray(d[1])) {
+        pushArts(d[1].filter((t): t is string => typeof t === "string"), 99);
+      }
+    }
+    return arts.slice(0, 8);
+  });
+  const finishIds = async (ids: string[], artTitle: Record<string, string[]>): Promise<IdentifiedWork | null> => {
+    if (ids.length === 0) return null;
+    try {
+      const g = await fetchJsonRetry(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=${encodeURIComponent("claims|labels|aliases|sitelinks")}&languages=${encodeURIComponent("pt-br|pt|en")}&ids=${ids.join("|")}`,
+        9000,
+        3,
+      );
+      const map = isRecord(g) && isRecord(g["entities"]) ? g["entities"] : {};
+      let best: (IdentifiedWork & { rank: number }) | null = null;
+      const wdName = (rec: unknown, lg: string): string | null => {
+        const v = isRecord(rec) ? rec[lg] : null;
+        return isRecord(v) && typeof v["value"] === "string" ? v["value"] : null;
+      };
+      for (const id of ids) {
+        const ent = map[id];
+        if (!isRecord(ent)) continue;
+        const imdbId = wdClaimStr(ent, "P345");
+        if (!imdbId || !/^tt\d+$/.test(imdbId)) continue;
+        const p31 = wdClaimStr(ent, "P31");
+        if (p31 && WD_FILM_TYPES[p31] && kind === "series") continue;
+        if (p31 && WD_SERIES_TYPES[p31] && kind === "film") continue;
+        const ptNames: string[] = [];
+        for (const lg of ["pt-br", "pt"]) {
+          const lab = wdName(ent["labels"], lg);
+          if (lab) ptNames.push(lab);
+          const als = isRecord(ent["aliases"]) && Array.isArray(ent["aliases"][lg]) ? (ent["aliases"][lg] as unknown[]) : [];
+          for (const a of als) {
+            if (isRecord(a) && typeof a["value"] === "string") ptNames.push(a["value"]);
+          }
+        }
+        for (const t of artTitle[id] ?? []) ptNames.push(stripArticleSuffix(t));
+        // Not every item has an English label; the English
+        // Wikipedia article's title (sitelink) is the canonical
+        // original name and covers that hole.
+        const links = isRecord(ent["sitelinks"]) ? ent["sitelinks"] : {};
+        const enWiki = isRecord(links["enwiki"]) ? str(links["enwiki"]["title"]) : null;
+        const ptWiki = isRecord(links["ptwiki"]) ? str(links["ptwiki"]["title"]) : null;
+        const enLabel = wdName(ent["labels"], "en") ?? enWiki;
+        let simPt = 0;
+        let bestPt: string | null = null;
+        for (const n of ptNames) {
+          const s = titleSimilarity(titleQ, n);
+          if (s > simPt) {
+            simPt = s;
+            bestPt = n;
+          }
+        }
+        const sim = Math.max(simPt, enLabel ? titleSimilarity(titleQ, enLabel) : 0);
+        if (!bestPt && !enLabel) continue;
+        // Films keep their date in P577; series, in the premiere
+        // (P580) — without looking at both, an identified series
+        // came back with no year.
+        const year = wdClaimYear(ent, "P577") ?? wdClaimYear(ent, "P580");
+        if (yearHint !== null && year !== null && Math.abs(year - yearHint) > 1 && sim < 0.99) continue;
+        // Tie-break by tab: with lookalike names on both sides,
+        // the series/anime tab prefers the serialized work and
+        // the film tab prefers the film ("Cavaleiros do Zodíaco"
+        // in the anime tab is the 1986 series, not the 2023 film).
+        let kindBonus = 0;
+        if (p31) {
+          if (kind === "film" && WD_FILM_TYPES[p31]) kindBonus = 0.1;
+          if (kind !== "film" && WD_SERIES_TYPES[p31]) kindBonus = 0.1;
+        }
+        const rank = sim + kindBonus;
+        if (!best || rank > best.rank) {
+          best = {
+            imdbId,
+            titleOrig: enLabel ?? bestPt,
+            titlePt: bestPt ?? enLabel,
+            year,
+            sim,
+            rank,
+            qid: id,
+            wikiPt: ptWiki,
+            wikiEn: enWiki,
+          };
+        }
+      }
+      if (!best || best.sim < 0.62) return null;
+      const found: IdentifiedWork = {
+        imdbId: best.imdbId, titleOrig: best.titleOrig, titlePt: best.titlePt,
+        year: best.year, sim: best.sim, qid: best.qid, wikiPt: best.wikiPt, wikiEn: best.wikiEn,
+      };
+      // Only a near-exact identification becomes a learned
+      // address: the whole title, the article-less title or an
+      // exact part of it (0.95+). An edit-distance match — "o
+      // retorno do rei" 2 steps from "o retorno de jedi" — may
+      // SHOW the suggestion in that search, but the dictionary
+      // must not assert it is the same work. The canonical form
+      // (titlePt) is always learned, because it is the found
+      // work's own name, not a guess.
+      const rec: PtDictRec = {
+        imdbId: found.imdbId, titleOrig: found.titleOrig, titlePt: found.titlePt,
+        year: found.year, kind, qid: found.qid, at: Date.now(),
+      };
+      if (found.sim >= 0.95) await ptDictLearn(ctx, qn, rec);
+      if (found.titlePt) await ptDictLearn(ctx, normTitle(found.titlePt), rec);
+      return found;
+    } catch {
+      return null;
+    }
+  };
+  const [searchIds, arts] = await Promise.all([searchP, wikiP]);
+  if (arts.length === 0) return finishIds(searchIds, {});
+  try {
+    const pd = await fetchJsonRetry(
+      `https://pt.wikipedia.org/w/api.php?action=query&format=json&prop=pageprops&ppprop=wikibase_item&redirects=1&titles=${encodeURIComponent(arts.slice(0, 8).join("|"))}`,
+      8000,
+      3,
+    );
+    const q = isRecord(pd) && isRecord(pd["query"]) ? pd["query"] : {};
+    const pages = isRecord(q["pages"]) ? q["pages"] : {};
+    const byTitle: Record<string, Record<string, unknown>> = {};
+    for (const pg of Object.values(pages)) {
+      if (isRecord(pg) && typeof pg["title"] === "string") byTitle[pg["title"]] = pg;
+    }
+    // The title that counts is the article's title AS WIKIPEDIA
+    // SUGGESTED IT (the Brazilian name, often a redirect) — not
+    // the page's final title, which is often the English name
+    // ("Clube da Luta (filme)" leads to the "Fight Club" page).
+    // Follow the normalized/redirects chain to link the two.
+    const resolveTitle = (t: string): string => {
+      let cur = t;
+      let guard = 0;
+      const normalized = Array.isArray(q["normalized"]) ? q["normalized"] : [];
+      for (const n of normalized) {
+        if (isRecord(n) && n["from"] === cur && typeof n["to"] === "string") cur = n["to"];
+      }
+      const reds = Array.isArray(q["redirects"]) ? q["redirects"] : [];
+      while (guard++ < 5) {
+        let nxt: string | null = null;
+        for (const r of reds) {
+          if (isRecord(r) && r["from"] === cur && typeof r["to"] === "string") nxt = r["to"];
+        }
+        if (!nxt || nxt === cur) break;
+        cur = nxt;
+      }
+      return cur;
+    };
+    const artTitle: Record<string, string[]> = {};
+    const artIds: string[] = [];
+    for (const t of arts.slice(0, 8)) {
+      const pg = byTitle[resolveTitle(t)];
+      const item = pg && isRecord(pg["pageprops"]) ? str(pg["pageprops"]["wikibase_item"]) : null;
+      if (item) {
+        (artTitle[item] = artTitle[item] ?? []).push(t);
+        if (!artIds.includes(item)) artIds.push(item);
+      }
+    }
+    // Whoever came from the Wikipedia article goes first: it is
+    // the candidate the Portuguese search actually pointed at.
+    const ordered = [...artIds];
+    for (const x of searchIds) if (!ordered.includes(x)) ordered.push(x);
+    return finishIds(ordered.slice(0, 10), artTitle);
+  } catch {
+    return finishIds(searchIds, {});
+  }
+}
+
+/* ---------- TMDB title search (the user's own key) ----------
+   TMDB is the source that understands the Portuguese title: with
+   language=pt-BR, its search matches the work's Brazilian name
+   ("Clube da Luta" finds Fight Club) — OMDb and TVMaze only
+   index the English title, which is why the Portuguese search
+   used to fail or come back empty intermittently. The search
+   runs in both languages (the interface's first) and merges;
+   every result earns its IMDb ID through external_ids, so it
+   enters the same detail/add flow as the other sources. Without
+   a synced TMDB key this answers nothing and the other sources
+   carry on. */
+
+interface TmdbRow {
+  imdbId: string;
+  title: string;
+  titleLocal: string | null;
+  year: number | null;
+  poster: string | null;
+}
+
+async function tmdbSearchTitles(
+  ctx: Ctx,
+  query: string,
+  kind: "film" | "series" | "anime",
+  lang: string,
+  yearHint: number | null,
+): Promise<TmdbRow[]> {
+  const { tmdb: key } = await artworkKeys(ctx);
+  if (!key || !query) return [];
+  const media = kind === "film" ? "movie" : "tv";
+  const langs = lang === "en" ? ["en-US", "pt-BR"] : ["pt-BR", "en-US"];
+  const one = async (lg: string): Promise<Record<string, unknown>[]> => {
+    const yp = yearHint ? (media === "movie" ? `&year=${yearHint}` : `&first_air_date_year=${yearHint}`) : "";
+    try {
+      const d = await fetchJsonRetry(
+        `https://api.themoviedb.org/3/search/${media}?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(query)}&language=${lg}&include_adult=false${yp}`,
+        9000,
+        2,
+      );
+      return isRecord(d) && Array.isArray(d["results"]) ? d["results"].filter((r): r is Record<string, unknown> => isRecord(r)) : [];
+    } catch {
+      return [];
+    }
+  };
+  const lists = await Promise.all(langs.map(one));
+  const seen = new Set<number>();
+  const merged: Record<string, unknown>[] = [];
+  for (const list of lists) {
+    for (const r of list) {
+      const id = num(r["id"]);
+      if (id === null || seen.has(id)) continue;
+      seen.add(id);
+      merged.push(r);
+    }
+  }
+  const withIds = await Promise.all(
+    merged.slice(0, 6).map(async (r) => {
+      const id = num(r["id"]);
+      if (id === null) return { r, imdbId: null as string | null };
+      try {
+        const ext = await fetchJson(
+          `https://api.themoviedb.org/3/${media}/${id}/external_ids?api_key=${encodeURIComponent(key)}`,
+          9000,
+        );
+        return { r, imdbId: isRecord(ext) && typeof ext["imdb_id"] === "string" && ext["imdb_id"] ? ext["imdb_id"] : null };
+      } catch {
+        return { r, imdbId: null as string | null };
+      }
+    }),
+  );
+  const out: TmdbRow[] = [];
+  for (const x of withIds) {
+    if (!x.imdbId) continue;
+    const r = x.r;
+    const original = str(r["original_title"]) ?? str(r["original_name"]) ?? str(r["title"]) ?? str(r["name"]);
+    const local = str(r["title"]) ?? str(r["name"]);
+    if (!original) continue;
+    const dateStr = str(r["release_date"]) ?? str(r["first_air_date"]) ?? "";
+    const posterPath = str(r["poster_path"]);
+    out.push({
+      imdbId: x.imdbId,
+      title: original,
+      titleLocal: local && normTitle(local) !== normTitle(original) ? local : null,
+      year: dateStr ? num(dateStr.slice(0, 4)) : null,
+      poster: posterPath ? `https://image.tmdb.org/t/p/w342${posterPath}` : null,
+    });
+  }
   return out;
 }
 
@@ -1572,45 +2646,182 @@ async function lookupBrRatingDeep(
 
 // ---------- fuzzy title matching (typo tolerance) ----------
 
-function levenshtein(a: string, b: string): number {
+// Edit distance (Damerau–Levenshtein): how many steps separate
+// what was typed from the right title. It is what lets a small
+// typo through — "clubi da luta" is 1 step from "clube da luta" —
+// without turning the search into a list of lookalikes. Pairs too
+// different in length answer 99 without the full matrix.
+function editDist(a: string, b: string): number {
+  const la = a.length;
+  const lb = b.length;
   if (a === b) return 0;
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const cur: number[] = [i];
-    for (let j = 1; j <= b.length; j++) {
-      cur[j] = Math.min(
-        (prev[j] ?? 0) + 1,
-        (cur[j - 1] ?? 0) + 1,
-        (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
+  if (!la) return lb;
+  if (!lb) return la;
+  if (Math.abs(la - lb) > 3) return 99;
+  let pp: number[] = [];
+  let prev: number[] = Array.from({ length: lb + 1 }, (_, j) => j);
+  let cur: number[] = [];
+  for (let i = 1; i <= la; i++) {
+    cur = [i];
+    for (let j = 1; j <= lb; j++) {
+      const cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+      let v = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
+      if (i > 1 && j > 1 && a.charAt(i - 1) === b.charAt(j - 2) && a.charAt(i - 2) === b.charAt(j - 1)) {
+        v = Math.min(v, (pp[j - 2] ?? 0) + 1);
+      }
+      cur[j] = v;
     }
+    pp = prev;
     prev = cur;
+    cur = [];
   }
-  return prev[b.length] ?? 0;
+  return prev[lb] ?? 99;
 }
 
-// How close two titles are, 0..1, compared accent/case/punctuation-
-// free: exact = 1, one containing the other = 0.92, otherwise the
-// better of token overlap and edit-distance similarity. This is
-// what lets a typo ("incepton") still match the title it means
-// ("inception") — the Google-style "close enough" judgement, made
-// locally and instantly.
-function titleSimilarity(a: string, b: string): number {
-  const na = normTitle(a);
-  const nb = normTitle(b);
-  if (!na || !nb) return 0;
-  if (na === nb) return 1;
-  if (na.includes(nb) || nb.includes(na)) return 0.92;
-  const ta = new Set(na.split(" "));
-  const tb = new Set(nb.split(" "));
+// Open title interpretation (ported from the Web version, where
+// Daniel approved it): nobody has to type the title "properly".
+// Three relaxations hold for EVERY title comparison in search:
+//  1. The leading article does not count: "senhor dos aneis" and
+//     "o senhor dos aneis" are the same title — and "o mascara"
+//     matches "a mascara", because the article drops from BOTH
+//     sides, even with the gender swapped.
+//  2. A title may be cited by one part only: the main name or the
+//     subtitle, split on ":" or " – " — "as duas torres" alone is
+//     "O Senhor dos Anéis: As Duas Torres".
+//  3. Punctuation and accents already vanish in normTitle; the
+//     query variants generated for the sources (queryVariants)
+//     use the same idea.
+const LEAD_ARTICLES: Record<string, true> = {
+  o: true, a: true, os: true, as: true, um: true, uma: true, uns: true, umas: true,
+  the: true, an: true, el: true, la: true, los: true, las: true, le: true, les: true,
+  il: true, lo: true, gli: true, der: true, die: true, das: true, un: true, una: true, uno: true,
+};
+
+function stripLeadArticle(norm: string): string {
+  const w = String(norm || "").split(" ");
+  if (w.length > 1 && w[0] && LEAD_ARTICLES[w[0]]) w.shift();
+  return w.join(" ");
+}
+
+// The parts of a raw title: ["O Senhor dos Anéis", "As Duas Torres"].
+function titlePartsRaw(t: string): string[] {
+  return String(t || "")
+    .split(/\s*[:–—]\s*|\s+-\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+}
+
+// Variants of what was typed, to ask the sources with: without
+// the article, with the article in both genders when it is
+// missing, and unaccented. It is what lets a source find the work
+// even when the typing is not the title's canonical form.
+function queryVariants(titleQ: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (v: string) => {
+    const k = normTitle(v);
+    if (v && k && !seen.has(k)) {
+      seen.add(k);
+      out.push(v);
+    }
+  };
+  push(titleQ);
+  const nq = normTitle(titleQ);
+  const core = stripLeadArticle(nq);
+  if (core !== nq) push(core);
+  else if (nq.split(" ").length >= 2) {
+    push(`o ${nq}`);
+    push(`a ${nq}`);
+  }
+  if (nq !== String(titleQ || "").toLowerCase()) push(nq);
+  return out.slice(0, 4);
+}
+
+// The plain similarity core: exact = 1, one containing the other
+// = 0.93, otherwise the better of token overlap (Jaccard) and
+// edit-distance similarity, with a floor lift when both agree.
+function simCore(x: string, y: string): number {
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (x.includes(y) || y.includes(x)) return 0.93;
+  const xs = x.split(" ");
+  const ys = y.split(" ");
+  const seen = new Set(xs);
   let inter = 0;
-  for (const t of ta) if (tb.has(t)) inter++;
-  const union = ta.size + tb.size - inter;
-  const jaccard = union > 0 ? inter / union : 0;
-  const lev = 1 - levenshtein(na, nb) / Math.max(na.length, nb.length);
-  return Math.max(jaccard, lev);
+  for (const w of ys) if (seen.has(w)) inter++;
+  const jac = inter / (xs.length + ys.length - inter);
+  let ed = 0;
+  if (Math.abs(x.length - y.length) <= 3) {
+    const d = editDist(x, y);
+    if (d < 90) ed = 1 - d / Math.max(x.length, y.length);
+  }
+  let score = Math.max(jac, ed);
+  if (jac >= 0.5 && ed >= 0.6) score = Math.max(score, 0.8);
+  return score;
+}
+
+// Similarity with the open interpretation: besides the direct
+// match, it compares without the leading article on both sides
+// (capped at 0.99 — the fully written title still wins) and
+// against each PART of the title, main name and subtitle (capped
+// at 0.97). That is what makes "senhor dos aneis" and "as duas
+// torres" point at the same work with almost full strength,
+// without needing the canonical form.
+function titleSimilarity(a: string, b: string): number {
+  const x = normTitle(a);
+  const y = normTitle(b);
+  if (!x || !y) return 0;
+  let best = simCore(x, y);
+  if (best >= 1) return 1;
+  const xc = stripLeadArticle(x);
+  const yc = stripLeadArticle(y);
+  if (xc !== x || yc !== y) best = Math.max(best, Math.min(0.99, simCore(xc, yc)));
+  const pa = titlePartsRaw(a).map(normTitle);
+  const pb = titlePartsRaw(b).map(normTitle);
+  for (const pn of pb) {
+    if (pn && pn !== y) best = Math.max(best, Math.min(0.97, Math.max(simCore(x, pn), simCore(xc, stripLeadArticle(pn)))));
+  }
+  for (const pn of pa) {
+    if (pn && pn !== x) best = Math.max(best, Math.min(0.97, Math.max(simCore(pn, y), simCore(stripLeadArticle(pn), yc))));
+  }
+  if (pa.length > 1 && pb.length > 1) {
+    for (const p1 of pa) {
+      for (const p2 of pb) {
+        if (p1 && p2) best = Math.max(best, Math.min(0.97, simCore(p1, p2)));
+      }
+    }
+  }
+  return best;
+}
+
+// Is the title "the same one, with a typo"? Compares the typed
+// text with the whole title and with word windows of it (a long
+// title like "o senhor dos aneis a sociedade do anel" still
+// matches a short search). Short titles accept 1 step; the rest
+// up to 2.
+function fuzzyCore(qn: string, tn: string): boolean {
+  const maxD = qn.length <= 6 ? 1 : 2;
+  if (Math.abs(tn.length - qn.length) <= maxD + 1 && editDist(qn, tn) <= maxD) return true;
+  const words = tn.split(" ");
+  const qw = qn.split(" ").length;
+  if (words.length > qw) {
+    for (let i = 0; i + qw <= words.length; i++) {
+      const win = words.slice(i, i + qw).join(" ");
+      if (Math.abs(win.length - qn.length) <= maxD + 1 && editDist(qn, win) <= maxD) return true;
+    }
+  }
+  return false;
+}
+
+function fuzzyTitleHit(qn: string, tn: string): boolean {
+  if (!qn || !tn || qn.length < 4) return false;
+  if (fuzzyCore(qn, tn)) return true;
+  // Without the article on both sides, "o mascara" is 1 step from
+  // "a mascara" — the typo that used to hide the work.
+  const qc = stripLeadArticle(qn);
+  const tc = stripLeadArticle(tn);
+  if ((qc !== qn || tc !== tn) && qc.length >= 4 && fuzzyCore(qc, tc)) return true;
+  return false;
 }
 
 // A reused result set (from the finished-result cache or a similar
@@ -1723,7 +2934,7 @@ async function localIndexSuggestions(
   try {
     const db = ctx.db<typeof schema>();
     const rows = await db.select().from(schema.kvCache);
-    const prefix = `search:${kind}:`;
+    const prefix = `search2:${kind}:`;
     for (const row of rows) {
       if (!row.key.startsWith(prefix)) continue;
       if (Date.now() - row.fetchedAt > 10 * 60 * 1000) continue;
@@ -1752,317 +2963,157 @@ async function localIndexSuggestions(
   return { suggestions: out, exact };
 }
 
-// Fuzzy candidate titles from Wikipedia's own search (opensearch),
-// which tolerates typos the film databases do not: "incepton"
-// finds the "Inception" article. The English Wikipedia answers
-// first; only when it finds nothing does the user's-language
-// Wikipedia get its turn — one source at a time, like every other
-// layer. Returns the wiki that answered and its article titles
-// (disambiguation suffixes stripped).
-async function wikiCandidates(
-  query: string,
-  lang: string | undefined,
-): Promise<{ wiki: "en" | "local"; titles: string[] }> {
-  const clean = (t: string) => t.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  const ask = async (host: string): Promise<string[]> => {
-    try {
-      const d = await fetchJson(
-        `https://${host}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=5&namespace=0&format=json`,
-        5000,
-      );
-      if (Array.isArray(d) && Array.isArray(d[1])) {
-        return (d[1] as unknown[]).filter((t): t is string => typeof t === "string").map(clean).filter(Boolean);
-      }
-    } catch {
-      // one wiki down: the next layer decides
-    }
-    return [];
-  };
-  const en = await ask("en");
-  if (en.length > 0) return { wiki: "en", titles: en };
-  if (lang && lang !== "en") {
-    const local = await ask(lang);
-    if (local.length > 0) return { wiki: "local", titles: local };
-  }
-  return { wiki: "en", titles: [] };
-}
 
-// IMDb IDs for Wikipedia article titles, resolved through the
-// articles' Wikidata items (P345) in ONE call — how a Portuguese
-// article name ("Clube da Luta") becomes the film's IMDb ID when
-// the film databases only know the original title.
-async function wikiImdbIds(wiki: "en" | "local", lang: string | undefined, titles: string[]): Promise<string[]> {
-  if (titles.length === 0) return [];
-  try {
-    const site = wiki === "en" ? "enwiki" : `${lang ?? "pt"}wiki`;
-    const d = await fetchJson(
-      `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=${site}&titles=${titles.slice(0, 5).map(encodeURIComponent).join("|")}&props=claims&format=json`,
-      6000,
-    );
-    const out: string[] = [];
-    if (isRecord(d) && isRecord(d["entities"])) {
-      for (const ent of Object.values(d["entities"])) {
-        if (!isRecord(ent)) continue;
-        const claimsRec = ent["claims"];
-        if (!isRecord(claimsRec)) continue;
-        const claims = claimsRec["P345"];
-        if (!Array.isArray(claims)) continue;
-        for (const c of claims) {
-          if (!isRecord(c) || !isRecord(c["mainsnak"]) || !isRecord(c["mainsnak"]["datavalue"])) continue;
-          const v = c["mainsnak"]["datavalue"]["value"];
-          if (typeof v === "string" && /^tt\d+$/.test(v) && !out.includes(v)) out.push(v);
-        }
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
+// The search, after the Web version's system was ported in
+// (Daniel: bring the Web's much more complete search here,
+// keeping everything the original already did well):
+//
+//  - The FAST phase is unchanged in spirit: the local index plus
+//    the single fastest source, names first, so something real is
+//    on screen immediately; the refinement completes it behind.
+//  - The FULL search consults the SAME sources in parallel and
+//    merges them with a fixed priority — it used to be layers
+//    where each source only ran when every source above it found
+//    nothing, so one source having a bad moment (the shared OMDb
+//    key at its limit) changed the SHAPE of the answer, and the
+//    same search came back different every time. Now a failing
+//    source simply does not contribute that once, and the
+//    retrying fetches make even that rare.
+//  - BEFORE the sources, a Portuguese title is IDENTIFIED to its
+//    work by similarity (identifyPtTitle): the identified work
+//    enters at the top, its saga family enters through Wikidata's
+//    series link, and — on a near-exact identification — the
+//    sources that only index English are asked again with the
+//    ORIGINAL title, which is what they understand.
+//  - Nothing depends on OMDb anymore: a work's core (IMDb ID,
+//    year, Portuguese name) and its poster can come straight
+//    from Wikidata + the Wikipedia article image, so the search
+//    survives the shared key's limit entirely.
+//  - Wikipedia's corrected spellings and full-text titles (the
+//    subtitle path) enter as candidates through the same sources;
+//    the inference normalization remains as the last resort, only
+//    when nothing strong was found.
+//  - Posters still travel separately: names first, covers filled
+//    in the background by fetchSuggestionPosters.
+//  - A result is only written to the finished-result cache when
+//    it is STRONG (below) — a weak answer recorded in a bad
+//    moment used to repeat itself for ten minutes.
 async function collectSuggestions(
   ctx: Ctx,
   query: string,
   kind: "film" | "series" | "anime",
   opts?: { lang?: string; fast?: boolean; firstPhase?: boolean; mergeSecond?: boolean },
 ): Promise<Suggestion[]> {
-  // The search is LAYERED, by priority — never several sources at
-  // once (that was the slowness: every keystroke used to fire OMDb,
-  // TVMaze, Wikidata and an inference call together and wait for
-  // the slowest):
-  //   0. the finished-result cache, then the LOCAL index (Daniel's
-  //      own catalog + similar past searches) — no network at all.
-  //      An exact local title match answers the search by itself.
-  //   1. ONE source: OMDb for films, TVMaze for series/anime
-  //      (TVMaze's own search already tolerates typos).
-  //   2. only if layer 1 found nothing, the second source.
-  //   3. only if still nothing, typo/translation tolerance:
-  //      Wikipedia's fuzzy search resolves the intended title,
-  //      then — last resort — the normalization inference.
-  // Each layer runs only when every layer above it found nothing,
-  // so the common search costs a single fast source call.
-  const searchCacheKey = `search:${kind}:${opts?.lang ?? ""}:${query.trim().toLowerCase()}`;
-  const cachedSearch = await kvGet(ctx, searchCacheKey, 10 * 60 * 1000);
-  if (cachedSearch !== null) {
-    try {
-      const parsed = JSON.parse(cachedSearch) as unknown;
-      if (Array.isArray(parsed)) {
-        // Sets cached by older searches can carry strays; only the
-        // suggestions that themselves match the query may answer.
-        const clean = filterRelevant(query.trim(), parsed as Suggestion[]);
-        if (clean.length > 0) return refreshPosterUrls(ctx, clean);
+  const rawQ = query.trim();
+  // A trailing year ("Senhor dos Anéis, 2002") is a hint, not
+  // part of the title.
+  let yearHint: number | null = null;
+  let titleQ = rawQ;
+  const ym = rawQ.match(/^(.*?)[,\s]+(19\d{2}|20\d{2})$/);
+  if (ym && ym[1] && ym[1].trim().length >= 2) {
+    titleQ = ym[1].trim();
+    yearHint = Number(ym[2]);
+  }
+  const lang = opts?.lang ?? "pt";
+  // "search2": the key's version changed with this search — the
+  // old key still held the impoverished results of the era when
+  // everything depended on OMDb, and they are abandoned at once
+  // instead of expiring over ten minutes.
+  const searchCacheKey = `search2:${kind}:${lang}:${rawQ.toLowerCase()}`;
+  if (!opts?.firstPhase) {
+    const cachedSearch = await kvGet(ctx, searchCacheKey, 10 * 60 * 1000);
+    if (cachedSearch !== null) {
+      try {
+        const parsed = JSON.parse(cachedSearch) as unknown;
+        if (Array.isArray(parsed)) {
+          // Sets cached by older searches can carry strays; only
+          // the suggestions that themselves match the query may
+          // answer.
+          const clean = filterRelevant(titleQ, parsed as Suggestion[]);
+          if (clean.length > 0) return refreshPosterUrls(ctx, clean);
+        }
+      } catch {
+        // unreadable entry: run the search live
       }
-    } catch {
-      // unreadable entry: run the search live
     }
   }
-  const local = await localIndexSuggestions(ctx, query.trim(), kind, opts?.lang);
-  if (local.exact) {
-    if (local.suggestions.length > 0) {
-      await kvPut(ctx, searchCacheKey, JSON.stringify(local.suggestions));
-    }
-    return refreshPosterUrls(ctx, local.suggestions);
-  }
-  const seen = new Set<string>();
-  const seenTitles = new Set<string>();
-  type Pending = {
+  const local = await localIndexSuggestions(ctx, titleQ, kind, lang);
+
+  interface Entry {
     sourceKey: string;
     kind: "film" | "series" | "anime";
     title: string;
+    titleLocal: string | null;
     year: number | null;
     posterRemote: string | null;
     posterHint: string;
     imdbId: string | null;
     tvmazeId: number | null;
     via: string;
-  };
-  const pending: Pending[] = [];
-  // Local matches lead the final list; seed the dedupe sets with
-  // them so no source below repeats a title the local index found.
-  for (const s of local.suggestions) {
-    seen.add(s.sourceKey);
-    seenTitles.add(`${normTitle(s.title)}:${s.year ?? ""}`);
+    prio: number;
+    wd: number;
+    seq: number;
   }
-  const pushOmdb = (
+  const entries: Entry[] = [];
+  let seq = 0;
+  // Catalog rows are already Suggestions with their posters
+  // resolved; they ride in a side list and lead the final merge.
+  const addOmdb = (
     rows: Array<{ imdbId: string; title: string; year: number | null; poster: string | null }>,
-    k: "film" | "series" | "anime",
+    prio: number,
     via: string,
   ) => {
     for (const r of rows) {
-      if (pending.length >= 8) return;
-      const key = `imdb:${r.imdbId}`;
-      if (seen.has(key)) continue;
-      const titleKey = `${normTitle(r.title)}:${r.year ?? ""}`;
-      if (seenTitles.has(titleKey)) continue;
-      seen.add(key);
-      seenTitles.add(titleKey);
-      pending.push({
-        sourceKey: key,
-        kind: k,
-        title: r.title,
-        year: r.year,
-        posterRemote: r.poster,
-        posterHint: `posters/${r.imdbId}.jpg`,
-        imdbId: r.imdbId,
-        tvmazeId: null,
-        via,
+      entries.push({
+        sourceKey: `imdb:${r.imdbId}`, kind, title: r.title, titleLocal: null, year: r.year,
+        posterRemote: r.poster, posterHint: `posters/${r.imdbId}.jpg`,
+        imdbId: r.imdbId, tvmazeId: null, via, prio, wd: 0, seq: seq++,
       });
     }
   };
-  const pushMaze = (rows: TvmazeShow[], k: "series" | "anime", via: string) => {
+  const addMaze = (rows: TvmazeShow[], prio: number, via: string) => {
     for (const r of rows) {
-      if (pending.length >= 8) return;
-      const key = `maze:${r.id}`;
-      if (seen.has(key)) continue;
-      const titleKey = `${normTitle(r.name)}:${r.year ?? ""}`;
-      if (seenTitles.has(titleKey)) continue;
-      seen.add(key);
-      seenTitles.add(titleKey);
-      pending.push({
-        sourceKey: key,
-        kind: k,
-        title: r.name,
-        year: r.year,
+      entries.push({
+        sourceKey: `maze:${r.id}`, kind, title: r.name, titleLocal: null, year: r.year,
         // Suggestion rows are small: the medium TVMaze image (a
         // fraction of the original's bytes) under its OWN key, so
         // search stays light and the catalog poster — stored by
         // the add path under posters/ — keeps its full resolution.
-        posterRemote: r.imageMedium ?? r.image,
-        posterHint: `sugg/tvmaze-${r.id}.jpg`,
-        imdbId: r.imdbId,
-        tvmazeId: r.id,
-        via,
+        posterRemote: r.imageMedium ?? r.image, posterHint: `sugg/tvmaze-${r.id}.jpg`,
+        imdbId: r.imdbId, tvmazeId: r.id, via, prio, wd: 0, seq: seq++,
       });
     }
   };
-  // One source at a time: each pass talks to a single source, for
-  // one candidate string at a time, and the next pass only runs
-  // when everything above it found nothing.
-  const passOmdb = async (candidates: string[], type: "movie" | "series") => {
-    for (const c of candidates) {
-      if (pending.length >= 8) break;
-      pushOmdb(await omdbSearch(c, type), kind, c);
+  const addTmdb = (rows: TmdbRow[], prio: number) => {
+    for (const r of rows) {
+      entries.push({
+        sourceKey: `imdb:${r.imdbId}`, kind, title: r.title, titleLocal: r.titleLocal, year: r.year,
+        posterRemote: r.poster, posterHint: `posters/${r.imdbId}.jpg`,
+        imdbId: r.imdbId, tvmazeId: null, via: "TMDB", prio, wd: 0, seq: seq++,
+      });
     }
   };
-  const passMaze = async (candidates: string[]) => {
-    const k = kind === "anime" ? "anime" : "series";
-    for (const c of candidates) {
-      if (pending.length >= 8) break;
-      pushMaze(await tvmazeSearch(c), k, c);
-    }
+  const addWiki = (rows: WdRow[], prio: number, noWd = false) => {
+    rows.forEach((r, i) => {
+      entries.push({
+        sourceKey: `imdb:${r.imdbId}`, kind, title: r.title, titleLocal: r.titleLocal, year: r.year,
+        posterRemote: r.posterRemote, posterHint: `posters/${r.imdbId}.jpg`,
+        imdbId: r.imdbId, tvmazeId: null, via: rawQ, prio,
+        // The first Wikidata hit is that title's canonical work
+        // in the searcher's language: it wins ties in favour of
+        // the right title when several works share a name.
+        wd: !noWd && i === 0 ? 1 : 0, seq: seq++,
+      });
+    });
   };
-  const q = query.trim();
-  // LAYER 1 — the primary source, alone.
-  if (kind === "film") {
-    await passOmdb([q], "movie");
-    if (pending.length === 0) {
-      // Same source, exact-title endpoint: catches the film whose
-      // name the list search missed.
-      const exact = await omdbByTitle(q);
-      if (exact?.imdbId) {
-        pushOmdb(
-          [{ imdbId: exact.imdbId, title: exact.title, year: exact.year, poster: exact.poster }],
-          "film",
-          q,
-        );
-      }
-    }
-  } else {
-    await passMaze([q]);
-  }
-  // LAYER 2 — the second source, only when layer 1 found nothing.
-  // The FAST first phase of a search skips it entirely: the names
-  // from the fastest source go on screen first, and the slower
-  // sources correct and complete them in the background phase.
-  if (!opts?.firstPhase && pending.length === 0 && kind === "series") {
-    await passOmdb([q], "series");
-  }
-  if (!opts?.firstPhase && pending.length === 0 && kind === "anime") {
-    await passOmdb([q], "series");
-    if (pending.length === 0) await passOmdb([q], "movie");
-  }
-  // REFINEMENT merge — the background second phase of a search
-  // whose fast names are already on screen: the slower, more
-  // precise second source is merged in even when the fast source
-  // found titles, completing the list (new works append through
-  // the same dedupe sets; the localized-title pass below corrects
-  // the names). Films need no merge: OMDb is both their fast and
-  // their precise source, completed by the exact-title endpoint
-  // and the localized titles.
-  if (opts?.mergeSecond && kind === "series") {
-    await passOmdb([q], "series");
-  }
-  if (opts?.mergeSecond && kind === "anime") {
-    await passOmdb([q], "series");
-    await passOmdb([q], "movie");
-  }
-  // LAYER 3 — typo/translation tolerance, only when the databases
-  // themselves found nothing. Wikipedia's search forgives typos
-  // ("incepton" → Inception) and knows localized names; its best
-  // candidate goes back through the primary source, one at a time.
-  if (pending.length === 0 && !opts?.fast && !opts?.firstPhase) {
-    const wiki = await wikiCandidates(q, opts?.lang);
-    for (const t of wiki.titles.slice(0, 3)) {
-      if (pending.length > 0) break;
-      if (t.toLowerCase() === q.toLowerCase()) continue;
-      if (kind === "film") await passOmdb([t], "movie");
-      else await passMaze([t]);
-    }
-    if (pending.length === 0 && wiki.titles.length > 0) {
-      // The candidate may be a localized article name the film
-      // databases cannot read ("Clube da Luta"): resolve it to
-      // IMDb IDs through Wikidata and fetch those directly.
-      const ids = await wikiImdbIds(wiki.wiki, opts?.lang, wiki.titles);
-      for (const id of ids.slice(0, 4)) {
-        if (pending.length >= 8) break;
-        const d = await omdbById(id);
-        if (d?.imdbId) {
-          pushOmdb([{ imdbId: d.imdbId, title: d.title, year: d.year, poster: d.poster }], kind, q);
-        }
-      }
-    }
-  }
-  // LAYER 4 — last resort: the normalization inference names the
-  // probable original titles (another language, a spelling fix);
-  // each candidate goes through the primary source, one at a time.
-  if (pending.length === 0 && !opts?.fast && !opts?.firstPhase) {
-    const extra = (await normalizeCandidates(ctx, query)).filter(
-      (c) => c.toLowerCase() !== q.toLowerCase(),
-    );
-    if (extra.length > 0) {
-      if (kind === "film") {
-        await passOmdb(extra, "movie");
-      } else {
-        await passMaze(extra);
-        if (pending.length === 0) await passOmdb(extra, "series");
-      }
-    }
-  }
-  // Localized names (films and series; anime keeps its original
-  // name, per its own EN/romaji title system): resolved from
-  // Wikidata by IMDb ID, only when a label in the user's language
-  // is attested and actually differs from the original title. The
-  // lookup starts NOW so it runs in parallel with the poster
-  // downloads instead of queuing behind them.
-  const localizedPromise =
-    !opts?.firstPhase && kind !== "anime" && opts?.lang && pending.some((p) => p.imdbId)
-      ? wikidataLocalizedTitles(
-          ctx,
-          pending.filter((p) => p.imdbId).map((p) => p.imdbId as string),
-          opts.lang,
-          4000,
-        )
-      : null;
-  const [out, localized] = await Promise.all([
+
+  // NAMES FIRST assembly (shared by both phases): a suggestion
+  // leaves with its poster only when the cover already sits in
+  // local storage; otherwise a background poster job is left
+  // behind for fetchSuggestionPosters.
+  const assemble = async (list: Entry[]): Promise<Suggestion[]> =>
     Promise.all(
-      pending.map(async (p) => {
-        // NAMES FIRST: the answer leaves with the titles as soon
-        // as they are known. A poster already in local storage
-        // rides along; one that is not becomes a background poster
-        // job (fetchSuggestionPosters) — the cover fills in while
-        // the person is already reading the names. Downloading
-        // eight posters before answering used to be the slowest
-        // part of every search.
+      list.map(async (p) => {
         let posterUrl: string | null = null;
         try {
           const head = await ctx.blobs.head(p.posterHint);
@@ -2071,17 +3122,13 @@ async function collectSuggestions(
           posterUrl = null;
         }
         if (!posterUrl && p.posterRemote) {
-          await kvPut(
-            ctx,
-            `posterjob:${p.sourceKey}`,
-            JSON.stringify({ url: p.posterRemote, hint: p.posterHint }),
-          );
+          await kvPut(ctx, `posterjob:${p.sourceKey}`, JSON.stringify({ url: p.posterRemote, hint: p.posterHint }));
         }
         return {
           sourceKey: p.sourceKey,
           kind: p.kind,
           title: p.title,
-          titleLocal: null,
+          titleLocal: p.titleLocal,
           year: p.year,
           posterUrl,
           imdbId: p.imdbId,
@@ -2089,33 +3136,459 @@ async function collectSuggestions(
           via: p.via,
         } as Suggestion;
       }),
-    ),
-    localizedPromise,
-  ]);
-  if (localized) {
-    for (const s of out) {
-      if (!s.imdbId) continue;
-      const labels = localized.get(s.imdbId);
-      const pick = labels?.find((l) => l.toLowerCase() !== s.title.toLowerCase());
-      if (pick) s.titleLocal = pick;
+    );
+  const mergeLocalFirst = (list: Suggestion[]): Suggestion[] => {
+    const merged: Suggestion[] = [];
+    const seenKeys = new Set<string>();
+    for (const s of [...local.suggestions, ...list]) {
+      if (seenKeys.has(s.sourceKey)) continue;
+      seenKeys.add(s.sourceKey);
+      merged.push(s);
+      if (merged.length >= 8) break;
+    }
+    return merged;
+  };
+
+  // FAST phase: the local index + the single fastest source only
+  // (OMDb for films, TVMaze for series/anime — TVMaze's own
+  // search already tolerates typos), names on screen at once.
+  // It never writes the finished-result cache: its names are
+  // provisional, and the background refinement of the same query
+  // must not be answered by them.
+  if (opts?.firstPhase) {
+    if (kind === "film") {
+      addOmdb(await omdbSearch(titleQ, "movie"), 1, rawQ);
+      if (entries.length === 0) {
+        // Same source, exact-title endpoint: catches the film
+        // whose name the list search missed.
+        const exact = await omdbByTitle(titleQ);
+        if (exact?.imdbId) {
+          addOmdb([{ imdbId: exact.imdbId, title: exact.title, year: exact.year, poster: exact.poster }], 1, rawQ);
+        }
+      }
+    } else {
+      addMaze(await tvmazeSearch(titleQ), 1, rawQ);
+    }
+    entries.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
+    return refreshPosterUrls(ctx, mergeLocalFirst(await assemble(entries)));
+  }
+
+  // ---- FULL search: the Web system, in parallel ----
+  const addIdentified = (row: { imdbId: string; title: string; titleLocal: string | null; year: number | null; poster: string | null }) => {
+    entries.push({
+      sourceKey: `imdb:${row.imdbId}`, kind, title: row.title, titleLocal: row.titleLocal, year: row.year,
+      posterRemote: row.poster, posterHint: `posters/${row.imdbId}.jpg`,
+      imdbId: row.imdbId, tvmazeId: null, via: rawQ, prio: 0, wd: 1, seq: seq++,
+    });
+  };
+  // The identified work becomes a suggestion even when OMDb does
+  // not answer (the shared key's limit): title and year come from
+  // Wikidata, and the poster — which used to arrive only through
+  // OMDb — is now the image of the work's Wikipedia article,
+  // Portuguese first.
+  const identifiedSuggestion = async (rec: IdentifiedWork): Promise<void> => {
+    const d = await omdbById(rec.imdbId);
+    const usable =
+      d && d.imdbId && !(kind === "film" && d.type !== "movie") && !(kind === "series" && d.type !== "series") ? d : null;
+    if (usable) {
+      addIdentified({
+        imdbId: rec.imdbId,
+        title: usable.title,
+        titleLocal: rec.titlePt && normTitle(rec.titlePt) !== normTitle(usable.title) ? rec.titlePt : null,
+        year: usable.year,
+        poster: usable.poster,
+      });
+      return;
+    }
+    const poster = await wikiPosterFor(rec.wikiPt ?? rec.titlePt, rec.wikiEn ?? rec.titleOrig);
+    addIdentified({
+      imdbId: rec.imdbId,
+      title: rec.titleOrig ?? rec.titlePt ?? "",
+      titleLocal:
+        rec.titlePt && rec.titleOrig && normTitle(rec.titlePt) !== normTitle(rec.titleOrig) ? rec.titlePt : null,
+      year: rec.year,
+      poster,
+    });
+  };
+  // The identified work's family — the other titles of the same
+  // saga — enters through Wikidata's series link, without
+  // passing through OMDb: it is what guarantees the whole
+  // trilogy in the list even when the shared OMDb key is at its
+  // limit, which was exactly when the search "changed nothing".
+  const familyJob = async (rec: IdentifiedWork, prio: number): Promise<void> => {
+    try {
+      const qid = rec.qid ?? (await wikidataQidByImdb(ctx, rec.imdbId));
+      if (!qid) return;
+      const rows = await wikidataSeriesSiblings(ctx, qid, kind);
+      for (const r of rows) {
+        if (r.imdbId === rec.imdbId) continue;
+        entries.push({
+          sourceKey: `imdb:${r.imdbId}`, kind, title: r.title, titleLocal: r.titleLocal, year: r.year,
+          posterRemote: r.posterRemote, posterHint: `posters/${r.imdbId}.jpg`,
+          imdbId: r.imdbId, tvmazeId: null, via: rawQ, prio, wd: 0, seq: seq++,
+        });
+      }
+    } catch {
+      // the family is a bonus: its failure changes nothing else
+    }
+  };
+
+  const jobs: Array<Promise<unknown>> = [];
+  // Identification first: with the Portuguese title resolved to
+  // the work, its suggestion enters directly — and the sources
+  // that only index English (OMDb, TVMaze) are asked again with
+  // the identified ORIGINAL title, which is what they
+  // understand. It is the difference between "searching for
+  // Clube da Luta in an English index" and "knowing it is Fight
+  // Club and searching for Fight Club".
+  const identifyP = identifyPtTitle(ctx, titleQ, kind, lang, yearHint);
+  jobs.push(
+    identifyP.then(async (rec) => {
+      if (!rec) return;
+      const subs: Array<Promise<unknown>> = [identifiedSuggestion(rec), familyJob(rec, 1)];
+      const orig = rec.titleOrig;
+      // The new round with the original title — which fills the
+      // list with the work's family — only happens on a
+      // near-exact identification (dictionary and catalog carry
+      // sim = 1). An edit-distance identification may be the
+      // wrong film ("o retorno do rei" → "Return of the Jedi"),
+      // and the round turned the guess into a flood of the wrong
+      // franchise, pushing the right work out of the list. The
+      // identified suggestion, alone, still enters: when the
+      // guess is right, it is enough.
+      if (orig && rec.sim >= 0.95 && normTitle(orig) !== normTitle(titleQ)) {
+        if (kind === "film") {
+          subs.push(omdbSearch(orig, "movie").then((rows) => addOmdb(rows, 1, orig)));
+          subs.push(tmdbSearchTitles(ctx, orig, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+        } else if (kind === "series") {
+          subs.push(tvmazeSearch(orig).then((rows) => addMaze(rows, 1, orig)));
+          subs.push(tmdbSearchTitles(ctx, orig, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+          subs.push(omdbSearch(orig, "series").then((rows) => addOmdb(rows, 2, orig)));
+        } else {
+          subs.push(tvmazeSearch(orig).then((rows) => addMaze(rows, 1, orig)));
+          subs.push(tmdbSearchTitles(ctx, orig, kind, lang, yearHint).then((rows) => addTmdb(rows, 2)));
+        }
+      }
+      await Promise.all(subs);
+    }).catch(() => undefined),
+  );
+  if (kind === "film") {
+    jobs.push(tmdbSearchTitles(ctx, titleQ, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+    jobs.push(omdbSearch(titleQ, "movie").then((rows) => addOmdb(rows, 1, rawQ)));
+    jobs.push(wikidataSearchRows(titleQ, kind, lang).then((rows) => addWiki(rows, 2)));
+    jobs.push(tvmazeSearch(titleQ).then((rows) => addMaze(rows, 3, rawQ)));
+  } else if (kind === "series") {
+    jobs.push(tmdbSearchTitles(ctx, titleQ, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+    jobs.push(tvmazeSearch(titleQ).then((rows) => addMaze(rows, 1, rawQ)));
+    jobs.push(omdbSearch(titleQ, "series").then((rows) => addOmdb(rows, 2, rawQ)));
+    jobs.push(wikidataSearchRows(titleQ, kind, lang).then((rows) => addWiki(rows, 3)));
+  } else {
+    jobs.push(
+      tvmazeSearch(titleQ).then((rows) =>
+        addMaze(rows.filter((s) => s.type === "Animation" || s.genres.includes("Anime")), 1, rawQ),
+      ),
+    );
+    jobs.push(tmdbSearchTitles(ctx, titleQ, kind, lang, yearHint).then((rows) => addTmdb(rows, 2)));
+    jobs.push(omdbSearch(titleQ, "series").then((rows) => addOmdb(rows, 3, rawQ)));
+    jobs.push(wikidataSearchRows(titleQ, kind, lang).then((rows) => addWiki(rows, 4)));
+  }
+  // Candidates with the corrected spelling enter as a last
+  // source, always — not only when the rest fails. They come
+  // from three readings of Wikipedia: the lookalike titles
+  // (opensearch), the full-text search's "did you mean", which
+  // corrects real typos, and the titles the full-text search
+  // finds — this last one is what turns a subtitle-only search
+  // ("as duas torres") into the work's full title. Each candidate
+  // goes through the SAME sources as the main search, TMDB
+  // included (it is the one that understands the Portuguese
+  // title): before, a candidate — often the Portuguese name, or
+  // the right name behind a typo — only went to OMDb/TVMaze,
+  // which index English only, and to Wikidata: Wikipedia found
+  // the right name and the follow-up search found nothing with
+  // it.
+  const cleanCand = (c: string): string =>
+    String(c || "")
+      .replace(/\s*\((?:\d{4}\s+)?(?:filme|film|série|serie|tv series|telenovela|anime)[^)]*\)\s*$/i, "")
+      .trim();
+  const candidateJobs = (cand: string): Array<Promise<unknown>> => {
+    const subs: Array<Promise<unknown>> = [];
+    if (kind === "film") {
+      subs.push(tmdbSearchTitles(ctx, cand, kind, lang, yearHint).then((rows) => addTmdb(rows, 5)));
+      subs.push(omdbSearch(cand, "movie").then((rows) => addOmdb(rows, 5, cand)));
+    } else if (kind === "series") {
+      subs.push(tmdbSearchTitles(ctx, cand, kind, lang, yearHint).then((rows) => addTmdb(rows, 5)));
+      subs.push(tvmazeSearch(cand).then((rows) => addMaze(rows, 5, cand)));
+      subs.push(omdbSearch(cand, "series").then((rows) => addOmdb(rows, 5, cand)));
+    } else {
+      subs.push(tvmazeSearch(cand).then((rows) => addMaze(rows, 5, cand)));
+      subs.push(tmdbSearchTitles(ctx, cand, kind, lang, yearHint).then((rows) => addTmdb(rows, 5)));
+    }
+    subs.push(wikidataSearchRows(cand, kind, lang).then((rows) => addWiki(rows, 5, true)));
+    return subs;
+  };
+  jobs.push(
+    Promise.all([wikiFuzzyTitles(titleQ, lang), wikiDidYouMean(titleQ, lang), wikiSearchTitles(titleQ, lang)])
+      .then(async (got) => {
+        const seenC = new Set<string>();
+        const cands: string[] = [];
+        // The order of the candidates decides who gets asked —
+        // only the first few enter. The corrected spelling leads,
+        // then the full-text titles: it is what brings the work's
+        // full title when the search is only the subtitle. The
+        // opensearch lookalikes used to come first and fill the
+        // whole queue with wrong neighbours, and the right title
+        // was never asked to any source.
+        for (const c of [...(got[1] ?? []), ...(got[2] ?? []), ...(got[0] ?? [])]) {
+          const cc = cleanCand(c);
+          const nc = normTitle(cc);
+          if (!cc || nc === normTitle(titleQ) || seenC.has(nc)) continue;
+          seenC.add(nc);
+          cands.push(cc);
+        }
+        const subs: Array<Promise<unknown>> = [];
+        for (const cand of cands.slice(0, 5)) subs.push(...candidateJobs(cand));
+        // The corrected spelling also goes through the
+        // identifier: whoever typed "clubi da luta" is corrected
+        // to "Clube da Luta" — and THAT title is what the
+        // identifier resolves to the work, even with OMDb down.
+        if (lang === "pt" && cands.length > 0) {
+          const firstCand = cands[0] as string;
+          subs.push(
+            identifyPtTitle(ctx, firstCand, kind, lang, yearHint).then(async (rec) => {
+              if (!rec) return;
+              // The candidate's work only enters if it also talks
+              // to what the person typed: the candidate's
+              // identification is coherent with the candidate
+              // itself, so when the source returns a wrong
+              // neighbour as first candidate, without this check
+              // a film nobody searched for was crowned at the top
+              // of the list.
+              const qSim = Math.max(
+                titleSimilarity(titleQ, rec.titlePt ?? ""),
+                titleSimilarity(titleQ, rec.titleOrig ?? ""),
+              );
+              if (qSim < 0.62) return;
+              const inner: Array<Promise<unknown>> = [identifiedSuggestion(rec), familyJob(rec, 2)];
+              const orig2 = rec.titleOrig;
+              if (orig2 && rec.sim >= 0.95 && normTitle(orig2) !== normTitle(titleQ) && normTitle(orig2) !== normTitle(firstCand)) {
+                if (kind === "film") inner.push(omdbSearch(orig2, "movie").then((rows) => addOmdb(rows, 5, orig2)));
+                else inner.push(tvmazeSearch(orig2).then((rows) => addMaze(rows, 5, orig2)));
+              }
+              await Promise.all(inner);
+            }).catch(() => undefined),
+          );
+        }
+        await Promise.all(subs);
+      })
+      .catch(() => undefined),
+  );
+  await Promise.all(jobs);
+
+  // Localized names (films and series; anime keeps its original
+  // name, per its own EN/romaji title system): resolved from
+  // Wikidata by IMDb ID, only when a label in the user's language
+  // is attested and actually differs from the original title.
+  // Rows that already carry one (TMDB, Wikidata, the identifier)
+  // keep theirs.
+  if (kind !== "anime") {
+    const imdbIds = [...new Set(entries.map((e) => e.imdbId).filter((x): x is string => !!x))];
+    if (imdbIds.length > 0) {
+      const localized = await wikidataLocalizedTitles(ctx, imdbIds, lang, 4000);
+      for (const e of entries) {
+        if (!e.imdbId || e.titleLocal) continue;
+        const labels = localized.get(e.imdbId);
+        const pick = labels?.find((l) => l.toLowerCase() !== e.title.toLowerCase());
+        if (pick) e.titleLocal = pick;
+      }
     }
   }
-  // Local matches lead; source results follow, deduped, capped.
-  const merged: Suggestion[] = [];
-  const mergedSeen = new Set<string>();
-  for (const s of [...local.suggestions, ...out]) {
-    if (mergedSeen.has(s.sourceKey)) continue;
-    mergedSeen.add(s.sourceKey);
-    merged.push(s);
-    if (merged.length >= 8) break;
+
+  // Ranking: every entry is scored against what was typed —
+  // exact, canonical-Wikidata, partial, typo-tolerant and
+  // continuous similarity, plus the year hint — then duplicates
+  // of the same work (arriving from two sources) merge into one
+  // suggestion carrying the best of each copy.
+  const qn = normTitle(titleQ);
+  interface Ranked {
+    e: Entry;
+    exact: number;
+    partial: number;
+    fuzzy: number;
+    sim: number;
+    yearHit: number;
   }
-  // Only real results are cached — an empty answer may just be a
-  // source having a bad moment, and must never stick for minutes.
-  // The fast first phase never writes the finished-result cache:
-  // its names are provisional, and the background refinement of
-  // the same query must not be answered by them.
-  if (merged.length > 0 && !opts?.firstPhase) await kvPut(ctx, searchCacheKey, JSON.stringify(merged));
-  return refreshPosterUrls(ctx, merged);
+  const rankOf = (e: Entry): Ranked => {
+    const nt = normTitle(e.title);
+    const nl = e.titleLocal ? normTitle(e.titleLocal) : "";
+    let exact = nt === qn || nl === qn ? 1 : 0;
+    // A "no perfection needed" hit: without the leading article
+    // on both sides, or citing only one part of the title (the
+    // main name or just the subtitle), is also an exact hit —
+    // "senhor dos aneis" and "as duas torres" rise to the top as
+    // if the whole title had been typed.
+    if (!exact) {
+      const qc0 = stripLeadArticle(qn);
+      if (qc0) {
+        const cores = [stripLeadArticle(nt)];
+        if (nl) cores.push(stripLeadArticle(nl));
+        for (const t of [e.title, e.titleLocal]) {
+          if (t) for (const p of titlePartsRaw(t)) cores.push(stripLeadArticle(normTitle(p)));
+        }
+        if (cores.includes(qc0)) exact = 1;
+      }
+    }
+    let partial =
+      !exact && qn.length >= 4 && (nt.startsWith(qn) || (nl !== "" && nl.startsWith(qn)) || nt.includes(qn) || (nl !== "" && nl.includes(qn)))
+        ? 1
+        : 0;
+    if (!exact && !partial && qn.length >= 4) {
+      const qc1 = stripLeadArticle(qn);
+      const nc1 = stripLeadArticle(nt);
+      const nl1 = nl ? stripLeadArticle(nl) : "";
+      if (qc1.length >= 4 && (nc1.includes(qc1) || (nl1 !== "" && nl1.includes(qc1)) || qc1.includes(nc1))) partial = 1;
+    }
+    // A "with a typo" hit: the title the source returned is what
+    // the person meant, a few edit steps from what they typed.
+    // It counts as a strong hit in the ordering and unlocks the
+    // cache — without it, the right work came back lost in the
+    // middle of the list (or off it) when the spelling was off.
+    const fuzzy = !exact && !partial && (fuzzyTitleHit(qn, nt) || (nl !== "" && fuzzyTitleHit(qn, nl))) ? 1 : 0;
+    const sim = Math.max(titleSimilarity(titleQ, e.title), e.titleLocal ? titleSimilarity(titleQ, e.titleLocal) : 0);
+    const yearHit =
+      yearHint !== null && e.year !== null ? (e.year === yearHint ? 2 : Math.abs(e.year - yearHint) <= 1 ? 1 : 0) : 0;
+    return { e, exact, partial, fuzzy, sim, yearHit };
+  };
+  const survivors: Ranked[] = [];
+  const byKey = new Map<string, Ranked>();
+  const byTitleYear = new Map<string, Ranked>();
+  const byImdb = new Map<string, Ranked>();
+  for (const e of entries) {
+    const r = rankOf(e);
+    const tk = `${normTitle(e.title)}:${e.year ?? ""}`;
+    const sv = byKey.get(e.sourceKey) ?? (e.imdbId ? byImdb.get(e.imdbId) : undefined) ?? byTitleYear.get(tk);
+    if (sv) {
+      const k = sv.e;
+      if (!k.posterRemote && e.posterRemote) {
+        k.posterRemote = e.posterRemote;
+        k.posterHint = e.posterHint;
+      }
+      if (!k.imdbId && e.imdbId) {
+        k.imdbId = e.imdbId;
+        k.sourceKey = `imdb:${e.imdbId}`;
+        byImdb.set(e.imdbId, sv);
+      }
+      if (!k.tvmazeId && e.tvmazeId) k.tvmazeId = e.tvmazeId;
+      if (!k.titleLocal && e.titleLocal) k.titleLocal = e.titleLocal;
+      if (k.year === null && e.year) k.year = e.year;
+      sv.exact = Math.max(sv.exact, r.exact);
+      sv.partial = Math.max(sv.partial, r.partial);
+      sv.fuzzy = Math.max(sv.fuzzy, r.fuzzy);
+      sv.sim = Math.max(sv.sim, r.sim);
+      sv.yearHit = Math.max(sv.yearHit, r.yearHit);
+      k.wd = Math.max(k.wd, e.wd);
+      k.prio = Math.min(k.prio, e.prio);
+      continue;
+    }
+    byKey.set(e.sourceKey, r);
+    byTitleYear.set(tk, r);
+    if (e.imdbId) byImdb.set(e.imdbId, r);
+    survivors.push(r);
+  }
+  survivors.sort(
+    (a, b) =>
+      b.exact - a.exact ||
+      b.e.wd - a.e.wd ||
+      b.partial - a.partial ||
+      b.fuzzy - a.fuzzy ||
+      b.sim - a.sim ||
+      b.yearHit - a.yearHit ||
+      a.e.prio - b.e.prio ||
+      a.e.seq - b.e.seq,
+  );
+  const kept: Ranked[] = [];
+  let strong = false;
+  for (const sv of survivors) {
+    // A truly strong hit is the network sources'. A title already
+    // in the person's catalog does NOT count: it enters the list
+    // with no network at all, so a search made in a bad moment
+    // (OMDb at its limit, Wikipedia down) came back "catalog
+    // only" — and, recorded in the cache as if it were a good
+    // result, repeated the same empty answer for 10 minutes even
+    // with the network already fine. That was the "without the O
+    // only mine appears; with the O everything appears": the text
+    // with the O was another cache key and searched live.
+    const isLocalRow = local.suggestions.some((s) => s.sourceKey === sv.e.sourceKey);
+    if (!isLocalRow && (sv.exact || sv.partial || sv.e.wd || sv.fuzzy || sv.sim >= 0.8)) strong = true;
+    // In a film search, TVMaze (a series database) is only the
+    // last resort: it enters as a new suggestion only when the
+    // cinema sources found almost nothing — never to pad a good
+    // list.
+    if (kind === "film" && sv.e.prio === 3 && sv.e.tvmazeId !== null && !sv.exact && !sv.e.wd && kept.length >= 3) continue;
+    if (kept.length >= 8) break;
+    kept.push(sv);
+  }
+  // Last resort, kept from the original search: when nothing
+  // strong was found at all, the normalization inference names
+  // the probable original titles (another language, a spelling
+  // fix) and each goes through the primary source. It used to be
+  // a whole layer of every hard search; now it only runs when
+  // the (much wider) net above truly caught nothing.
+  if (!strong && kept.length === 0 && !opts?.fast) {
+    const extra = (await normalizeCandidates(ctx, rawQ)).filter((c) => c.toLowerCase() !== titleQ.toLowerCase());
+    if (extra.length > 0) {
+      const before = entries.length;
+      if (kind === "film") {
+        for (const c of extra) addOmdb(await omdbSearch(c, "movie"), 6, c);
+      } else {
+        for (const c of extra) addMaze(await tvmazeSearch(c), 6, c);
+        if (entries.length === before) {
+          for (const c of extra) addOmdb(await omdbSearch(c, "series"), 6, c);
+        }
+      }
+      const fresh = entries.slice(before).map(rankOf);
+      fresh.sort((a, b) => b.sim - a.sim || a.e.seq - b.e.seq);
+      for (const r of fresh) {
+        if (kept.length >= 8) break;
+        kept.push(r);
+      }
+      if (kept.length > 0) strong = true;
+    }
+  }
+  const out = mergeLocalFirst(await assemble(kept.map((r) => r.e)));
+  // Only a search that truly found something is cached (a strong
+  // hit from the network). Recording a weak answer — from a
+  // moment when a source failed — made the same search "not
+  // work" for 10 straight minutes.
+  if (out.length > 0 && strong) await kvPut(ctx, searchCacheKey, JSON.stringify(out));
+  // The identifier's dictionary learns from the search: every
+  // confirmed local title becomes the work's address, and when
+  // the first result is exactly what was typed, the typing itself
+  // becomes an address too. Next search, that Portuguese title
+  // is identified before everything.
+  if (lang === "pt") {
+    for (const s of out) {
+      if (s.imdbId && s.titleLocal) {
+        await ptDictLearn(ctx, normTitle(s.titleLocal), {
+          imdbId: s.imdbId, titleOrig: s.title, titlePt: s.titleLocal, year: s.year, kind, qid: null, at: Date.now(),
+        });
+      }
+    }
+    const topHit = out.find((s) => !local.suggestions.some((l) => l.sourceKey === s.sourceKey)) ?? out[0];
+    if (
+      topHit &&
+      topHit.imdbId &&
+      (normTitle(topHit.title) === qn ||
+        (topHit.titleLocal && normTitle(topHit.titleLocal) === qn) ||
+        stripLeadArticle(normTitle(topHit.title)) === stripLeadArticle(qn) ||
+        (topHit.titleLocal && stripLeadArticle(normTitle(topHit.titleLocal)) === stripLeadArticle(qn)))
+    ) {
+      await ptDictLearn(ctx, qn, {
+        imdbId: topHit.imdbId, titleOrig: topHit.title, titlePt: topHit.titleLocal ?? topHit.title,
+        year: topHit.year, kind, qid: null, at: Date.now(),
+      });
+    }
+  }
+  return refreshPosterUrls(ctx, out);
 }
 
 async function insertFromSources(
@@ -2173,7 +3646,16 @@ async function insertFromSources(
     });
   }
   const synopsisEn = omdb?.plot ?? maze?.summary ?? null;
-  const synopsisPt = await translateSynopsis(ctx, synopsisEn);
+  // Portuguese synopsis: the OFFICIAL one only (TMDB pt-BR
+  // overview, else the Portuguese Wikipedia's lead) — never an AI
+  // translation of the English text. No official Portuguese →
+  // null, and the detail shows the English synopsis alone.
+  const synopsisPt = await fetchOfficialPtSynopsis(ctx, {
+    kind: args.kind,
+    imdbId: omdb?.imdbId ?? args.imdbId,
+    title: args.displayTitle ?? omdb?.title ?? maze?.name ?? null,
+    year: omdb?.year ?? maze?.year ?? null,
+  });
 
   const isAnimation =
     (omdb?.genres ?? []).some((g) => g.toLowerCase() === "animation") ||
@@ -3120,7 +4602,7 @@ export const Actions = {
   }),
 
   searchTitles: defineAction({
-    description: "Live search suggestions for a film, series or anime by name in any language, with typo tolerance. Two phases: 'fast' answers with the names from the local index and the single fastest source only (even if it is not the most precise), so names reach the screen immediately; 'refine' — fired by the client in the background while those names are already showing — runs the slower, more precise sources to correct and complete the list, its covers and its localized titles. Without a phase, the full layered search runs (local index, one source at a time, fuzzy Wikipedia/inference only when nothing is found). Suggestions carry the attested localized title for the user's language when one exists (never an invented translation).",
+    description: "Live search suggestions for a film, series or anime by name in any language, with typo tolerance. Two phases: 'fast' answers with the names from the local index and the single fastest source only, so names reach the screen immediately; 'refine' — fired by the client in the background while those names are already showing — runs the full search: a Portuguese title is first identified to its work by similarity against Wikipedia/Wikidata (article, accents and punctuation forgiven; a subtitle alone suffices), the identified work and its saga family enter from Wikidata directly, and TMDB (with the user's key), OMDb, TVMaze and Wikidata are consulted in parallel and merged by relevance — nothing depends on OMDb alone, so the shared key's limit no longer empties a Portuguese search. Suggestions carry the attested localized title for the user's language when one exists (never an invented translation), and only results with a genuinely strong hit are cached.",
     request: z.object({
       query: z.string().trim().min(2).max(120),
       kind: z.enum(["film", "series", "anime"]),
@@ -3212,6 +4694,36 @@ export const Actions = {
               if (it.imdbId) {
                 const d = await omdbById(it.imdbId);
                 remote = d?.poster ?? null;
+                if (!remote) {
+                  // OMDb down (or posterless) must not mean "no
+                  // poster" anymore: the cover comes from the
+                  // work's Wikipedia article, resolved through
+                  // the work's Wikidata item — and a found poster
+                  // is remembered for 30 days so the chain is not
+                  // repeated on every search. Only a FOUND poster
+                  // is remembered: caching a "not found" would
+                  // freeze a failure that may have been just that
+                  // hour's rate limit — the same poison as the old
+                  // search caches.
+                  const ck = `poster:${it.imdbId}`;
+                  const c = await kvGet(ctx, ck, 30 * 24 * 60 * 60 * 1000);
+                  if (c !== null) {
+                    remote = c ? c : null;
+                  } else {
+                    const qid = await wikidataQidByImdb(ctx, it.imdbId);
+                    if (qid) {
+                      const map = await wikidataEntitiesCore([qid]);
+                      const core = map[qid];
+                      if (core) {
+                        const u = await wikiPosterFor(core.wikiPt ?? core.ptName, core.wikiEn ?? core.enLabel);
+                        if (u) {
+                          await kvPut(ctx, ck, u);
+                          remote = u;
+                        }
+                      }
+                    }
+                  }
+                }
               } else if (it.tvmazeId !== null) {
                 const s = await tvmazeShowById(it.tvmazeId);
                 remote = s?.imageMedium ?? s?.image ?? null;
@@ -3455,7 +4967,14 @@ export const Actions = {
         }
       }
       const synopsisEn = omdb?.plot ?? maze?.summary ?? null;
-      const synopsisPt = await translateSynopsis(ctx, synopsisEn);
+      // Official Portuguese synopsis only (TMDB pt-BR overview,
+      // else Portuguese Wikipedia) — never an AI translation.
+      const synopsisPt = await fetchOfficialPtSynopsis(ctx, {
+        kind: args.kind,
+        imdbId: resolvedImdb ?? null,
+        title: omdb?.title ?? maze?.name ?? null,
+        year: omdb?.year ?? maze?.year ?? null,
+      });
       const posterRemote = omdb?.poster ?? maze?.image ?? null;
       const posterKeyHint = omdb?.imdbId
         ? `posters/${omdb.imdbId}.jpg`
@@ -3520,6 +5039,203 @@ export const Actions = {
         .map((r) => r.w);
       const works = await enrichPersonWorks(ctx, ranked, args.lang, sharedOf);
       return { works };
+    },
+  }),
+
+  getExternalSuggestions: defineAction({
+    description: "Suggests titles SIMILAR to one catalog title that are NOT in the user's catalog — the detail view's 'outside my list' option. Sources, in order: the work's own saga/franchise family on Wikidata (P179 siblings), TMDB's recommendations for the work (with the user's synced key), and — when those two come back thin — other works by the same director from the filmography sources. Anything already in the catalog (same IMDb/TVMaze id, or same normalized title + year) is filtered out on every call, and the candidate list is cached for a day, so reopening the section is fast.",
+    request: z.object({
+      itemId: z.number().int().positive(),
+      lang: z.enum(["pt", "en"]),
+    }),
+    response: z.object({ suggestions: z.array(suggestionSchema) }),
+    handler: async (ctx, args): Promise<{ suggestions: Suggestion[] }> => {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.items).where(eq(schema.items.id, args.itemId));
+      const item = rows[0];
+      if (!item) return { suggestions: [] };
+      const kind = item.kind;
+      // One raw candidate, before the catalog exclusion: the
+      // exclusion is re-applied on EVERY call (the catalog changes
+      // as Daniel adds titles), while the candidate list itself is
+      // cached for a day — recommendations barely change.
+      type Cand = {
+        imdbId: string | null;
+        tvmazeId: number | null;
+        title: string;
+        titleLocal: string | null;
+        year: number | null;
+        posterRemote: string | null;
+        posterUrl: string | null;
+        via: string;
+      };
+      const cacheKey = `extsugg:${item.id}:${args.lang}`;
+      let cands: Cand[] | null = null;
+      const cached = await kvGet(ctx, cacheKey, 24 * 60 * 60 * 1000);
+      if (cached !== null) {
+        try {
+          const parsed = JSON.parse(cached) as unknown;
+          if (Array.isArray(parsed)) cands = parsed as Cand[];
+        } catch {
+          // unreadable entry: gather live below
+        }
+      }
+      if (cands === null) {
+        cands = [];
+        const seenKey = new Set<string>();
+        const push = (c: Cand) => {
+          const key =
+            c.imdbId !== null
+              ? `imdb:${c.imdbId}`
+              : c.tvmazeId !== null
+                ? `maze:${c.tvmazeId}`
+                : `t:${normTitle(c.title)}:${c.year ?? ""}`;
+          if (seenKey.has(key)) return;
+          seenKey.add(key);
+          cands!.push(c);
+        };
+        // 1) The saga/franchise family (Wikidata P179 siblings).
+        const familyJob = (async () => {
+          const qid = await wikidataQidByImdb(ctx, item.imdbId);
+          const sibs = await wikidataSeriesSiblings(ctx, qid, kind);
+          for (const s of sibs) {
+            push({
+              imdbId: s.imdbId,
+              tvmazeId: null,
+              title: s.title,
+              titleLocal: args.lang === "pt" ? s.titleLocal : null,
+              year: s.year,
+              posterRemote: s.posterRemote,
+              posterUrl: null,
+              via: "family",
+            });
+          }
+        })();
+        // 2) TMDB recommendations for the work itself (the user's
+        // own synced key; silent without one).
+        const tmdbJob = (async () => {
+          const { tmdb: key } = await artworkKeys(ctx);
+          if (!key) return;
+          const ref = await tmdbResolveRef(ctx, kind, item.imdbId, item.originalTitle ?? item.title, item.year);
+          if (!ref) return;
+          try {
+            const lg = args.lang === "pt" ? "pt-BR" : "en-US";
+            const d = await fetchJsonRetry(
+              `https://api.themoviedb.org/3/${ref.media}/${ref.id}/recommendations?api_key=${encodeURIComponent(key)}&language=${lg}`,
+              9000,
+              2,
+            );
+            const results =
+              isRecord(d) && Array.isArray(d["results"]) ? d["results"].filter((r): r is Record<string, unknown> => isRecord(r)) : [];
+            const withIds = await Promise.all(
+              results.slice(0, 10).map(async (r) => {
+                const id = num(r["id"]);
+                if (id === null) return { r, imdbId: null as string | null };
+                try {
+                  const ext = await fetchJson(
+                    `https://api.themoviedb.org/3/${ref.media}/${id}/external_ids?api_key=${encodeURIComponent(key)}`,
+                    9000,
+                  );
+                  return { r, imdbId: isRecord(ext) && typeof ext["imdb_id"] === "string" && ext["imdb_id"] ? ext["imdb_id"] : null };
+                } catch {
+                  return { r, imdbId: null as string | null };
+                }
+              }),
+            );
+            for (const x of withIds) {
+              if (!x.imdbId) continue;
+              const original = str(x.r["original_title"]) ?? str(x.r["original_name"]) ?? str(x.r["title"]) ?? str(x.r["name"]);
+              if (!original) continue;
+              const local = str(x.r["title"]) ?? str(x.r["name"]);
+              const dateStr = str(x.r["release_date"]) ?? str(x.r["first_air_date"]) ?? "";
+              const posterPath = str(x.r["poster_path"]);
+              push({
+                imdbId: x.imdbId,
+                tvmazeId: null,
+                title: original,
+                titleLocal:
+                  args.lang === "pt" && local && normTitle(local) !== normTitle(original) ? local : null,
+                year: dateStr ? num(dateStr.slice(0, 4)) : null,
+                posterRemote: posterPath ? `https://image.tmdb.org/t/p/w342${posterPath}` : null,
+                posterUrl: null,
+                via: "tmdb",
+              });
+            }
+          } catch {
+            // TMDB down or key rejected: the other sources carry on
+          }
+        })();
+        await Promise.all([familyJob, tmdbJob]);
+        // 3) Thin result: other works by the same director, same
+        // kind, from the filmography sources (posters and localized
+        // names come enriched, like the person pages).
+        if (cands.length < 4 && item.director) {
+          try {
+            const works = (await personFilmography(item.director, "director")).filter((w) => w.kind === kind);
+            const enriched = await enrichPersonWorks(ctx, works.slice(0, 8), args.lang, () => 0);
+            for (const w of enriched) {
+              if (w.imdbId === null && w.tvmazeId === null) continue;
+              push({
+                imdbId: w.imdbId,
+                tvmazeId: w.tvmazeId,
+                title: w.title,
+                titleLocal: w.titleLocal,
+                year: w.year,
+                posterRemote: null,
+                posterUrl: w.posterUrl,
+                via: "director",
+              });
+            }
+          } catch {
+            // no filmography available: family + TMDB are the answer
+          }
+        }
+        await kvPut(ctx, cacheKey, JSON.stringify(cands));
+      }
+      // Exclusion, applied fresh on every call: the title itself
+      // and anything already in the catalog (same source id, or
+      // same normalized title + year — the catalog's own duplicate
+      // rule), whatever the kind tab it lives in.
+      const all = await db.select().from(schema.items);
+      const ownImdb = new Set(all.map((r) => r.imdbId).filter((x): x is string => !!x));
+      const ownMaze = new Set(all.map((r) => r.tvmazeId).filter((x): x is number => x !== null));
+      const ownTitleYear = new Set<string>();
+      for (const r of all) {
+        for (const t of [r.title, r.originalTitle, r.titleEn, r.titleJp]) {
+          if (t) ownTitleYear.add(`${normTitle(t)}|${r.year ?? ""}`);
+        }
+      }
+      const kept = cands
+        .filter(
+          (c) =>
+            !(c.imdbId !== null && ownImdb.has(c.imdbId)) &&
+            !(c.tvmazeId !== null && ownMaze.has(c.tvmazeId)) &&
+            !ownTitleYear.has(`${normTitle(c.title)}|${c.year ?? ""}`) &&
+            !(c.titleLocal && ownTitleYear.has(`${normTitle(c.titleLocal)}|${c.year ?? ""}`)),
+        )
+        .slice(0, 12);
+      const suggestions: Suggestion[] = await Promise.all(
+        kept.map(async (c) => {
+          let posterUrl = c.posterUrl;
+          if (!posterUrl && c.posterRemote) {
+            const hint = c.imdbId ? `posters/${c.imdbId}.jpg` : c.tvmazeId ? `posters/tvmaze-${c.tvmazeId}.jpg` : null;
+            const key = hint ? await storePoster(ctx, c.posterRemote, hint) : null;
+            posterUrl = key ? await ctx.blobs.getUrl(key) : null;
+          }
+          return {
+            sourceKey: c.imdbId !== null ? `imdb:${c.imdbId}` : `tvmaze:${c.tvmazeId ?? 0}`,
+            kind,
+            title: c.title,
+            titleLocal: c.titleLocal,
+            year: c.year,
+            posterUrl,
+            imdbId: c.imdbId,
+            tvmazeId: c.tvmazeId,
+            via: c.via,
+          };
+        }),
+      );
+      return { suggestions };
     },
   }),
 
@@ -4277,6 +5993,66 @@ export const Actions = {
       }
       if (filled > 0) ctx.invalidateQueries();
       return { filled, tried: missing.length };
+    },
+  }),
+
+  fillMissingSynopses: defineAction({
+    description: "Re-resolves the OFFICIAL Portuguese synopsis (TMDB pt-BR overview, else the Portuguese Wikipedia's lead — never an AI translation) for catalog titles whose Portuguese synopsis has not been officially resolved yet, a few per call in the background. When no official Portuguese synopsis exists, the stored Portuguese text is cleared so the English synopsis shows alone, as Daniel ruled. Titles already resolved are marked in the cache and never re-fetched; a failed attempt is retried only after 30 days.",
+    request: z.object({}),
+    response: z.object({ filled: z.number(), tried: z.number() }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.items);
+      // The official-resolution marker lives in kv as JSON
+      // { ok, at }: ok=true is settled for good; ok=false is an
+      // attempt that only earns a retry after 30 days.
+      const pending: typeof rows = [];
+      for (const item of rows) {
+        const raw = await kvGet(ctx, `synoff:${item.id}`, 3650 * 24 * 60 * 60 * 1000);
+        let settled = false;
+        if (raw !== null) {
+          try {
+            const mark = JSON.parse(raw) as { ok?: unknown; at?: unknown };
+            if (mark.ok === true) settled = true;
+            else if (typeof mark.at === "number" && Date.now() - mark.at < 30 * 24 * 60 * 60 * 1000) settled = true;
+          } catch {
+            // unreadable marker: resolve again below
+          }
+        }
+        if (!settled) pending.push(item);
+        if (pending.length >= 3) break;
+      }
+      let filled = 0;
+      for (const item of pending) {
+        const pt = await fetchOfficialPtSynopsis(ctx, {
+          kind: item.kind,
+          imdbId: item.imdbId,
+          title: item.title,
+          year: item.year,
+        });
+        if (pt) {
+          filled++;
+          await db
+            .update(schema.items)
+            .set({ synopsisPt: pt, updatedAt: new Date() })
+            .where(eq(schema.items.id, item.id));
+          await kvPut(ctx, `synoff:${item.id}`, JSON.stringify({ ok: true, at: Date.now() }));
+        } else {
+          // No official Portuguese synopsis exists: the stored
+          // Portuguese text (an AI translation from before this
+          // change) is dropped, so the title shows its English
+          // synopsis alone — Daniel's rule for this case.
+          if (item.synopsisPt !== null) {
+            await db
+              .update(schema.items)
+              .set({ synopsisPt: null, updatedAt: new Date() })
+              .where(eq(schema.items.id, item.id));
+          }
+          await kvPut(ctx, `synoff:${item.id}`, JSON.stringify({ ok: false, at: Date.now() }));
+        }
+      }
+      if (pending.length > 0) ctx.invalidateQueries();
+      return { filled, tried: pending.length };
     },
   }),
 

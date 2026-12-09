@@ -466,29 +466,149 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
   start: () => void;
   stop: () => void;
 }
 
-function startDictation(lang: string, onText: (text: string) => void, onDone: () => void): SpeechRecognitionLike | null {
+interface DictationHandle {
+  stop: () => void;
+}
+
+function dictationCtor(): (new () => SpeechRecognitionLike) | null {
   const w = window as unknown as {
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
     SpeechRecognition?: new () => SpeechRecognitionLike;
   };
-  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function dictationSupported(): boolean {
+  return dictationCtor() !== null;
+}
+
+// Voice dictation (search + notes) is ONE resilient session —
+// the fix ported from the Web version, where Daniel confirmed it.
+// It used to fail in every area for two added reasons. First:
+// every tap on the button created a NEW recognition session
+// without ending the previous one — the sessions fought each
+// other and one session's end/error notices turned off the
+// other's light, so on the second tap the button blinked out of
+// sync. Second: the browser's recognition ends by itself after a
+// few seconds of silence ("no-speech") or on a voice-service
+// wobble ("network"), and the app read any end/error as "off" —
+// the person had barely started speaking and the microphone was
+// already dead. Now: there is a single active session; tapping
+// again while one is listening turns THAT one off (a real
+// on/off), and passing ends reopen the listening internally,
+// without turning off the button's light, until a result
+// arrives, a permission error ends it, or the attempts run out.
+// The app keeps using only the classic surface (a text callback
+// and a done callback): the facade below sits on disposable
+// native sessions — each resumption uses a fresh native session
+// (the old one already ended) — and the app only hears "done"
+// when the listening truly ends.
+let activeDictation: DictationHandle | null = null;
+
+function startDictation(lang: string, onText: (text: string) => void, onDone: () => void): DictationHandle | null {
+  const Ctor = dictationCtor();
   if (!Ctor) return null;
-  const rec = new Ctor();
-  rec.lang = lang === "en" ? "en-US" : "pt-BR";
-  rec.interimResults = false;
-  rec.onresult = (e) => {
-    const first = e.results[0]?.[0];
-    if (first) onText(first.transcript);
+  if (activeDictation) {
+    // Second tap, in any area: turn off the session that is
+    // listening instead of opening another one over it. The old
+    // session's own onDone is what turns its button light off.
+    activeDictation.stop();
+    return null;
+  }
+  let native: SpeechRecognitionLike | null = null;
+  let running = false;
+  let wantOn = true;
+  let gotResult = false;
+  let retries = 0;
+  const startedAt = Date.now();
+  let endSent = false;
+  let pendingRestart = false;
+
+  const finish = () => {
+    if (endSent) return;
+    endSent = true;
+    wantOn = false;
+    running = false;
+    pendingRestart = false;
+    if (activeDictation === handle) activeDictation = null;
+    onDone();
   };
-  rec.onend = onDone;
-  rec.onerror = onDone;
-  rec.start();
-  return rec;
+
+  const launch = () => {
+    const rec = new Ctor();
+    native = rec;
+    rec.lang = lang === "en" ? "en-US" : "pt-BR";
+    rec.interimResults = false;
+    rec.onresult = (e) => {
+      gotResult = true;
+      const first = e.results[0]?.[0];
+      if (first) onText(first.transcript);
+    };
+    rec.onerror = (ev) => {
+      const code = ev?.error ?? "";
+      // A short silence or a voice-service wobble is not the end
+      // of the listening: mark the resumption and wait for the
+      // "end" the browser sends right after the error.
+      // Permission denied and the other errors end it at once —
+      // insisting would not help.
+      if (wantOn && !gotResult && (code === "no-speech" || code === "network") && retries < 4 && Date.now() - startedAt < 45000) {
+        retries++;
+        pendingRestart = true;
+        return;
+      }
+      finish();
+    };
+    rec.onend = () => {
+      running = false;
+      if (pendingRestart && wantOn && !endSent) {
+        pendingRestart = false;
+        window.setTimeout(() => {
+          if (wantOn && !endSent) launch();
+        }, 250);
+        return;
+      }
+      finish();
+    };
+    running = true;
+    try {
+      rec.start();
+    } catch {
+      running = false;
+      if (wantOn && !gotResult && retries < 4) {
+        retries++;
+        window.setTimeout(() => {
+          if (wantOn && !endSent) launch();
+        }, 300);
+        return;
+      }
+      finish();
+    }
+  };
+
+  const handle: DictationHandle = {
+    stop: () => {
+      wantOn = false;
+      pendingRestart = false;
+      if (native && running) {
+        try {
+          native.stop();
+        } catch {
+          finish();
+        }
+      } else {
+        finish();
+      }
+      if (activeDictation === handle) activeDictation = null;
+    },
+  };
+  activeDictation = handle;
+  launch();
+  return handle;
 }
 
 function downloadBlob(filename: string, blob: Blob) {
@@ -1753,6 +1873,381 @@ function parseConceptLine(raw: string): BulkConcept | null {
   return null;
 }
 
+function workToSuggestion(w: PersonWorkRow): Suggestion {
+  return {
+    sourceKey: w.imdbId ? `imdb:${w.imdbId}` : `maze:${w.tvmazeId ?? 0}`,
+    kind: w.kind,
+    title: w.title,
+    titleLocal: w.titleLocal,
+    year: w.year,
+    posterUrl: w.posterUrl,
+    imdbId: w.imdbId,
+    tvmazeId: w.tvmazeId,
+    via: "person",
+  };
+}
+
+// A prévia de um título que ainda NÃO está no catálogo — UMA tela
+// só, aberta de dois lugares: da pesquisa (antes de adicionar) e
+// das sugestões fora da lista no detalhe de um título. Pedido do
+// Daniel: sugestão clicada se comporta como pesquisa — tocar nela
+// abre a aba do título sugerido, com capa, sinopse oficial PT/EN,
+// notas de todos os sistemas, nomes tocáveis e o botão de
+// adicionar à lista; se o título já estiver no catálogo, o botão
+// abre a página dele. E os nomes de direção, roteiro e elenco
+// também são tocáveis aqui: abrem a BIO da pessoa direto
+// (buscada por nome nos bancos de dados — vale para qualquer
+// pessoa, esteja ou não na lista), com as outras obras dela
+// atrás e os trabalhos de destaque da bio abrindo a prévia da
+// obra tocada. Antes, a prévia das sugestões externas era uma
+// cópia reduzida desta tela — sem o toque no título para ver o
+// nome original, sem alternar a sinopse, com os nomes em texto
+// puro e sem a folha de notas.
+function SuggestionPreview({
+  suggestion,
+  lang,
+  items,
+  headerLabel,
+  backLabel,
+  zIndex,
+  onClose,
+  onOpenItem,
+  onAdded,
+  onPosterFilled,
+}: {
+  suggestion: Suggestion;
+  lang: Lang;
+  items: Item[];
+  headerLabel: string;
+  backLabel: string;
+  zIndex?: number;
+  onClose: () => void;
+  onOpenItem: (item: Item) => void;
+  onAdded: (item: Item) => void;
+  onPosterFilled?: (sourceKey: string, posterUrl: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [current, setCurrent] = useState<Suggestion>(suggestion);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [synLang, setSynLang] = useState<"pt" | "en">("pt");
+  const [scoresOpen, setScoresOpen] = useState(false);
+  const [personSheet, setPersonSheet] = useState<{ name: string; role: PersonRole } | null>(null);
+  const [filledPoster, setFilledPoster] = useState<string | null>(null);
+
+  const openSuggestion = (s: Suggestion) => {
+    setShowOriginal(false);
+    setSynLang("pt");
+    setScoresOpen(false);
+    setPersonSheet(null);
+    setFilledPoster(null);
+    setCurrent(s);
+  };
+
+  // Prioridade no toque: um título aberto sem capa busca a SUA
+  // capa sozinha, na hora — à frente de qualquer lote em segundo
+  // plano que ainda esteja preenchendo as outras linhas.
+  useEffect(() => {
+    if (current.posterUrl) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const r = await api.fetchSuggestionPosters({
+          items: [{ sourceKey: current.sourceKey, kind: current.kind, imdbId: current.imdbId, tvmazeId: current.tvmazeId }],
+        });
+        const url = r.posters[0]?.posterUrl;
+        if (!url || !alive) return;
+        setFilledPoster(url);
+        onPosterFilled?.(current.sourceKey, url);
+      } catch {
+        // o detalhe da prévia carrega a própria capa no servidor
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current.sourceKey]);
+
+  // O detalhe completo de uma sugestão (sinopse, elenco, notas…)
+  // antes de qualquer decisão — buscado sob demanda e guardado em
+  // cache por sugestão enquanto a prévia está aberta.
+  const detailQ = useQuery({
+    queryKey: ["suggestion-detail", current.sourceKey, lang],
+    queryFn: async () =>
+      await api.getSuggestionDetail({ kind: current.kind, imdbId: current.imdbId, tvmazeId: current.tvmazeId, lang }),
+  });
+  const addMut = useMutation({
+    mutationFn: async (s: Suggestion) =>
+      await api.addFromSearch({
+        kind: s.kind,
+        imdbId: s.imdbId,
+        tvmazeId: s.tvmazeId,
+        displayTitle: s.kind !== "anime" && s.titleLocal && s.titleLocal.toLowerCase() !== s.title.toLowerCase() ? s.titleLocal : null,
+      }),
+    onSuccess: (r) => {
+      void queryClient.invalidateQueries({ queryKey: ["lumiere-state"] });
+      onAdded(r.item);
+    },
+    onError: () => {
+      // a falha aparece numa linha sob o botão de adicionar
+    },
+  });
+  const existing =
+    items.find(
+      (i) =>
+        (current.imdbId !== null && i.imdbId === current.imdbId) ||
+        (current.tvmazeId !== null && i.tvmazeId === current.tvmazeId),
+    ) ?? null;
+
+  const d = detailQ.data;
+  // The name swap works off the DETAIL's own localized name once
+  // it loads (resolved server-side from the IMDb ID), falling back
+  // to the suggestion's — the list alone could not attest one for
+  // every title, which made the tap look dead.
+  const originalTitle = d?.title ?? current.title;
+  const localRaw = d?.titleLocal ?? suggestionLocalTitle(current);
+  const local = localRaw && localRaw.toLowerCase() !== originalTitle.toLowerCase() ? localRaw : null;
+  const shownTitle = local && !showOriginal ? local : originalTitle;
+  const synopsis = d ? (synLang === "pt" ? (d.synopsisPt ?? d.synopsisEn) : (d.synopsisEn ?? d.synopsisPt)) : null;
+  const posterSrc = d?.posterUrl ?? current.posterUrl ?? filledPoster;
+
+  return (
+    <>
+      {personSheet && (
+        <PersonWorksSheet
+          name={personSheet.name}
+          role={personSheet.role}
+          lang={lang}
+          current={{
+            title: d?.title ?? current.title,
+            year: d?.year ?? current.year,
+            genres: d?.genres ?? [],
+            imdbId: current.imdbId,
+          }}
+          onClose={() => setPersonSheet(null)}
+          onOpenWork={(w) => openSuggestion(workToSuggestion(w))}
+          zIndex={(zIndex ?? 50) + 10}
+          startWithBio
+        />
+      )}
+
+      {scoresOpen && d && (
+        <ScoresSheet scores={d.scores} order={SCORE_ORDER[current.kind]} onClose={() => setScoresOpen(false)} />
+      )}
+
+      <div
+        className={`fixed inset-0 overflow-y-auto bg-[var(--bg)] ${zIndex === undefined ? "z-50" : ""}`}
+        style={zIndex !== undefined ? { zIndex } : undefined}
+        role="dialog"
+        aria-label={`Detalhes de ${current.title}`}
+      >
+        <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-safe">
+          <div className="flex items-center justify-between py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={backLabel}
+              className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-medium text-[var(--text)]"
+            >
+              ← {lang === "en" ? "Back" : "Voltar"}
+            </button>
+            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--dim)]">{headerLabel}</span>
+          </div>
+
+          <div className="flex gap-4">
+            {posterSrc ? (
+              <img src={posterSrc} alt={`Capa de ${shownTitle}`} className="w-32 shrink-0 self-start rounded-2xl object-cover shadow-2xl sm:w-40" />
+            ) : (
+              <span className="flex aspect-[2/3] w-32 shrink-0 items-center justify-center self-start rounded-2xl p-3 text-center font-display text-base text-white sm:w-40" style={{ backgroundColor: titleColor(current.title) }}>
+                {shownTitle}
+              </span>
+            )}
+            <div className="min-w-0 flex-1 pt-1">
+              {local ? (
+                <button
+                  type="button"
+                  onClick={() => setShowOriginal((v) => !v)}
+                  aria-label={showOriginal ? "Ver o nome no seu idioma" : "Ver o título original"}
+                  title={showOriginal ? "Nome no seu idioma" : "Ver o título original"}
+                  className="text-left"
+                >
+                  <span className="font-display block text-[26px] leading-tight text-[var(--text)]">{shownTitle}</span>
+                  <span className="mt-0.5 block text-xs text-[var(--gold)]">{showOriginal ? "título original — toque para voltar" : "toque para ver o título original"}</span>
+                </button>
+              ) : (
+                <h2 className="font-display text-[26px] leading-tight text-[var(--text)]">{shownTitle}</h2>
+              )}
+              <p className="mt-1.5 text-sm text-[var(--dim)]">
+                {current.year ?? d?.year ?? ""}
+                {d?.endYear ? ` – ${d.endYear}` : ""}
+                {d?.runtimeMin ? ` · ${d.runtimeMin} min` : ""}
+                {" · "}
+                {current.kind === "film" ? (lang === "en" ? "Movie" : "Filme") : current.kind === "series" ? (lang === "en" ? "TV Show" : "Série") : "Anime"}
+              </p>
+              {d && d.genres.length > 0 && (
+                <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{d.genres.map((g) => GENRES_PT[g] ?? g).join(" · ")}</p>
+              )}
+              {d && d.scores.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {d.scores.map((sc) => (
+                    <span key={sc.source} className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--text)]">
+                      <span className="text-[var(--dim)]">{sc.source}</span>{" "}
+                      <strong className="text-[var(--gold)]">{sc.display}</strong>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setScoresOpen(true)}
+                    aria-label="Ver as notas em todos os sistemas de avaliação"
+                    className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--dim)]"
+                  >
+                    geral <strong className="text-[var(--gold)]">{aggregateOf(d.scores)}</strong>/100 · ver todas
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {detailQ.isPending && (
+            <p className="mt-6 text-sm text-[var(--dim)]" role="status">
+              {lang === "en" ? "Fetching synopsis and details…" : "Buscando sinopse e detalhes…"}
+            </p>
+          )}
+          {detailQ.isError && (
+            <p className="mt-6 text-sm text-[var(--dim)]">
+              {lang === "en"
+                ? "I couldn't load the details right now — you can still add it by name and year."
+                : "Não consegui carregar os detalhes agora — você ainda pode adicionar pelo nome e pelo ano."}
+            </p>
+          )}
+          {d && (
+            <div className="mt-6 space-y-4">
+              {synopsis && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+                      {lang === "en" ? "Synopsis" : "Sinopse"}
+                    </h3>
+                    {d.synopsisPt && d.synopsisEn && d.synopsisPt !== d.synopsisEn && (
+                      <div className="flex gap-1" role="group" aria-label="Idioma da sinopse">
+                        {(["pt", "en"] as const).map((l) => (
+                          <button
+                            key={l}
+                            type="button"
+                            aria-pressed={synLang === l}
+                            onClick={() => setSynLang(l)}
+                            className={`rounded-full px-2.5 py-1 text-xs font-medium ${synLang === l ? "bg-[var(--gold)] font-semibold text-[#171205]" : "bg-[var(--surface)] text-[var(--dim)]"}`}
+                          >
+                            {l === "pt" ? "PT" : "EN"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-[15px] leading-relaxed text-[var(--text)]">{synopsis}</p>
+                </div>
+              )}
+              {d.director && (
+                <p className="text-sm text-[var(--text)]">
+                  <span className="text-[var(--dim)]">{lang === "en" ? "Direction " : "Direção "}</span>
+                  {splitPeople(d.director).map((personName, i) => (
+                    <span key={personName}>
+                      {i > 0 && ", "}
+                      <button
+                        type="button"
+                        onClick={() => setPersonSheet({ name: personName, role: "director" })}
+                        aria-label={`Ver a bio de ${personName}`}
+                        className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
+                      >
+                        {personName}
+                      </button>
+                    </span>
+                  ))}
+                </p>
+              )}
+              {d.writers.length > 0 && (
+                <p className="text-sm text-[var(--text)]">
+                  <span className="text-[var(--dim)]">{lang === "en" ? "Writing " : "Roteiro "}</span>
+                  {d.writers.map((personName, i) => (
+                    <span key={personName}>
+                      {i > 0 && ", "}
+                      <button
+                        type="button"
+                        onClick={() => setPersonSheet({ name: personName, role: "writer" })}
+                        aria-label={`Ver a bio de ${personName}`}
+                        className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
+                      >
+                        {personName}
+                      </button>
+                    </span>
+                  ))}
+                </p>
+              )}
+              {d.castNames.length > 0 && (
+                <p className="text-sm text-[var(--text)]">
+                  <span className="text-[var(--dim)]">{lang === "en" ? "Cast " : "Elenco "}</span>
+                  {d.castNames.map((personName, i) => (
+                    <span key={personName}>
+                      {i > 0 && ", "}
+                      <button
+                        type="button"
+                        onClick={() => setPersonSheet({ name: personName, role: "actor" })}
+                        aria-label={`Ver a bio de ${personName}`}
+                        className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
+                      >
+                        {personName}
+                      </button>
+                    </span>
+                  ))}
+                </p>
+              )}
+              <p className="text-xs text-[var(--dim)]">
+                {lang === "en"
+                  ? "Tap a name to see that person's bio — and their other works, ones like this first."
+                  : "Toque num nome para ver a bio da pessoa — e as outras obras dela, parecidas com esta primeiro."}
+              </p>
+            </div>
+          )}
+
+          <div className="fixed inset-x-0 bottom-0 z-10 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-3 pb-safe backdrop-blur">
+            <div className="mx-auto max-w-2xl">
+              {existing ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenItem(existing)}
+                  className="w-full rounded-full bg-[var(--gold)] py-3 text-[15px] font-bold text-[#171205] shadow"
+                >
+                  {lang === "en" ? "Already in your catalog — open" : "Já está no seu catálogo — abrir"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={addMut.isPending}
+                  onClick={() => addMut.mutate(current)}
+                  className="w-full rounded-full bg-[var(--gold)] py-3 text-[15px] font-bold text-[#171205] shadow disabled:opacity-50"
+                >
+                  {addMut.isPending
+                    ? lang === "en"
+                      ? "Adding…"
+                      : "Adicionando…"
+                    : lang === "en"
+                      ? "Add to catalog"
+                      : "Adicionar ao catálogo"}
+                </button>
+              )}
+              {addMut.isError && (
+                <p className="mt-2 text-center text-sm text-red-400">
+                  {lang === "en" ? "I couldn't add this title now. Try again." : "Não consegui adicionar agora. Tente de novo."}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function AddSheet({
   kind,
   lang,
@@ -1788,37 +2283,14 @@ function AddSheet({
   const [listening, setListening] = useState(false);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<Suggestion | null>(null);
-  const [previewScoresOpen, setPreviewScoresOpen] = useState(false);
-  const [previewShowOriginal, setPreviewShowOriginal] = useState(false);
-  const [previewSynLang, setPreviewSynLang] = useState<"pt" | "en">("pt");
   // Posters fill in the background after the names (see fillPosters
   // below); this set remembers which covers were already requested
   // so the batch never asks twice for the same title.
   const posterFillTried = useRef(new Set<string>());
-  const openPreview = (s: Suggestion) => {
-    setPreviewShowOriginal(false);
-    setPreviewSynLang("pt");
-    setPreview(s);
-    if (!s.posterUrl) {
-      // Priority on tap: THIS title's cover jumps the queue and is
-      // fetched on its own, right now — ahead of the background
-      // batch still filling the other rows.
-      void (async () => {
-        try {
-          const r = await api.fetchSuggestionPosters({
-            items: [{ sourceKey: s.sourceKey, kind: s.kind, imdbId: s.imdbId, tvmazeId: s.tvmazeId }],
-          });
-          const url = r.posters[0]?.posterUrl;
-          if (!url) return;
-          posterFillTried.current.add(s.sourceKey);
-          setSuggestions((prev) => prev.map((x) => (x.sourceKey === s.sourceKey ? { ...x, posterUrl: url } : x)));
-          setPreview((p) => (p && p.sourceKey === s.sourceKey ? { ...p, posterUrl: url } : p));
-        } catch {
-          // the preview detail loads its own poster server-side anyway
-        }
-      })();
-    }
-  };
+  // Tocar numa sugestão abre a prévia compartilhada
+  // (SuggestionPreview): é ela que busca a capa do título tocado
+  // com prioridade e o detalhe completo dele.
+  const openPreview = (s: Suggestion) => setPreview(s);
   const photoRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
 
@@ -1929,27 +2401,6 @@ function AddSheet({
       invalidate();
       onAdded(r.item);
     },
-  });
-  // The preview reads the full detail of one suggestion (synopsis,
-  // cast, scores…) before any decision — fetched on demand and
-  // cached per suggestion while the sheet is open.
-  const previewQ = useQuery({
-    queryKey: ["suggestion-detail", preview?.sourceKey ?? "", lang],
-    queryFn: async () =>
-      await api.getSuggestionDetail({ kind: preview!.kind, imdbId: preview!.imdbId, tvmazeId: preview!.tvmazeId, lang }),
-    enabled: preview !== null,
-  });
-  const [personSheet, setPersonSheet] = useState<{ name: string; role: PersonRole } | null>(null);
-  const workToSuggestion = (w: PersonWorkRow): Suggestion => ({
-    sourceKey: w.imdbId ? `imdb:${w.imdbId}` : `maze:${w.tvmazeId ?? 0}`,
-    kind: w.kind,
-    title: w.title,
-    titleLocal: w.titleLocal,
-    year: w.year,
-    posterUrl: w.posterUrl,
-    imdbId: w.imdbId,
-    tvmazeId: w.tvmazeId,
-    via: "person",
   });
   const existingOf = (s: Suggestion): Item | null =>
     items.find(
@@ -2548,7 +2999,9 @@ function AddSheet({
       () => setListening(false),
     );
     if (rec) setListening(true);
-    else setPhotoNote("A busca por voz não está disponível neste aparelho.");
+    // A null return while dictation IS supported means the tap
+    // turned the active session off — not an unavailable device.
+    else if (!dictationSupported()) setPhotoNote("A busca por voz não está disponível neste aparelho.");
   };
 
   const onPhotoFile = async (file: File | undefined, isVideo: boolean) => {
@@ -3082,222 +3535,22 @@ function AddSheet({
         )}
       </div>
 
-      {personSheet && preview && (
-        <PersonWorksSheet
-          name={personSheet.name}
-          role={personSheet.role}
-          lang={lang}
-          current={{
-            title: previewQ.data?.title ?? preview.title,
-            year: previewQ.data?.year ?? preview.year,
-            genres: previewQ.data?.genres ?? [],
-            imdbId: preview.imdbId,
-          }}
-          onClose={() => setPersonSheet(null)}
-          onOpenWork={(w) => openPreview(workToSuggestion(w))}
-        />
-      )}
-
-      {previewScoresOpen && previewQ.data && (
-        <ScoresSheet scores={previewQ.data.scores} order={SCORE_ORDER[preview?.kind ?? kind]} onClose={() => setPreviewScoresOpen(false)} />
-      )}
-
       {preview && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)]" role="dialog" aria-label={`Detalhes de ${preview.title}`}>
-          <div className="mx-auto w-full max-w-2xl px-4 pb-28 pt-safe">
-            <div className="flex items-center justify-between py-3">
-              <button
-                type="button"
-                onClick={() => setPreview(null)}
-                aria-label="Voltar à busca"
-                className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-medium text-[var(--text)]"
-              >
-                ← Voltar
-              </button>
-              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--dim)]">Antes de adicionar</span>
-            </div>
-            {(() => {
-              const d = previewQ.data;
-              // The name swap works off the DETAIL's own localized
-              // name once it loads (resolved server-side from the
-              // IMDb ID), falling back to the suggestion's — the
-              // list alone could not attest one for every title,
-              // which made the tap look dead.
-              const originalTitle = d?.title ?? preview.title;
-              const localRaw = d?.titleLocal ?? suggestionLocalTitle(preview);
-              const local =
-                localRaw && localRaw.toLowerCase() !== originalTitle.toLowerCase() ? localRaw : null;
-              const shownTitle = local && !previewShowOriginal ? local : originalTitle;
-              const existing = existingOf(preview);
-              const synopsis = d ? (previewSynLang === "pt" ? (d.synopsisPt ?? d.synopsisEn) : (d.synopsisEn ?? d.synopsisPt)) : null;
-              return (
-                <>
-                  <div className="flex gap-4">
-                    {(d?.posterUrl ?? preview.posterUrl) ? (
-                      <img src={d?.posterUrl ?? preview.posterUrl ?? ""} alt={`Capa de ${shownTitle}`} className="w-32 shrink-0 self-start rounded-2xl object-cover shadow-2xl sm:w-40" />
-                    ) : (
-                      <span className="flex aspect-[2/3] w-32 shrink-0 items-center justify-center self-start rounded-2xl p-3 text-center font-display text-base text-white sm:w-40" style={{ backgroundColor: titleColor(preview.title) }}>
-                        {shownTitle}
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1 pt-1">
-                      {local ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewShowOriginal((v) => !v)}
-                          aria-label={previewShowOriginal ? "Ver o nome no seu idioma" : "Ver o título original"}
-                          title={previewShowOriginal ? "Nome no seu idioma" : "Ver o título original"}
-                          className="text-left"
-                        >
-                          <span className="font-display block text-[26px] leading-tight text-[var(--text)]">{shownTitle}</span>
-                          <span className="mt-0.5 block text-xs text-[var(--gold)]">{previewShowOriginal ? "título original — toque para voltar" : "toque para ver o título original"}</span>
-                        </button>
-                      ) : (
-                        <h2 className="font-display text-[26px] leading-tight text-[var(--text)]">{shownTitle}</h2>
-                      )}
-                      <p className="mt-1.5 text-sm text-[var(--dim)]">
-                        {preview.year ?? d?.year ?? ""}
-                        {d?.endYear ? ` – ${d.endYear}` : ""}
-                        {d?.runtimeMin ? ` · ${d.runtimeMin} min` : ""}
-                        {" · "}
-                        {preview.kind === "film" ? "Filme" : preview.kind === "series" ? "Série" : "Anime"}
-                      </p>
-                      {d && d.genres.length > 0 && (
-                        <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{d.genres.map((g) => GENRES_PT[g] ?? g).join(" · ")}</p>
-                      )}
-                      {d && d.scores.length > 0 && (
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                          {d.scores.map((sc) => (
-                            <span key={sc.source} className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--text)]">
-                              <span className="text-[var(--dim)]">{sc.source}</span>{" "}
-                              <strong className="text-[var(--gold)]">{sc.display}</strong>
-                            </span>
-                          ))}
-                          <button
-                            type="button"
-                            onClick={() => setPreviewScoresOpen(true)}
-                            aria-label="Ver as notas em todos os sistemas de avaliação"
-                            className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--dim)]"
-                          >
-                            geral <strong className="text-[var(--gold)]">{aggregateOf(d.scores)}</strong>/100 · ver todas
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {previewQ.isPending && <p className="mt-6 text-sm text-[var(--dim)]" role="status">Buscando sinopse e detalhes…</p>}
-                  {previewQ.isError && <p className="mt-6 text-sm text-[var(--dim)]">Não consegui carregar os detalhes agora — você ainda pode adicionar pelo nome e pelo ano.</p>}
-                  {d && (
-                    <div className="mt-6 space-y-4">
-                      {synopsis && (
-                        <div>
-                          <div className="mb-1.5 flex items-center justify-between">
-                            <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">Sinopse</h3>
-                            {d.synopsisPt && d.synopsisEn && d.synopsisPt !== d.synopsisEn && (
-                              <div className="flex gap-1" role="group" aria-label="Idioma da sinopse">
-                                {(["pt", "en"] as const).map((l) => (
-                                  <button
-                                    key={l}
-                                    type="button"
-                                    aria-pressed={previewSynLang === l}
-                                    onClick={() => setPreviewSynLang(l)}
-                                    className={`rounded-full px-2.5 py-1 text-xs font-medium ${previewSynLang === l ? "bg-[var(--gold)] font-semibold text-[#171205]" : "bg-[var(--surface)] text-[var(--dim)]"}`}
-                                  >
-                                    {l === "pt" ? "PT" : "EN"}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                          <p className="text-[15px] leading-relaxed text-[var(--text)]">{synopsis}</p>
-                        </div>
-                      )}
-                      {d.director && (
-                        <p className="text-sm text-[var(--text)]">
-                          <span className="text-[var(--dim)]">Direção </span>
-                          {splitPeople(d.director).map((personName, i) => (
-                            <span key={personName}>
-                              {i > 0 && ", "}
-                              <button
-                                type="button"
-                                onClick={() => setPersonSheet({ name: personName, role: "director" })}
-                                aria-label={`Ver as obras de ${personName}`}
-                                className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
-                              >
-                                {personName}
-                              </button>
-                            </span>
-                          ))}
-                        </p>
-                      )}
-                      {d.writers.length > 0 && (
-                        <p className="text-sm text-[var(--text)]">
-                          <span className="text-[var(--dim)]">Roteiro </span>
-                          {d.writers.map((personName, i) => (
-                            <span key={personName}>
-                              {i > 0 && ", "}
-                              <button
-                                type="button"
-                                onClick={() => setPersonSheet({ name: personName, role: "writer" })}
-                                aria-label={`Ver as obras de ${personName}`}
-                                className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
-                              >
-                                {personName}
-                              </button>
-                            </span>
-                          ))}
-                        </p>
-                      )}
-                      {d.castNames.length > 0 && (
-                        <p className="text-sm text-[var(--text)]">
-                          <span className="text-[var(--dim)]">Elenco </span>
-                          {d.castNames.map((personName, i) => (
-                            <span key={personName}>
-                              {i > 0 && ", "}
-                              <button
-                                type="button"
-                                onClick={() => setPersonSheet({ name: personName, role: "actor" })}
-                                aria-label={`Ver as obras de ${personName}`}
-                                className="person-link rounded font-medium underline decoration-[var(--gold)]/60 underline-offset-2"
-                              >
-                                {personName}
-                              </button>
-                            </span>
-                          ))}
-                        </p>
-                      )}
-                      <p className="text-xs text-[var(--dim)]">Toque num nome para ver as outras obras da pessoa — parecidas com esta primeiro.</p>
-                    </div>
-                  )}
-
-                  <div className="fixed inset-x-0 bottom-0 z-10 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-3 pb-safe backdrop-blur">
-                    <div className="mx-auto max-w-2xl">
-                      {existing ? (
-                        <button
-                          type="button"
-                          onClick={() => onAdded(existing)}
-                          className="w-full rounded-full bg-[var(--gold)] py-3 text-[15px] font-bold text-[#171205] shadow"
-                        >
-                          Já está no seu catálogo — abrir
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={addMut.isPending}
-                          onClick={() => addMut.mutate(preview)}
-                          className="w-full rounded-full bg-[var(--gold)] py-3 text-[15px] font-bold text-[#171205] shadow disabled:opacity-50"
-                        >
-                          {addMut.isPending ? "Adicionando…" : "Adicionar ao catálogo"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        </div>
+        <SuggestionPreview
+          key={preview.sourceKey}
+          suggestion={preview}
+          lang={lang}
+          items={items}
+          headerLabel="Antes de adicionar"
+          backLabel="Voltar à busca"
+          onClose={() => setPreview(null)}
+          onOpenItem={(item) => onAdded(item)}
+          onAdded={(item) => onAdded(item)}
+          onPosterFilled={(key, url) => {
+            posterFillTried.current.add(key);
+            setSuggestions((prev) => prev.map((x) => (x.sourceKey === key ? { ...x, posterUrl: url } : x)));
+          }}
+        />
       )}
 
       {askOpen && askLines.length > 0 && (
@@ -4049,6 +4302,8 @@ function PersonWorksSheet({
   current,
   onClose,
   onOpenWork,
+  zIndex,
+  startWithBio = false,
 }: {
   name: string;
   role: PersonRole;
@@ -4056,8 +4311,15 @@ function PersonWorksSheet({
   current: { title: string; year: number | null; genres: string[]; imdbId: string | null };
   onClose: () => void;
   onOpenWork: (w: PersonWorkRow) => void;
+  zIndex?: number;
+  // De uma prévia (título ainda fora do catálogo), tocar no nome
+  // da pessoa abre a BIO dela direto — a folha de obras fica atrás
+  // e fechar a bio cai nela. A bio é buscada por nome nos bancos
+  // de dados: funciona para qualquer diretor ou ator, esteja ou
+  // não na lista da pessoa.
+  startWithBio?: boolean;
 }) {
-  const [bioOpen, setBioOpen] = useState(false);
+  const [bioOpen, setBioOpen] = useState(startWithBio);
   const worksQ = useQuery({
     queryKey: ["person-works", name, role, current.imdbId ?? current.title],
     queryFn: async () =>
@@ -4079,7 +4341,12 @@ function PersonWorksSheet({
   const others = works.filter((w) => w.sharedGenres === 0);
   const roleLabel = role === "director" ? "Direção" : role === "writer" ? "Roteiro" : "Elenco";
   return (
-    <div className="view-enter fixed inset-0 z-40 overflow-y-auto bg-[var(--bg)]" role="dialog" aria-label={`Obras de ${name}`}>
+    <div
+      className={`view-enter fixed inset-0 overflow-y-auto bg-[var(--bg)] ${zIndex === undefined ? "z-40" : ""}`}
+      style={zIndex !== undefined ? { zIndex } : undefined}
+      role="dialog"
+      aria-label={`Obras de ${name}`}
+    >
       <div className="mx-auto w-full max-w-2xl px-4 pb-12 pt-safe">
         <div className="flex items-center justify-between py-3">
           <button type="button" onClick={onClose} aria-label="Voltar ao título" className="rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm font-medium text-[var(--text)]">
@@ -4485,6 +4752,24 @@ function ItemDetail({
     return scored.map((x) => x.o);
   }, [allItems, item]);
 
+  // Sugestões FORA da lista: o botãozinho embaixo das sugestões do
+  // próprio catálogo. Só busca quando Daniel abre a seção (e nunca
+  // offline); o servidor monta a lista a partir da família da obra
+  // no Wikidata, das recomendações do TMDB e de outras obras do
+  // mesmo diretor, já sem nada que esteja no catálogo.
+  const [showExternal, setShowExternal] = useState(false);
+  const extQ = useQuery({
+    queryKey: ["external-suggestions", item.id, lang],
+    queryFn: () => api.getExternalSuggestions({ itemId: item.id, lang }),
+    enabled: showExternal && !offline,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  // Tocar numa sugestão externa abre a MESMA prévia da pesquisa
+  // (SuggestionPreview): a aba completa do título sugerido, com o
+  // botão de adicionar à lista — não uma versão reduzida dela.
+  const [extPreview, setExtPreview] = useState<Suggestion | null>(null);
+
   const agg = aggregate(item);
   const orderedScores = useMemo(() => {
     const order = scoreOrderFor(item);
@@ -4761,9 +5046,16 @@ function ItemDetail({
                 }}
               />
             </div>
-            {showScores && (
-              <ScoresSheet scores={item.scores} order={scoreOrderFor(item)} onClose={() => setShowScores(false)} />
-            )}
+            {showScores &&
+              createPortal(
+                // Portal pela mesma razão da prévia das sugestões
+                // externas: sem ele, a folha `fixed` nasce ancorada
+                // no topo do conteúdo rolável do detalhe (a raiz
+                // .detail-open mantém o transform da entrada) em vez
+                // de ancorar na janela.
+                <ScoresSheet scores={item.scores} order={scoreOrderFor(item)} onClose={() => setShowScores(false)} />,
+                document.body,
+              )}
             {posterFull && item.posterUrl &&
               createPortal(
                 <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 p-4" role="dialog" aria-modal="true" aria-label={`Pôster de ${item.title} em tela cheia`}>
@@ -5642,8 +5934,110 @@ function ItemDetail({
               </div>
             </div>
           )}
+
+          {!offline && (
+            <div className="mt-7">
+              <button
+                type="button"
+                onClick={() => setShowExternal((v) => !v)}
+                aria-expanded={showExternal}
+                aria-label={lang === "en" ? "Toggle suggestions outside my list" : "Mostrar ou ocultar sugestões fora da minha lista"}
+                className="name-toggle flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]"
+              >
+                <span>{lang === "en" ? "Suggestions outside my list" : "Sugestões fora da minha lista"}</span>
+                <ChevronDown size={15} aria-hidden className={`shrink-0 transition-transform ${showExternal ? "rotate-180" : ""}`} />
+              </button>
+              {showExternal && (
+                <div className="mt-3">
+                  {extQ.isPending && (
+                    <p className="text-sm text-[var(--dim)]" role="status">
+                      {lang === "en" ? "Looking for suggestions in the databases…" : "Buscando sugestões nos bancos de dados…"}
+                    </p>
+                  )}
+                  {extQ.isError && (
+                    <p className="text-sm text-[var(--dim)]">
+                      {lang === "en" ? "I couldn't fetch suggestions right now." : "Não consegui buscar as sugestões agora."}
+                    </p>
+                  )}
+                  {extQ.data && extQ.data.suggestions.length === 0 && (
+                    <p className="text-sm text-[var(--dim)]">
+                      {lang === "en"
+                        ? "No suggestions outside your list for this title right now."
+                        : "Não encontrei sugestões fora da sua lista para este título agora."}
+                    </p>
+                  )}
+                  {extQ.data && extQ.data.suggestions.length > 0 && (
+                    <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+                      {extQ.data.suggestions.map((s) => {
+                        const shown = suggestionLocalTitle(s) ?? s.title;
+                        return (
+                          <button
+                            key={s.sourceKey}
+                            type="button"
+                            onClick={() => setExtPreview(s)}
+                            aria-label={`${shown}${s.year ? `, ${s.year}` : ""}`}
+                            className="tile-press group relative block w-full overflow-hidden rounded-xl bg-[var(--surface2)] text-left shadow-sm"
+                          >
+                            <span className="relative block aspect-[2/3] w-full">
+                              {s.posterUrl ? (
+                                <img src={s.posterUrl} alt={`Capa de ${s.title}`} className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                              ) : (
+                                <span className="absolute inset-0 flex flex-col justify-between p-3" style={{ backgroundColor: titleColor(s.title) }}>
+                                  <span className="font-display text-sm leading-snug text-white/95">{shown}</span>
+                                  <span className="text-xs text-white/70">{s.year ?? ""}</span>
+                                </span>
+                              )}
+                            </span>
+                            <span className="block px-2 py-1.5">
+                              <span className="block truncate text-[13px] font-medium leading-tight text-[var(--text)]">{shown}</span>
+                              <span className="block text-xs text-[var(--dim)]">{s.year ?? ""}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
+
+      {extPreview &&
+        createPortal(
+          // Portal obrigatório — a MESMA armadilha do pôster em tela
+          // cheia (v7): a raiz do detalhe (.detail-open) mantém o
+          // transform da animação de entrada para sempre (fill both),
+          // e um ancestral com transform vira a caixa de referência
+          // dos descendentes `fixed` — a prévia nascia ancorada no
+          // TOPO do conteúdo rolável do detalhe, longe da vista de
+          // quem tocou na sugestão lá embaixo: o toque fazia o efeito
+          // de clique e a prévia "não abria". No <body>, o `fixed`
+          // volta a ser a janela. As folhas que a prévia abre por
+          // dentro (obras da pessoa, notas) vão junto no portal.
+          <SuggestionPreview
+            key={extPreview.sourceKey}
+            suggestion={extPreview}
+            lang={lang}
+            items={allItems}
+            headerLabel={lang === "en" ? "Outside your list" : "Fora da sua lista"}
+            backLabel={lang === "en" ? "Back to the title" : "Voltar ao título"}
+            zIndex={zIndex + 10}
+            onClose={() => setExtPreview(null)}
+            onOpenItem={(it) => {
+              setExtPreview(null);
+              onOpen(it);
+            }}
+            onAdded={(it) => {
+              invalidate();
+              void queryClient.invalidateQueries({ queryKey: ["external-suggestions", item.id, lang] });
+              setExtPreview(null);
+              onOpen(it);
+            }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -8590,21 +8984,25 @@ export function App() {
 
   // One quiet completion pass per opening: titles still missing their
   // real Brazilian rating get a deep search (so N/C only stays where
-  // Brazil truly has no rating), and anime rows missing their English /
+  // Brazil truly has no rating), anime rows missing their English /
   // romaji titles get them filled — otherwise the anime title language
-  // setting cannot apply across the whole Anime tab.
+  // setting cannot apply across the whole Anime tab — and Portuguese
+  // synopses are re-resolved OFFICIALLY in the background (TMDB pt-BR
+  // / Portuguese Wikipedia, never an AI translation; the server
+  // itself tracks which titles are already resolved, so that call
+  // simply has nothing to do once the catalog is settled).
   useEffect(() => {
     if (!state.data || fillTried) return;
     const needsRating = state.data.items.some((i) => i.ageRatingBr === null);
     const needsAnimeTitles = state.data.items.some((i) => i.kind === "anime" && !i.titleJp);
     const needsCountries = state.data.items.some((i) => i.countries.length === 0);
-    if (!needsRating && !needsAnimeTitles && !needsCountries) return;
     setFillTried(true);
     void (async () => {
       try {
         if (needsRating) await api.fillMissingBrRatings({});
         if (needsAnimeTitles) await api.fillMissingAnimeTitles({});
         if (needsCountries) await api.fillMissingCountries({});
+        await api.fillMissingSynopses({});
         await state.refetch();
       } catch {
         // best-effort: whatever stayed missing keeps its honest badge
