@@ -9,6 +9,16 @@ Até lá, ele vive aqui, crescendo lote a lote. Nada deste banco é consumido
 pelo app ou pelo APK enquanto estiver incompleto. Ver `PROGRESS.md`, seção
 "Rechecagem final obrigatória".
 
+**Envio ao GitHub só quando estiver completo (regra do Daniel, 2026-12-09):**
+a partir de agora, os lotes do banco de dados ficam só locais, sem envio
+ao GitHub, até o banco estar completo (títulos + bios, rechecagem final
+feita); só então enviar tudo de uma vez ao GitHub. Motivo: não ficar
+pedindo autorização toda hora, porque às vezes o Daniel tem outras
+tarefas e não consegue autorizar. As outras coisas que ele pediu
+continuam do jeito que estão — só o banco de dados muda. O lote 1 e as
+regras já enviadas antes desta data continuam no GitHub; os próximos
+lotes e a rechecagem ficam locais até a conclusão. Ver `PROGRESS.md`.
+
 ## Meta
 
 - **100.000 títulos** — filmes, séries, anime, novelas, doramas, todas as categorias. **O limite não é teto rígido (autorização do Daniel, 2026-12-09):** se ao chegar em 100.000 o banco ainda parecer pouco ou incompleto, eu mesmo posso aumentar esse limite a meu critério, para que fique justo e funcione melhor. Ao aumentar, registro o novo limite e o motivo em `PROGRESS.md`.

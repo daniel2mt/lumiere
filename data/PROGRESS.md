@@ -1,7 +1,25 @@
 # Lumière DB — progresso
 
+**Envio dos títulos ao GitHub — autorizado pelo Daniel em 2026-12-09 12:31:**
+o banco de títulos (103.317 títulos únicos, lotes 1–106) foi enviado ao
+GitHub nesta data, a pedido dele. **Atenção: o banco NÃO está completo e
+NADA disso vai para o app ainda — fica só guardado no GitHub.** Faltam:
+o banco de pessoas/bios (**0 — ainda não iniciado**) e a rechecagem
+final obrigatória de todos os lotes. Só depois das bios e da rechecagem
+o banco vira atualização do app.
+
 **Meta: 100.000 títulos.** O banco só vai para o app depois que estiver
 pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
+
+**Envio ao GitHub só quando estiver completo — regra do Daniel (2026-12-09):**
+a partir de agora, os lotes do banco de dados ficam só locais, sem envio
+ao GitHub, até o banco estar completo (títulos + bios, rechecagem final
+feita); só então enviar tudo de uma vez ao GitHub. Motivo: não ficar
+pedindo autorização toda hora, porque às vezes o Daniel tem outras
+tarefas e não consegue autorizar. As outras coisas que ele pediu
+continuam do jeito que estão — só o banco de dados muda. O lote 1 e as
+regras já enviadas antes desta data continuam no GitHub; os próximos
+lotes e a rechecagem ficam locais até a conclusão.
 
 **Limite não é teto rígido — autorização do Daniel (2026-12-09):** se ao
 chegar em 100.000 títulos o banco ainda parecer pouco ou incompleto, eu
@@ -22,26 +40,29 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
 
 | Marco | Títulos | Estado |
 |---|---|---|
-| 20% | 20.000 | ⏳ não atingido |
-| 40% | 40.000 | ⏳ não atingido |
-| 60% | 60.000 | ⏳ não atingido |
-| 80% | 80.000 | ⏳ não atingido |
-| 100% | 100.000 | ⏳ não atingido |
+| 20% | 20.000 | ✅ atingido em 2026-12-09 (lote 19, 20.017 títulos) |
+| 40% | 40.000 | ✅ atingido em 2026-12-09 (lote 39, 40.151 títulos) |
+| 60% | 60.000 | ✅ atingido em 2026-12-09 (lote 60, 60.751 títulos) |
+| 80% | 80.000 | ✅ atingido em 2026-12-09 (lote 81, 80.336 títulos) |
+| 100% | 100.000 | ✅ atingido em 2026-12-09 (lote 103, 100.426 títulos) |
 
 ## Estado atual
 
-- **Total: 1.085 títulos (1,1% da meta)** — lote 1, 2026-12-09.
-  - Filmes: 500 (Wikidata)
-  - Séries: 485 (TVMaze, páginas 0–1; 15 registros sem nome descartados)
-  - Anime: 100 (Kitsu, 100 mais populares por contagem de usuários)
+- **Total: 103.317 títulos únicos (103,3% da meta)** — lotes 1–106, 2026-12-09. **Meta de 100.000 atingida no lote 103 (100.426 títulos).**
+  - Filmes: 48.133 (Wikidata)
+  - Séries: 49.621 (TVMaze, páginas 0–211)
+  - Anime: 5.563 (Kitsu)
+  - Lotes 97–106, rodados 2026-12-09: lote 97 = 935; 98 = 755; 99 = 899; 100 = 919; 101 = 867; 102 = 966; 103 = 857; 104 = 948; 105 = 947; 106 = 996. Verificação: 103.317 linhas, 103.317 `id`s únicos, 0 duplicatas.
+  - Cobertura: filmes com `pt_br` 15.107/48.133; anime com `ja` 5.486/5.563 e `en_us` 3.169/5.563, `pt_br` ainda 0 (Kitsu não traz; enriquecimento futuro por fonte oficial).
+  - Obs.: lotes com menos de 500 filmes trouxeram 245–438 filmes — QIDs sem rótulo/título original foram descartados pelo script, sem inventar nada. O lote 98 trouxe só 245 filmes, o menor até aqui.
 - **Pessoas/bios: 0** — ainda não iniciado (só a bio será guardada; sugestões
   de filmes ficam para consulta ao vivo, não entram no banco).
 
 ## Última posição (para retomar — ver também `data/scripts/state.json`)
 
-- Filmes (Wikidata): offset 500 (ordem arbitrária do SPARQL — ver limitação abaixo)
-- Séries (TVMaze): página 2
-- Anime (Kitsu): offset 100
+- Filmes (Wikidata): offset 53000 (ordem arbitrária do SPARQL — ver limitação abaixo)
+- Séries (TVMaze): página 212
+- Anime (Kitsu): offset 5565
 
 ## Limitações conhecidas (não esconder)
 
@@ -63,6 +84,14 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
    "Nomes de anime".
 4. **Novelas e doramas ainda não têm lote próprio** — entram nos próximos
    lotes (TVMaze cobre parte; Wikidata, o resto).
+5. **Duplicatas entre lotes (encontrado e corrigido nos lotes 2–6):** 102
+   `id`s repetidos — 100 filmes entre os lotes 3 e 4 e 2 animes entre os
+   lotes 2 e 3 — porque a paginação por offset sobre ordem arbitrária
+   (SPARQL sem ORDER BY; Kitsu por popularidade com empates) é instável e
+   devolve os mesmos itens em offsets diferentes. As 102 linhas duplicadas
+   foram removidas (fica a primeira ocorrência); o total acima é de títulos
+   únicos. O script agora carrega todos os `id`s já existentes e descarta
+   duplicatas antes de gravar cada lote.
 
 ## Rechecagem final obrigatória — antes de aplicar no app (regra do Daniel, 2026-12-09)
 

@@ -13,7 +13,7 @@ Usage: python3 fetch_batch.py <batch_no>  — writes data/titles/<batch>-*.jsonl
 State (offsets) lives in data/PROGRESS.md; this script reads/writes a local
 state file scripts/state.json.
 """
-import json, os, subprocess, sys, time, urllib.parse
+import glob, json, os, subprocess, sys, time, urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(ROOT, "scripts", "state.json")
@@ -75,11 +75,35 @@ def film_record(e):
         "year": year, "source": "wikidata", "wikidata": e["id"],
     }
 
+def load_seen_ids():
+    seen = set()
+    for path in glob.glob(os.path.join(ROOT, "titles", "*.jsonl")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        seen.add(json.loads(line)["id"])
+                    except (json.JSONDecodeError, KeyError):
+                        pass
+        except OSError:
+            pass
+    return seen
+
+def dedup(records, seen):
+    out = []
+    for r in records:
+        if r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        out.append(r)
+    return out
+
 def main():
     batch = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    seen = load_seen_ids()
     state = json.load(open(STATE)) if os.path.exists(STATE) else {
         "film_offset": 0, "tvmaze_page": 0, "kitsu_offset": 0, "total_titles": 0}
-    outdir = os.path.join(ROOT, "data", "titles")
+    outdir = os.path.join(ROOT, "titles")
     os.makedirs(outdir, exist_ok=True)
     made = 0
 
@@ -94,6 +118,7 @@ def main():
                 if r:
                     films.append(r)
         time.sleep(1)
+    films = dedup(films, seen)
     with open(os.path.join(outdir, f"{batch:04d}-films.jsonl"), "w", encoding="utf-8") as f:
         for r in films:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -123,6 +148,7 @@ def main():
                 "language": s.get("language"), "genres": s.get("genres") or [],
             })
         time.sleep(1)
+    series = dedup(series, seen)
     with open(os.path.join(outdir, f"{batch:04d}-series.jsonl"), "w", encoding="utf-8") as f:
         for r in series:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -159,6 +185,7 @@ def main():
             break
         url = nxt
         time.sleep(1)
+    anime = dedup(anime, seen)
     with open(os.path.join(outdir, f"{batch:04d}-anime.jsonl"), "w", encoding="utf-8") as f:
         for r in anime:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
