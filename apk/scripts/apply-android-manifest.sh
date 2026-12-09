@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # apply-android-manifest.sh — acerta o AndroidManifest.xml do projeto
-# gerado por `npx cap add android` (que nasce sem estes dois itens):
+# gerado por `npx cap add android` (que nasce sem estes itens):
 #   1. permissão de CÂMERA: a Lumière original tira foto e vídeo com
 #      getUserMedia no WebView; sem a permissão no manifesto, o
 #      navegador do app nega a câmera.
-#   2. intent-filter de retorno do OAuth do Google Drive: o login do
+#   2. permissão de MICROFONE (RECORD_AUDIO): o microfone de busca e
+#      de notas usa o reconhecimento de voz nativo do Android (plugin
+#      @capacitor-community/speech-recognition); sem a permissão no
+#      manifesto, o pedido em tempo de execução é negado na hora.
+#   3. intent-filter de retorno do OAuth do Google Drive: o login do
 #      Drive abre o navegador e volta para o app pelo esquema reverso
 #      do client ID (com.googleusercontent.apps.<id>:/oauth2redirect) —
 #      o único que o Google aceita para um cliente OAuth do tipo
@@ -43,7 +47,16 @@ if not any(e.get(f"{{{NS}}}name") == cam for e in root.findall("uses-permission"
     root.append(el)
     changed.append("CAMERA")
 
-# 2) Intent-filters do retorno OAuth do Drive na MainActivity: o
+# 2) Permissão de microfone (RECORD_AUDIO), para o reconhecimento de
+#    voz nativo do plugin @capacitor-community/speech-recognition.
+mic = "android.permission.RECORD_AUDIO"
+if not any(e.get(f"{{{NS}}}name") == mic for e in root.findall("uses-permission")):
+    el = ET.Element("uses-permission")
+    el.set(f"{{{NS}}}name", mic)
+    root.append(el)
+    changed.append("RECORD_AUDIO")
+
+# 3) Intent-filters do retorno OAuth do Drive na MainActivity: o
 #    esquema reverso do client ID (o que o Google aceita) e o esquema
 #    antigo do app (mantido por compatibilidade).
 activity = None

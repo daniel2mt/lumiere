@@ -47,6 +47,7 @@ global.Capacitor = undefined;
 /* ---------- fetch real (stub) ---------- */
 let githubReleases = [];
 let tmdbMock = null;
+let wikiMock = null;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
   if (url.indexOf("api.themoviedb.org/3") >= 0 && tmdbMock) {
@@ -54,6 +55,10 @@ global.fetch = async (input, init) => {
   }
   if (url.indexOf("api.github.com/repos/daniel2mt/lumiere/releases") >= 0) {
     return new Response(JSON.stringify(githubReleases), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (wikiMock) {
+    const r = wikiMock(url);
+    if (r !== null && r !== undefined) return new Response(JSON.stringify(r), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   return new Response("not mocked: " + url, { status: 404 });
 };
@@ -157,6 +162,41 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.Capacitor = { Plugins: {} };
   check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(driveAuthUrl) === false);
   global.Capacitor = undefined;
+
+  // Microfone nativo: o WebView do Android não tem SpeechRecognition —
+  // o botão só piscava (a correção resistente da Web só embrulha a API
+  // quando ela existe). O APK entrega a mesma superfície por cima do
+  // reconhecimento de voz nativo do Android; sem o plugin, o microfone
+  // devolve erro em vez de piscar sem fazer nada.
+  check("microfone nativo existe mesmo sem a API do navegador",
+    typeof global.SpeechRecognition === "function" && typeof global.webkitSpeechRecognition === "function", typeof global.SpeechRecognition);
+  let micStartOpts = null, micHeard = null, micEnded = false, micErr = null;
+  global.Capacitor = { Plugins: { SpeechRecognition: {
+    available: async () => ({ available: true }),
+    requestPermissions: async () => ({ speechRecognition: "granted" }),
+    start: async (o) => { micStartOpts = o; return { matches: ["Clube da Luta"] }; },
+    stop: async () => {},
+  } } };
+  const mic = new global.SpeechRecognition();
+  mic.lang = "pt-BR";
+  mic.onresult = (ev) => { micHeard = ev.results[0][0].transcript; };
+  mic.onend = () => { micEnded = true; };
+  mic.onerror = (ev) => { micErr = ev.error; };
+  mic.start();
+  await new Promise((res) => setTimeout(res, 100));
+  check("microfone nativo devolve a transcrição e encerra",
+    micHeard === "Clube da Luta" && micEnded === true && micErr === null, { micHeard, micEnded, micErr });
+  check("microfone nativo usa o idioma do app e sem popup",
+    micStartOpts && micStartOpts.language === "pt-BR" && micStartOpts.popup === false, micStartOpts);
+  global.Capacitor = undefined;
+  let micErr2 = null, micEnded2 = false;
+  const mic2 = new global.SpeechRecognition();
+  mic2.onerror = (ev) => { micErr2 = ev.error; };
+  mic2.onend = () => { micEnded2 = true; };
+  mic2.start();
+  await new Promise((res) => setTimeout(res, 100));
+  check("microfone sem o plugin dá erro em vez de piscar",
+    micErr2 === "not-allowed" && micEnded2 === true, { micErr2, micEnded2 });
 
   // Backup offline nativo: o WebView aborta o showDirectoryPicker
   // sozinho e o app entendia como "você cancelou". No APK o seletor
@@ -264,6 +304,28 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     it1b && it1b.ageRatingBr === 16 && it1b.ageRatingState === "ok"
     && it2b && it2b.ageRatingBr === 14 && it2b.ageRatingState === "ok", stRated.data.items);
   tmdbMock = null;
+
+  // Mídia do detalhe sem chave: sem TMDB, filmes voltavam vazios e as
+  // abas Imagens/Vídeo nem apareciam. O fallback resolve o trailer
+  // oficial pelo título no Wikidata (P1651) com a mesma checagem
+  // dupla (oEmbed + título casa com a obra) e imagens da Wikipédia.
+  wikiMock = (url) => {
+    if (url.indexOf("wbsearchentities") >= 0) return { search: [{ id: "Q184860" }] };
+    if (url.indexOf("wbgetentities") >= 0) return { entities: { Q184860: { claims: { P1651: [{ mainsnak: { datavalue: { value: "SUXWAEX2jlg" } } }] } } } };
+    if (url.indexOf("youtube.com/oembed") >= 0) return { title: "Fight Club | Official Trailer" };
+    if (url.indexOf("wikipedia.org/w/api.php") >= 0) return { query: { pages: { 1: { title: "Clube da Luta", thumbnail: { source: "https://upload.wikimedia.org/fight-club.jpg" } } } } };
+    return null;
+  };
+  const media1 = await callAction("getTitleMedia", { itemId: 1, lang: "pt" });
+  check("getTitleMedia sem chave traz trailer verificado e imagem",
+    media1.data && media1.data.trailers && media1.data.trailers.length === 1
+    && media1.data.trailers[0].videoId === "SUXWAEX2jlg" && media1.data.trailers[0].label === "legendado"
+    && media1.data.screenshots && media1.data.screenshots.length === 1
+    && media1.data.screenshots[0].indexOf("upload.wikimedia.org") >= 0, media1.data);
+  const media1b = await callAction("getTitleMedia", { itemId: 1, lang: "pt" });
+  check("getTitleMedia sem chave usa o cache do fallback",
+    media1b.data && media1b.data.trailers && media1b.data.trailers[0].videoId === "SUXWAEX2jlg", media1b.data);
+  wikiMock = null;
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */
   console.log("== vendor/unrar.js (test.rar real) ==");

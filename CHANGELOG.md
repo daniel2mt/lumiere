@@ -222,6 +222,30 @@ arquivo `.apk` anexado. Não é Play Store.
   compartilhada com ele; depois de instalar este build, confira em
   Ajustes se o TMDB aparece como sincronizado e, se não, cole a chave
   lá e toque em sincronizar.
+- O microfone do APK só piscava e não funcionava (busca por voz e
+  ditado das notas): a correção resistente da Web só embrulha a API
+  `SpeechRecognition` quando ela existe, e o WebView do Android NÃO
+  TEM essa API — o app recebia `null` e o botão acendia sem ouvir
+  nada. Agora o APK entrega a mesma superfície (`lang`,
+  `onresult` com `results[0][0].transcript`, `onend`/`onerror`,
+  `start`/`stop`) por cima do reconhecimento de voz nativo do
+  Android (plugin `@capacitor-community/speech-recognition` 8.0.0,
+  sem chave e sem servidor), com a permissão de microfone
+  (`RECORD_AUDIO`) no manifesto. Sem o plugin, o microfone devolve
+  erro em vez de piscar sem fazer nada.
+- O detalhe no APK não mostrava trailer nem as abas Imagens e
+  Vídeo: o bundle da original já tem as duas abas e o trailer com
+  checagem dupla, mas elas só aparecem quando `getTitleMedia`
+  devolve alguma coisa — e sem chave do TMDB sincronizada no APK a
+  coleta original volta vazia para filmes (backdrops e vídeos do
+  TMDB pedem chave; Fanart também; TVMaze só cobre séries). Agora,
+  só quando a coleta original volta vazia, o APK tenta o trailer
+  oficial pelo título no Wikidata (P1651) com a MESMA checagem
+  dupla da original (oEmbed do YouTube + o título do vídeo casa com
+  a obra + prova de dublado/legendado) e até 2 imagens da Wikipédia
+  do título — nada é inventado e nada sem verificação aparece. Com
+  a chave do TMDB sincronizada no APK, a coleta original já devolve
+  tudo e este caminho nem roda.
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 

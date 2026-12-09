@@ -46,9 +46,10 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 - `android/` — projeto Android nativo gerado por `npx cap add android`
   (Capacitor 8.6.3, Android Gradle Plugin 8.13.0, Gradle 8.14.3 via
   wrapper, JDK 17, compile/targetSdk 36, minSdk 24 — Android 7.0+).
-  O manifesto recebe a permissão de câmera e o retorno do OAuth do
-  Drive via `scripts/apply-android-manifest.sh` (o `android/` não é
-  versionado e nasce sem os dois).
+  O manifesto recebe as permissões de câmera e de microfone
+  (`RECORD_AUDIO`, para o reconhecimento de voz nativo) e o retorno
+  do OAuth do Drive via `scripts/apply-android-manifest.sh` (o
+  `android/` não é versionado e nasce sem os três).
 
 ### Buracos do servidor, preenchidos com recursos nativos
 
@@ -63,9 +64,13 @@ existem de novo, sem servidor, com recursos do próprio aparelho:
 
 O que **funciona** no APK: todo o catálogo, listas, coleções, buscas,
 filtros, notas, avaliações, backup local em TXT e JSON, câmera com
-identificação, leitura de arquivos e as sugestões fora da lista da
-original. O backup no Google Drive está desativado temporariamente
-(erro 400 no login do Google) — ver a tabela acima.
+identificação, leitura de arquivos, microfone de busca e de notas
+(reconhecimento de voz nativo do Android, sem chave), trailer com
+checagem dupla e abas Imagens/Vídeo no detalhe (com a chave do TMDB;
+sem ela, trailer oficial pelo Wikidata e imagens da Wikipédia) e as
+sugestões fora da lista da original. O backup no Google Drive está
+desativado temporariamente (erro 400 no login do Google) — ver a
+tabela acima.
 
 ### Para ativar os recursos nativos (só o usuário, no aparelho)
 
