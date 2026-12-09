@@ -23,6 +23,13 @@
        faz login e o backup vai sozinho para a pasta "Lumiere Backup";
        não há campo em Ajustes para colar ID nenhum. Backup
        automático no horário escolhido.
+       DESATIVADO TEMPORARIAMENTE (2026-12-09): o login do Google
+       continua devolvendo erro 400 no aparelho do Daniel, mesmo com
+       o redirect reverso do client ID e o login no navegador do
+       sistema. Enquanto não se resolve, a opção do Drive é escondida
+       nos Ajustes (LX_DRIVE_DISABLED) e o destino volta para o
+       backup offline — o código do Drive e o Client ID embutido
+       ficam guardados, sem apagar nada.
      Nada disto toca no código do app: são só actions e um cartão a
      mais nos Ajustes, desenhados por esta camada.
      ===================================================================== */
@@ -377,7 +384,7 @@
           close: function () {
             var Fs = lxFsPlugin();
             if (!Fs || !Fs.writeFile) return Promise.reject(new Error("filesystem"));
-            return Fs.writeFile({ path: path, data: chunks, directory: "DOCUMENTS", recursive: true, encoding: "utf8" });
+            return Fs.writeFile({ path: path, data: chunks, directory: "DOCUMENTS", recursive: true, encoding: "utf8" }).then(function () { lxOfflineFileDone(path.split("/").pop()); });
           }
         });
       }
@@ -395,6 +402,95 @@
       }
     };
   }
+  /* ---- Aviso persistente do backup offline ----
+     O backup offline grava os 3 arquivos em Documentos/Lumiere
+     Backup sem pedir pasta nenhuma (o seletor não abre no WebView),
+     então o usuário não vê para onde foi: o botão só pisca e a
+     mensagem de sucesso do app é um <p> pequeno nos Ajustes, fácil
+     de passar batido. Por isso, quando os 3 arquivos terminam de
+     gravar, a camada mostra um aviso fixo na tela — ele fica até o
+     usuário tocar em "Entendi" — com o caminho completo, os nomes
+     dos arquivos, a data e um botão para compartilhar o backup
+     (plugin Share, que já é dependência do APK). O aviso só aparece
+     quando os 3 writeFile resolveram; se algum falhar, o app cai no
+     caminho do ZIP como antes e nenhum sucesso é fingido. A
+     restauração do backup não é tocada: ela lê o JSON importado e
+     continua funcionando como antes. */
+  var LX_OFFLINE_FILES = ["catalogo.txt", "backup-completo.json", "info.txt"];
+  var lxOfflineRun = { at: 0, done: [] };
+  function lxOfflineFileDone(name) {
+    try {
+      var now = Date.now();
+      if (!lxOfflineRun.at || now - lxOfflineRun.at > 120000) lxOfflineRun = { at: now, done: [] };
+      if (lxOfflineRun.done.indexOf(name) < 0) lxOfflineRun.done.push(name);
+      var all = true;
+      LX_OFFLINE_FILES.forEach(function (f) { if (lxOfflineRun.done.indexOf(f) < 0) all = false; });
+      if (all) { lxOfflineRun = { at: 0, done: [] }; lxShowOfflineBackupDone(); }
+    } catch (e) { /* sem o aviso, o backup segue salvo */ }
+  }
+  function lxSharePlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share; } catch (e) { return null; } }
+  function lxShareBackupFile() {
+    var Sh = lxSharePlugin(); var Fs = lxFsPlugin();
+    if (!Sh || !Sh.share || !Fs || !Fs.getUri) return Promise.resolve(false);
+    return Fs.getUri({ path: "Lumiere Backup/backup-completo.json", directory: "DOCUMENTS" }).then(function (u) {
+      return Sh.share({ title: "Lumiere Backup", text: "Backup do Lumière — backup-completo.json", url: u.uri, dialogTitle: "Compartilhar backup" });
+    }).then(function () { return true; }).catch(function () { return false; });
+  }
+  function lxShowOfflineBackupDone() {
+    try {
+      var count = 0;
+      try { count = loadDb().items.length; } catch (e) { /* sem a contagem, o aviso segue */ }
+      var at = Date.now();
+      lxApkSet("offlineBackupLast", { at: at, files: LX_OFFLINE_FILES.slice(), count: count });
+      if (typeof document === "undefined" || !document || !document.body || !document.createElement) return;
+      if (document.querySelector && document.querySelector(".lx-offline-done")) return;
+      var when = "";
+      try { when = new Date(at).toLocaleString("pt-BR"); } catch (e) { when = ""; }
+      var overlay = document.createElement("div");
+      overlay.className = "lx-offline-done";
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-label", "Backup salvo");
+      overlay.style.cssText = "position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.65);";
+      var card = document.createElement("div");
+      card.style.cssText = "width:100%;max-width:420px;border-radius:20px;padding:20px;background:#141416;color:#F5F1E8;border:1px solid #D4A94E;";
+      var h = document.createElement("p");
+      h.style.cssText = "margin:0 0 8px;font-size:16px;font-weight:700;";
+      h.textContent = "Backup salvo";
+      card.appendChild(h);
+      var p1 = document.createElement("p");
+      p1.style.cssText = "margin:0 0 8px;font-size:14px;line-height:1.5;";
+      p1.textContent = "Salvo em Documentos/Lumiere Backup" + (count ? " — " + count + " títulos" : "") + (when ? " — " + when : "") + ".";
+      card.appendChild(p1);
+      var p2 = document.createElement("p");
+      p2.style.cssText = "margin:0 0 8px;font-size:13px;line-height:1.5;color:#C9C4B8;";
+      p2.textContent = "Para achar no celular: abra o app Arquivos → Armazenamento interno → Documentos → Lumiere Backup.";
+      card.appendChild(p2);
+      var p3 = document.createElement("p");
+      p3.style.cssText = "margin:0 0 14px;font-size:13px;line-height:1.6;color:#C9C4B8;";
+      p3.textContent = "Arquivos: catalogo.txt, backup-completo.json e info.txt.";
+      card.appendChild(p3);
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+      if (lxSharePlugin() && lxSharePlugin().share && lxFsPlugin() && lxFsPlugin().getUri) {
+        var shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.style.cssText = "border-radius:999px;background:#D4A94E;color:#171205;font-weight:700;font-size:14px;padding:10px 16px;border:0;";
+        shareBtn.textContent = "Compartilhar backup";
+        shareBtn.addEventListener("click", function () { lxShareBackupFile(); });
+        row.appendChild(shareBtn);
+      }
+      var okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.style.cssText = "border-radius:999px;background:#2A2A2E;color:#F5F1E8;font-weight:700;font-size:14px;padding:10px 16px;border:0;";
+      okBtn.textContent = "Entendi";
+      okBtn.addEventListener("click", function () { try { if (overlay.remove) overlay.remove(); else if (overlay.parentNode) overlay.parentNode.removeChild(overlay); } catch (e) {} });
+      row.appendChild(okBtn);
+      card.appendChild(row);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+    } catch (e) { /* sem o aviso, o backup segue salvo */ }
+  }
+  window.__lxShowOfflineBackupDone = lxShowOfflineBackupDone;
   try {
     window.showDirectoryPicker = function () {
       var Fs = lxFsPlugin();
@@ -404,7 +500,23 @@
   } catch (e) { /* sem o seletor nativo, o app cai no caminho do ZIP */ }
   window.__lxNativeDirHandle = lxNativeDirHandle;
 
-  /* ---- Google Drive direto do aparelho (OAuth PKCE + API REST) ---- */
+  /* ---- Google Drive direto do aparelho (OAuth PKCE + API REST) ----
+     DESATIVADO TEMPORARIAMENTE (LX_DRIVE_DISABLED, 2026-12-09): o
+     login do Google continua devolvendo erro 400 no aparelho do
+     Daniel, mesmo depois do redirect reverso do client ID (build 20)
+     e do login no navegador do sistema. Hipóteses que restam para
+     quando o Drive voltar: o cliente OAuth é do tipo Android, feito
+     para o SDK de login do Google — uma URL de autorização aberta
+     num navegador (Custom Tab) pode ser rejeitada com 400 porque o
+     Google não consegue confirmar o pacote/SHA-1 por ali; a saída
+     provável é um cliente OAuth do tipo Web (com o redirect
+     registrado no Console) ou o SDK. A tela de consentimento segue
+     em "Testando" (só a conta de teste entra) e o token expira em
+     7 dias até o app ser publicado/verificado. Nada disso foi
+     apagado: o código e o Client ID embutido ficam guardados, e só
+     a opção é escondida (getDriveStatus devolve indisponível, o
+     destino Drive volta para offline e os botões somem dos Ajustes). */
+  var LX_DRIVE_DISABLED = true;
   /* O redirect TEM que ser o esquema reverso do client ID:
      com.googleusercontent.apps.<client-id>:/oauth2redirect. O cliente
      OAuth é do tipo Android, e o Google só aceita esse esquema para ele
@@ -578,6 +690,7 @@
     }
   } catch (e) { /* sem document, nada a interceptar */ }
   ACTIONS.getDriveStatus = function () {
+    if (LX_DRIVE_DISABLED) return { connected: false, connectUrl: null, unavailable: true };
     if (!lxDriveClientId()) return { connected: false, connectUrl: null, unavailable: false };
     if (!lxDriveTokens()) return lxDriveAuthUrl().then(function (url) { return { connected: false, connectUrl: url, unavailable: false }; });
     return lxDriveJson("/drive/v3/about?fields=user").then(function () {
@@ -591,6 +704,7 @@
     });
   };
   ACTIONS.syncDriveBackup = function () {
+    if (LX_DRIVE_DISABLED) return { ok: false, count: 0, message: "O backup pelo Google Drive está desativado temporariamente. Use o backup offline por enquanto." };
     if (!lxDriveClientId()) throw new Error("O login do Google Drive não está disponível nesta versão do app.");
     var payload = buildBackupPayload();
     return lxDriveEnsureFolder().then(function (folderId) {
@@ -628,6 +742,7 @@
     var sameDay = s.backupLastAt > 0 && last.getUTCFullYear() === now.getUTCFullYear() && last.getUTCMonth() === now.getUTCMonth() && last.getUTCDate() === now.getUTCDate();
     if (sameDay || (hh + ":" + mm) < (s.backupTime || "21:00")) return { ran: false, due: !!s.backupDue };
     if (s.backupLocation === "drive") {
+      if (LX_DRIVE_DISABLED) { s.backupDue = true; saveDb(); return { ran: false, due: true }; }
       return ACTIONS.syncDriveBackup().then(function (r) {
         if (r.ok) return { ran: true, due: false };
         s.backupDue = true; saveDb(); return { ran: false, due: true };
@@ -637,11 +752,74 @@
     return { ran: false, due: true };
   };
 
+  /* ---- Drive escondido nos Ajustes (desativado temporariamente) ----
+     Quem tinha o Drive como destino volta para o backup offline, para
+     o "Fazer backup agora" não cair no compartilhar do Drive; o
+     usuário pode mudar de novo quando o Drive voltar. Os botões do
+     Drive e o painel de vincular somem da tela (o app original não
+     foi tocado — a camada só esconde os elementos, e o scanner roda
+     a cada 700 ms porque o app redesenha os Ajustes). O rótulo
+     "Nuvem" vira o aviso de desativado; na escolha inicial de
+     destino, o rótulo some junto com o botão. */
+  try {
+    var lxDb0 = loadDb();
+    if (lxDb0 && lxDb0.settings && lxDb0.settings.backupLocation === "drive") { lxDb0.settings.backupLocation = "local"; saveDb(); }
+  } catch (e) { /* sem a migração, o botão do Drive segue escondido */ }
+  function lxApkHideDrive() {
+    try {
+      if (typeof document === "undefined" || !document || !document.querySelectorAll) return;
+      var btns = document.querySelectorAll("button");
+      for (var i = 0; i < btns.length; i++) {
+        var t = (btns[i].textContent || "").trim();
+        if (t === "Google Drive" || t.indexOf("Vincular conta do Google Drive") === 0 || t === "Sincronizar agora" || t === "Desvincular conta do Google Drive") btns[i].style.display = "none";
+      }
+      var ps = document.querySelectorAll("p");
+      for (var j = 0; j < ps.length; j++) {
+        var p = ps[j];
+        if ((p.textContent || "").trim() !== "Nuvem") continue;
+        var cls = String(p.className || "");
+        if (cls.indexOf("mt-4") >= 0) {
+          p.textContent = "Google Drive desativado temporariamente — o login com o Google está dando erro 400. O backup offline continua funcionando.";
+          var next = p.nextElementSibling;
+          if (next && next.getAttribute && next.getAttribute("role") === "group") next.style.display = "none";
+        } else {
+          p.style.display = "none";
+        }
+      }
+    } catch (e) { /* sem esconder, o botão do Drive segue visível */ }
+  }
+  /* Linha persistente do último backup offline, nos Ajustes, logo
+     abaixo dos botões de backup: caminho, quantidade e data. O
+     scanner a recoloca se o app redesenhar os Ajustes. */
+  function lxApkShowLastBackup() {
+    try {
+      var rec = lxApkGet("offlineBackupLast");
+      if (!rec || !rec.at) return;
+      if (typeof document === "undefined" || !document || !document.querySelectorAll) return;
+      var when = "";
+      try { when = new Date(rec.at).toLocaleString("pt-BR"); } catch (e) { when = ""; }
+      var text = "Último backup offline: Documentos/Lumiere Backup" + (rec.count ? " — " + rec.count + " títulos" : "") + (when ? " — " + when : "") + ".";
+      var existing = document.querySelector ? document.querySelector(".lx-offline-last") : null;
+      if (existing) { if (existing.textContent !== text) existing.textContent = text; return; }
+      var btns = document.querySelectorAll("button");
+      var target = null;
+      for (var i = 0; i < btns.length; i++) {
+        var t = (btns[i].textContent || "").trim();
+        if (t === "Fazer backup agora" || t === "Gerando backup…") { target = btns[i]; break; }
+      }
+      if (!target || !target.parentElement || !target.parentElement.parentElement) return;
+      var line = document.createElement("p");
+      line.className = "lx-offline-last mt-2 rounded-xl bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]";
+      line.textContent = text;
+      var row = target.parentElement;
+      row.parentElement.insertBefore(line, row.nextSibling);
+    } catch (e) { /* sem a linha, o aviso do backup segue */ }
+  }
+
   /* ---- Cartão só do APK nos Ajustes (chave do Gemini) ----
-     O Drive não tem cartão aqui: o ID do cliente OAuth já vem
-     embutido na camada, e o login do Drive é feito pelo botão do
-     Drive do próprio app (Ajustes → Backup), que chama getDriveStatus
-     e abre a página do Google. */
+     O Drive não tem cartão aqui (e está desativado temporariamente,
+     ver LX_DRIVE_DISABLED): o ID de cliente OAuth já vem embutido
+     na camada e o código do Drive fica guardado, sem apagar nada. */
   try {
     var LX_APK_T = {
       pt: {
@@ -713,5 +891,5 @@
       }
       parent.insertBefore(lxApkBuildCards(), aboutCard);
     }
-    setInterval(function () { try { lxApkScanSettings(); } catch (e) { /* os Ajustes seguem sem os cartões */ } }, 700);
+    setInterval(function () { try { lxApkScanSettings(); lxApkHideDrive(); lxApkShowLastBackup(); } catch (e) { /* os Ajustes seguem sem os cartões */ } }, 700);
   } catch (e) { /* sem os cartões, o app segue como está */ }

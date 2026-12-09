@@ -84,7 +84,7 @@ check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
 store.set("lumiere-apk-db-v1", JSON.stringify({
   v: 1, nextItemId: 2, nextCollId: 1,
   items: [{ id: 1, kind: "film", title: "Clube da Luta", originalTitle: "Fight Club", year: 1999, imdbId: "tt0137523", synopsisPt: null, synopsisEn: "An insomniac office worker..." }],
-  collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [], kv: {}, settings: {},
+  collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [], kv: {}, settings: { backupLocation: "drive" },
 }));
 eval(layerSrc); // carrega a camada (IIFE) com o stub acima
 
@@ -122,28 +122,34 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("extractTitlesFromFile lê TXT", file.data && file.data.titles && file.data.titles.length === 2
     && file.data.titles[0].title === "Clube da Luta" && file.data.titles[0].year === 1999, file);
 
-  // Drive com o ID do cliente embutido: desconectado, mas já com a URL
-  // de login do Google (o usuário só toca no botão do Drive e entra
-  // com a conta dele; ninguém precisa colar ID nenhum).
+  // Drive DESATIVADO TEMPORARIAMENTE (erro 400 no login): a opção
+  // some dos Ajustes, o destino Drive volta para offline e o
+  // getDriveStatus devolve indisponível — mas o código do Drive e o
+  // Client ID embutido ficam guardados, sem apagar nada.
+  check("Drive desativado mas código e Client ID guardados",
+    layerSrc.includes("LX_DRIVE_DISABLED = true")
+    && layerSrc.includes("1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi.apps.googleusercontent.com")
+    && layerSrc.includes("com.googleusercontent.apps.1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi:/oauth2redirect"), null);
   const drive = await callAction("getDriveStatus", {});
-  check("getDriveStatus traz a URL de login do Google", drive.data && drive.data.connected === false && typeof drive.data.connectUrl === "string" && drive.data.connectUrl.indexOf("accounts.google.com/o/oauth2/v2/auth") > 0 && drive.data.connectUrl.indexOf("client_id=") > 0, drive);
+  check("getDriveStatus com Drive desativado devolve indisponível",
+    drive.data && drive.data.connected === false && drive.data.connectUrl === null && drive.data.unavailable === true, drive);
+  const driveSync = await callAction("syncDriveBackup", {});
+  check("syncDriveBackup com Drive desativado não tenta o Google",
+    driveSync.data && driveSync.data.ok === false && /desativado temporariamente/.test(driveSync.data.message || ""), driveSync);
+  const migrated = JSON.parse(store.get("lumiere-apk-db-v1") || "{}");
+  check("destino Drive migra para backup offline",
+    migrated.settings && migrated.settings.backupLocation === "local", migrated.settings);
 
   // Login do Drive abre no navegador do sistema (Custom Tab), nunca no
   // WebView: o Google bloqueia OAuth em WebView (403 disallowed_useragent).
+  // (O interceptor continua no código, guardado para quando o Drive voltar.)
+  const driveAuthUrl = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=y";
   let browserOpened = null;
   global.Capacitor = { Plugins: { Browser: { open: async (o) => { browserOpened = o.url; }, close: async () => {} } } };
-  check("login do Drive abre no navegador do sistema", global.__lxOpenDriveAuth(drive.data.connectUrl) === true && browserOpened === drive.data.connectUrl, browserOpened);
+  check("login do Drive abre no navegador do sistema", global.__lxOpenDriveAuth(driveAuthUrl) === true && browserOpened === driveAuthUrl, browserOpened);
   global.Capacitor = { Plugins: {} };
-  check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(drive.data.connectUrl) === false);
+  check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(driveAuthUrl) === false);
   global.Capacitor = undefined;
-
-  // Redirect do Drive é o esquema reverso do client ID — o único que o
-  // Google aceita para um cliente OAuth do tipo Android. O esquema
-  // antigo app.lumiere.daniel:/oauth2redirect devolvia 400
-  // redirect_uri_mismatch ("Access blocked") antes mesmo do login.
-  check("URL de login do Drive usa o redirect reverso do client ID",
-    drive.data.connectUrl.indexOf("redirect_uri=com.googleusercontent.apps.1008715720587-f5rlqf7iabdmkftjnmjgrkerkjuaunpi%3A%2Foauth2redirect") > 0
-    && drive.data.connectUrl.indexOf("app.lumiere.daniel") < 0, drive.data.connectUrl);
 
   // Backup offline nativo: o WebView aborta o showDirectoryPicker
   // sozinho e o app entendia como "você cancelou". No APK o seletor
@@ -161,6 +167,25 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("backup offline nativo grava em Documentos/Lumiere Backup",
     fsWrites.length === 1 && fsWrites[0].path === "Lumiere Backup/catalogo.txt"
     && fsWrites[0].directory === "DOCUMENTS" && fsWrites[0].data === "Clube da Luta (1999)\n", fsWrites);
+  // Os outros 2 arquivos do backup: ao terminar os 3, a camada mostra
+  // um aviso fixo (fica até tocar em "Entendi") com o caminho completo
+  // e grava o registro do último backup — nada de piscadinha que some.
+  for (const name of ["backup-completo.json", "info.txt"]) {
+    const fh = await lxFolder.getFileHandle(name, { create: true });
+    const ws = await fh.createWritable();
+    await ws.write("{}");
+    await ws.close();
+  }
+  check("backup offline grava os 3 arquivos", fsWrites.length === 3
+    && fsWrites.map((w) => w.path).sort().join(",") === "Lumiere Backup/backup-completo.json,Lumiere Backup/catalogo.txt,Lumiere Backup/info.txt", fsWrites.map((w) => w.path));
+  const lxApkStore = JSON.parse(store.get("lumiere-apk-v1") || "{}");
+  check("backup offline grava o registro do último backup",
+    lxApkStore.offlineBackupLast && typeof lxApkStore.offlineBackupLast.at === "number"
+    && lxApkStore.offlineBackupLast.files && lxApkStore.offlineBackupLast.files.length === 3, lxApkStore.offlineBackupLast);
+  check("backup offline mostra o aviso fixo com o caminho",
+    global.document.body.children.some((c) => c.className === "lx-offline-done")
+    && JSON.stringify(global.document.body.children).indexOf("Documentos/Lumiere Backup") > 0,
+    global.document.body.children.map((c) => c.className));
   global.Capacitor = undefined;
   let lxPickerErr = null;
   try { await global.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { lxPickerErr = e; }

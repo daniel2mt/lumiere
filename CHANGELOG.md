@@ -69,6 +69,13 @@ arquivo `.apk` anexado. Não é Play Store.
   TMDB (release_dates/content_ratings, linha BR), sem mudar a versão
   (continua 1.0). A camada local do APK (Drive embutido, login no
   navegador do sistema) e os ícones corrigidos foram mantidos.
+- O backup pelo Google Drive foi **desativado temporariamente**: o
+  login do Google continua devolvendo erro 400 no aparelho do Daniel,
+  mesmo com o redirect reverso do client ID e o login no navegador do
+  sistema. A opção do Drive some dos Ajustes (e o destino Drive volta
+  para o backup offline); o código do Drive e o Client ID embutido
+  ficam guardados, sem apagar nada, para ligar de novo quando o erro
+  400 estiver resolvido.
 
 ### Bugs corrigidos
 - O ícone do launcher ficava com as arestas esbranquiçadas no contorno
@@ -115,6 +122,18 @@ arquivo `.apk` anexado. Não é Play Store.
   info.txt), a mesma pasta que o app promete, sem pedir pasta nenhuma.
   Sem o plugin, o erro nunca é AbortError, então o app cai no caminho
   do ZIP em vez de dizer que o usuário cancelou.
+- O backup offline dizia que salvou, mas o Daniel não sabia para onde
+  foi: o seletor nativo não mostra pasta nenhuma (é direto para
+  Documentos/Lumiere Backup) e a mensagem de sucesso do app é um
+  texto pequeno nos Ajustes, fácil de passar batido — só dava para ver
+  uma piscadinha. Agora, quando os 3 arquivos terminam de gravar, o
+  APK mostra um aviso fixo na tela (fica até tocar em "Entendi") com
+  o caminho completo (Documentos/Lumiere Backup), os nomes dos
+  arquivos, a data e um botão para compartilhar o backup; e os
+  Ajustes passam a mostrar sempre a linha do último backup offline.
+  O aviso só aparece quando os 3 arquivos gravaram de verdade — se
+  algum falhar, nenhum sucesso é fingido. A restauração do backup não
+  foi tocada e continua funcionando.
 - O login do Google Drive aparecia como bloqueado ("Access blocked"):
   o botão "Vincular conta do Google Drive" é um link que podia abrir
   dentro do WebView do app, e o Google bloqueia OAuth em WebView

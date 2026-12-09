@@ -59,12 +59,13 @@ existem de novo, sem servidor, com recursos do próprio aparelho:
 |---|---|
 | Identificação de filme por foto/vídeo (IA do servidor) | Chamada direta do aparelho à API do Google Gemini, com a **chave gratuita do próprio usuário** (Google AI Studio), guardada só no aparelho em Ajustes → "Identificação por foto e vídeo (APK)". Sem ela, o app avisa — não finge que identificou. A câmera tira a foto/vídeo no aparelho e as imagens são apagadas depois da busca, como na original. |
 | Leitura de PDF / CBR / CBZ / EPUB para extrair títulos | Bibliotecas locais dentro do APK: pdf.js (PDF), JSZip (CBZ/EPUB) e unrar-js enrolado (CBR). O texto é classificado em filme/série/anime e as páginas em imagem passam por OCR — com a mesma chave do Gemini; sem ela, vale a leitura das linhas "Nome (ano)". O arquivo nunca é guardado: só os títulos entram. |
-| Backup automático no Google Drive | OAuth PKCE + API REST do Drive direto do aparelho, com o **ID de cliente OAuth do próprio app, embutido** (Google Cloud, projeto `lumiere-517209`, tipo Android, pacote `app.lumiere.daniel`). O usuário só toca no botão do Drive, entra com a própria conta Google e o backup sobe sozinho para a pasta "Lumiere Backup", no horário escolhido, como na original. Cada usuário usa a própria conta e o próprio Drive; ninguém precisa criar projeto, API ou ID. Sobe `catalogo.txt`, `backup-completo.json` e `info.txt`. Sem login no Drive, o backup continua saindo pelo compartilhar do aparelho. |
+| Backup automático no Google Drive | **Desativado temporariamente** (2026-12-09): o login do Google continua devolvendo erro 400 no aparelho, mesmo com o redirect reverso do client ID e o login no navegador do sistema. A opção some dos Ajustes e o destino volta para o backup offline; o código e o ID de cliente OAuth embutido ficam guardados para ligar de novo quando o erro 400 estiver resolvido. |
 
 O que **funciona** no APK: todo o catálogo, listas, coleções, buscas,
-filtros, notas, avaliações, backup local em TXT e JSON, backup no Drive,
-câmera com identificação, leitura de arquivos e as sugestões fora da
-lista da original.
+filtros, notas, avaliações, backup local em TXT e JSON, câmera com
+identificação, leitura de arquivos e as sugestões fora da lista da
+original. O backup no Google Drive está desativado temporariamente
+(erro 400 no login do Google) — ver a tabela acima.
 
 ### Para ativar os recursos nativos (só o usuário, no aparelho)
 
@@ -73,19 +74,16 @@ lista da original.
    identificação por foto/vídeo e a classificação/OCR dos arquivos.
    Nada disso vai para o GitHub ou para o chat — igual ao modelo da
    chave do TMDB, cada chave fica só no aparelho de quem usa.
-2. **Google Drive** → não pede nada para colar: o ID de cliente OAuth
-   do app já vem embutido. É só tocar no botão do Drive (Ajustes →
-   Backup), entrar com a conta Google e autorizar; o backup vai
-   sozinho para a pasta "Lumiere Backup". O login abre no navegador do
-   celular e volta para o app pelo esquema reverso do client ID; a tela
-   de consentimento está em "Testando", então vale a conta de teste
-   cadastrada no projeto, e o Google mostra o aviso de app não verificado
-   (Avançado → Continuar). Para desvincular, o próprio
-   app tem a opção de desvincular a conta.
+2. **Google Drive** → desativado temporariamente (erro 400 no login
+   do Google): a opção não aparece em Ajustes → Backup. O código e o
+   ID de cliente OAuth embutido ficam guardados para ligar de novo
+   quando o erro estiver resolvido.
 3. **Backup offline** → não pede pasta: o WebView do Android não abre o
    seletor de pasta, então os arquivos vão direto para
    Documentos/Lumiere Backup (`catalogo.txt`, `backup-completo.json`,
-   `info.txt`).
+   `info.txt`). Ao terminar, o app mostra um aviso fixo com o caminho
+   completo e um botão para compartilhar o backup, e os Ajustes passam
+   a mostrar a linha do último backup offline.
 
 Sem a chave do Gemini, o app funciona normalmente — só a identificação
 por foto/vídeo e a classificação/OCR dos arquivos pedem a configuração.
