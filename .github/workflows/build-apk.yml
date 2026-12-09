@@ -102,11 +102,15 @@ jobs:
           sed -i "s/versionName \".*\"/versionName \"${{ steps.version.outputs.version }}\"/" android/app/build.gradle
           grep -E 'versionCode|versionName' android/app/build.gradle
 
-      - name: Setup JDK 17
+      - name: Setup JDK 21
+        # O Capacitor 8 / :capacitor-android compila com
+        # source release 21 — com JDK 17 o build falha com
+        # "invalid source release: 21" em
+        # :capacitor-android:compileReleaseJavaWithJavac.
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         # O setup-android@v3 instala por padrão os pacotes
