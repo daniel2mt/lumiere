@@ -20,8 +20,9 @@
 # silêncio. Nunca mais embarcar ícone genérico sem erro visível.
 #
 # Uso: bash scripts/apply-icons.sh   (a partir de apk/, após `cap add android`)
-# Usa ImageMagick (`convert`) quando disponível (runners ubuntu do GitHub
-# Actions) e Python+PIL como alternativa.
+# Usa ImageMagick (`convert`) quando disponível; sem ele, instala o
+# Pillow via pip na hora e usa Python+PIL como alternativa. Nunca
+# assume que Pillow já está instalado no runner.
 set -euo pipefail
 
 APK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +31,31 @@ RES="$APK_DIR/android/app/src/main/res"
 BLACK='#0E0E11'
 
 have_convert() { command -v convert >/dev/null 2>&1; }
+
+# ensure_pil — garante Pillow quando não há ImageMagick. Os runners
+# ubuntu do GitHub Actions NÃO trazem `convert` nem Pillow pré-instalados
+# (foi o que quebrou os builds 10 e 11 com "No module named 'PIL'"):
+# sem isto, o fallback Python falhava na primeira importação. Instala
+# o Pillow na hora, via pip; no Ubuntu 24.04 o pip é "externally
+# managed", por isso a segunda tentativa usa --break-system-packages.
+# Se a instalação falhar (sem rede, sem pip), aborta com erro claro
+# em vez de falhar depois, no meio da geração dos ícones.
+ensure_pil() {
+  python3 -c 'import PIL' 2>/dev/null && return 0
+  echo "Pillow não encontrado; instalando (pip install pillow)..." >&2
+  if python3 -m pip install --quiet pillow 2>/dev/null \
+    || python3 -m pip install --quiet --break-system-packages pillow 2>/dev/null \
+    || pip3 install --quiet pillow 2>/dev/null \
+    || pip3 install --quiet --break-system-packages pillow 2>/dev/null; then
+    python3 -c 'import PIL' 2>/dev/null && return 0
+  fi
+  echo "ERRO: não foi possível instalar o Pillow (python3 -m pip install pillow) e o ImageMagick (convert) não está disponível. Instale um dos dois no runner." >&2
+  exit 1
+}
+
+if ! have_convert; then
+  ensure_pil
+fi
 
 # resize_exact <origem> <tamanho> <destino> — quadrado exato (origem já é quadrada).
 resize_exact() {

@@ -74,6 +74,12 @@ arquivo `.apk` anexado. Não é Play Store.
   script usa esses arquivos primeiro — com o recorte
   `lumiere-icon-cut.png` como reserva — e falha o build se não achar
   nenhum ícone, em vez de embarcar o genérico em silêncio.
+- Builds 10 e 11 falhavam no passo "Aplicar ícones do Daniel" com
+  `ModuleNotFoundError: No module named 'PIL'`: os runners Ubuntu do
+  GitHub Actions não trazem ImageMagick (`convert`) nem Pillow
+  pré-instalados, e o script assumia um dos dois. Agora o script
+  instala o Pillow via pip na hora quando não há `convert`, e aborta
+  com erro claro se a instalação falhar.
 - Primeiro build no GitHub Actions falhava no passo "Gerar camada local
   do APK + vendors" (`ENOENT` em `lumiere-local-v19.js`): o script
   procurava a camada em `~/workspace/ts-spaces/lumiere-web/assets`,
