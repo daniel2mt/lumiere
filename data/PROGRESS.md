@@ -1,10 +1,18 @@
 # Lumière DB — progresso
 
+**Envio das bios ao GitHub — autorizado pelo Daniel em 2026-12-09:** o
+banco de bios (20.077 bios únicas, lotes 1–60) foi enviado ao GitHub
+nesta data, a pedido dele. **Atenção: o banco NÃO está completo e NADA
+disso vai para o app ainda — fica só guardado no GitHub.** Falta a
+rechecagem final obrigatória de todos os lotes (títulos + bios). Só
+depois da rechecagem o banco vira atualização do app.
+
 **Envio dos títulos ao GitHub — autorizado pelo Daniel em 2026-12-09 12:31:**
 o banco de títulos (103.317 títulos únicos, lotes 1–106) foi enviado ao
 GitHub nesta data, a pedido dele. **Atenção: o banco NÃO está completo e
 NADA disso vai para o app ainda — fica só guardado no GitHub.** Faltam:
-o banco de pessoas/bios (**0 — ainda não iniciado**) e a rechecagem
+o banco de pessoas/bios (**3.385 — iniciado em 2026-12-09, 16,9% da
+meta de 20.000**) e a rechecagem
 final obrigatória de todos os lotes. Só depois das bios e da rechecagem
 o banco vira atualização do app.
 
@@ -55,14 +63,50 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
   - Lotes 97–106, rodados 2026-12-09: lote 97 = 935; 98 = 755; 99 = 899; 100 = 919; 101 = 867; 102 = 966; 103 = 857; 104 = 948; 105 = 947; 106 = 996. Verificação: 103.317 linhas, 103.317 `id`s únicos, 0 duplicatas.
   - Cobertura: filmes com `pt_br` 15.107/48.133; anime com `ja` 5.486/5.563 e `en_us` 3.169/5.563, `pt_br` ainda 0 (Kitsu não traz; enriquecimento futuro por fonte oficial).
   - Obs.: lotes com menos de 500 filmes trouxeram 245–438 filmes — QIDs sem rótulo/título original foram descartados pelo script, sem inventar nada. O lote 98 trouxe só 245 filmes, o menor até aqui.
-- **Pessoas/bios: 0** — ainda não iniciado (só a bio será guardada; sugestões
-  de filmes ficam para consulta ao vivo, não entram no banco).
+- **Pessoas/bios: 20.077 (100,4% da meta inicial de 20.000)** — lotes 1–60,
+  2026-12-09, **enviado ao GitHub em 2026-12-09** (`data/people/bios/`,
+  lotes 1–60; `data/people/README.md`, `data/scripts/fetch_bios.py` e
+  `data/scripts/bios_state.json` junto). **NADA disso vai para o app
+  ainda — fica só guardado no GitHub; falta a rechecagem final
+  obrigatória.** **Meta de 20.000 atingida no lote 60 (20.077 bios).** Script
+  `data/scripts/fetch_bios.py` (500 QIDs/lote: 250 atores, 125 diretores,
+  75 roteiristas, 50 dubladores/seiyū; ~330 bios únicas por lote, o resto
+  é sobreposição entre ocupações da mesma pessoa). Verificação:
+  20.077 linhas, 20.077 `id`s únicos, 0 duplicatas, 0 bios vazias.
+  Bio em pt-BR: 14.220 (70,8%, Wikipédia pt);
+  em inglês: 5.857 (29,2%, Wikipédia en, sem artigo pt) — nada traduzido
+  por IA. 8 bios sem `birth_year` (figuras sem data de nascimento
+  conhecida — revisar na rechecagem final). Retomada: próximo lote 61;
+  offsets em `data/scripts/bios_state.json` (atores 14800, diretores
+  7375, roteiristas 4440, dubladores 945). Detalhes em
+  `data/people/README.md`.
+  Obs.: o lote de dubladores/seiyū se esgotou no lote 20 (35 QIDs) e
+  zerou no lote 21 — a partir do lote 21 os lotes trazem 450 QIDs
+  (só atores, diretores e roteiristas). Obs. 2: a cobertura pt-BR cai
+  nos lotes mais fundos (lotes 50–60 com ~40–50% pt), porque as pessoas
+  menos conhecidas raramente têm artigo na Wikipédia pt.
 
 ## Última posição (para retomar — ver também `data/scripts/state.json`)
 
 - Filmes (Wikidata): offset 53000 (ordem arbitrária do SPARQL — ver limitação abaixo)
 - Séries (TVMaze): página 212
 - Anime (Kitsu): offset 5565
+- Bios (Wikidata/Wikipédia): próximo lote 61 — offsets por ocupação em
+  `data/scripts/bios_state.json`: atores (Q33999) 14800, diretores
+  (Q2526255) 7375, roteiristas (Q28389) 4440, dubladores/seiyū (Q622807)
+  945 (esgotado — 0 QIDs a partir do lote 21). Retomar com `python3 data/scripts/fetch_bios.py 61 500`. Total em 2026-12-09: 20.077 bios (100,4% — meta atingida no lote 60).
+
+## Marcos de 20% — bios (avisar o Daniel quando cada um for atingido)
+
+Meta inicial: **20.000 bios**.
+
+| Marco | Bios | Estado |
+|---|---|---|
+| 20% | 4.000 | ✅ atingido em 2026-12-09 (lote 12, 4.121 bios) |
+| 40% | 8.000 | ✅ atingido em 2026-12-09 (lote 23, 8.129 bios) |
+| 60% | 12.000 | ✅ atingido em 2026-12-09 (lote 35, 12.035 bios) |
+| 80% | 16.000 | ✅ atingido em 2026-12-09 (lote 48, 16.214 bios) |
+| 100% | 20.000 | ✅ atingido em 2026-12-09 (lote 60, 20.077 bios) |
 
 ## Limitações conhecidas (não esconder)
 
@@ -92,6 +136,16 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
    foram removidas (fica a primeira ocorrência); o total acima é de títulos
    únicos. O script agora carrega todos os `id`s já existentes e descarta
    duplicatas antes de gravar cada lote.
+6. **Bios — seleção por ocupação inclui celebridades multi-carreira:**
+   quem tem "ator" como uma das ocupações entra no banco mesmo sendo mais
+   conhecido por outra coisa (ex.: políticos e músicos que atuaram).
+   É o comportamento esperado da regra por ocupação do Wikidata, não um
+   erro — mas vale revisar na rechecagem final. Correção feita no lote 2:
+   diretor de cinema é **Q2526255**, não Q252625 (Q252625 é o filme
+   "The Noose"); o lote 1 não trouxe nenhum diretor por causa disso.
+   Bios: nenhuma fonte bloqueada nesta sessão — Wikidata SPARQL,
+   `wbgetentities` e Wikipédia pt/en responderam normalmente
+   (AniList/Jikan não foram necessários aqui).
 
 ## Rechecagem final obrigatória — antes de aplicar no app (regra do Daniel, 2026-12-09)
 
