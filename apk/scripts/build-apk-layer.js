@@ -214,20 +214,26 @@ src = cut(src,
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
   "identifyFromFrames", "extractTitlesFromFile", "syncDriveBackup", "unlinkDrive",
   "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition",
-  "lxHandleSystemBack", "__lxInstallBackButton", "lx-mic-listening", "__lxMicUi", "microfone.mp3"].forEach(function (good) {
+  "lxHandleSystemBack", "__lxInstallBackButton", "lx-mic-listening", "__lxMicUi", "microfone.mp3",
+  "__lxSounds", "lxPlaySound", "lxHaptic", "intro-projetor.mp3", "adicionar.mp3",
+  "assistido.mp3", "favorito.mp3", "roleta.mp3"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");
 
-// Sons do APK: o som do microfone (e os demais, quando forem
-// integrados) vive em assets/sounds/ e é copiado para
-// www/assets/sounds/ — o `cap sync` leva o www/ para dentro do APK.
-// Sem isto o Audio não acha o arquivo no aparelho.
-var micMp3 = path.join(root, "assets", "sounds", "microfone.mp3");
-must(fs.existsSync(micMp3), "som do microfone não encontrado: assets/sounds/microfone.mp3");
+// Sons V6 do APK: os 6 MP3 vivem em assets/sounds/ e são copiados
+// para www/assets/sounds/ — o `cap sync` leva o www/ para dentro do
+// APK. Sem isto o Audio não acha o arquivo no aparelho. Falta de
+// qualquer um deles quebra o build de propósito: um APK sem um dos
+// sons aprovados não pode sair como se estivesse completo.
+var LX_SOUNDS = ["intro-projetor.mp3", "adicionar.mp3", "assistido.mp3", "favorito.mp3", "roleta.mp3", "microfone.mp3"];
 var wwwSoundsDir = path.join(root, "www", "assets", "sounds");
 fs.mkdirSync(wwwSoundsDir, { recursive: true });
-fs.copyFileSync(micMp3, path.join(wwwSoundsDir, "microfone.mp3"));
+LX_SOUNDS.forEach(function (f) {
+  var srcMp3 = path.join(root, "assets", "sounds", f);
+  must(fs.existsSync(srcMp3), "som V6 não encontrado: assets/sounds/" + f);
+  fs.copyFileSync(srcMp3, path.join(wwwSoundsDir, f));
+});
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, src);

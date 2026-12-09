@@ -36,6 +36,12 @@
        nada; o APK registra o "backButton" do plugin @capacitor/app
        e reproduz o "← Voltar" do app (ou o "Fechar" do overlay no
        topo), e só sai do app quando não há mais nada para voltar.
+     - Sons V6 + feedback tátil (2026-12-09, padrão oficial): os 6
+       sons de cinema (intro, adicionar, assistido, favorito, roleta,
+       microfone) tocam no momento certo, com Ajustes → Sons
+       (desligado por padrão, ouvir + liga/desliga por som) e
+       Ajustes → Feedback tátil (ligado por padrão, háptico curto só
+       nos momentos importantes, via @capacitor/haptics).
      - Mídia do detalhe sem chave: quando a coleta original volta
        sem trailer (sem chave do TMDB, filmes não têm backdrops nem
        vídeos e as abas Imagens/Vídeo nem aparecem; e mesmo com
@@ -239,15 +245,10 @@
      o microfone segue funcionando sem som. Diagnóstico:
      window.__lxMicUi {scan, play} e window.__lxMicState. */
   var LX_MIC_SOUND_URL = "./assets/sounds/microfone.mp3";
+  /* Rota pela central de sons V6 (abaixo): o microfone respeita
+     Ajustes → Sons como os outros 5 sons (antes tocava sempre). */
   function lxPlayMicSound(vol) {
-    try {
-      if (lxApkGet("micSound") === false) return;
-      if (typeof Audio === "undefined") return;
-      var a = new Audio(LX_MIC_SOUND_URL);
-      a.volume = (typeof vol === "number" ? vol : 1);
-      var p = a.play();
-      if (p && typeof p.catch === "function") p.catch(function () { /* sem som, o microfone segue */ });
-    } catch (e) { /* sem som, o microfone segue */ }
+    try { lxPlaySound("microfone", (typeof vol === "number" ? vol : 1)); } catch (e) { /* sem som, o microfone segue */ }
   }
   var LX_MIC_CSS_DONE = false;
   function lxMicCss() {
@@ -282,6 +283,7 @@
             if (b.classList) b.classList.add("lx-mic-listening");
           } catch (e) { /* o botão segue vermelho como antes */ }
           lxPlayMicSound(1);
+          lxHaptic("tap");
         } else if (!listening && was) {
           try {
             b.setAttribute("data-lx-mic", "off");
@@ -289,6 +291,7 @@
             if (b.classList) b.classList.remove("lx-mic-listening");
           } catch (e) { /* o botão segue como antes */ }
           lxPlayMicSound(0.45);
+          lxHaptic("tap");
         }
       }
     } catch (e) { /* sem o scanner, o botão segue vermelho como antes */ }
@@ -301,6 +304,305 @@
     }
   } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
   try { setInterval(function () { lxMicScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
+
+  /* ---- Sons V6 + feedback tátil (2026-12-09, padrão oficial) ----
+     Daniel aprovou a V6 como o som oficial do Lumière: uma só família
+     de timbre (piano/corda de madeira quente, Lá 440 Hz) com o chiado
+     suave do projetor a 24 fps onde faz sentido — luz/cinema, nada
+     eletrônico. Os 6 MP3 vivem em assets/sounds/ e são copiados para
+     www/assets/sounds/ pelo build-apk-layer.js; sem eles o build
+     falha (não se finge som que não existe).
+     Regras (combinadas com o Daniel, ver PLANO-SONS-E-HAPTICS.md):
+     - Sons DESLIGADOS por padrão. Mestre em Ajustes → Sons; cada som
+       tem botão de ouvir (prévia) e liga/desliga próprio.
+     - Intro SÓ na primeira abertura com os sons ligados (a primeira
+       abertura "audível"): o marcador introPlayed só é gravado quando
+       a intro toca de verdade — com os sons desligados, a primeira
+       abertura passa em silêncio e a intro fica para a primeira
+       abertura depois de ligar os sons. Sem autoplay enganado: o
+       WebView bloqueia áudio sem gesto do usuário, então se o play
+       inicial for recusado, tenta de novo no primeiro toque na tela.
+     - Haptics CURTO e RARO, só em: adicionar, assistido, favoritar,
+       confirmar nota, resultado da roleta, ligar/desligar um ajuste,
+       erro/aviso (duas curtinhas) e microfone (ao começar a ouvir e
+       ao parar/enviar). NADA em abrir detalhe, trocar de aba, rolar,
+       digitar ou cada clique. Plugin @capacitor/haptics (vibrate
+       curto de 12 ms); sem ele, navigator.vibrate. O plugin usa o
+       vibrador da plataforma — que o sistema pode silenciar — e há
+       o interruptor em Ajustes → Feedback tátil, LIGADO por padrão.
+       Não há API em JS para ler o interruptor de hápticos do sistema.
+     - Favorito toca o som SÓ ao marcar (não ao desmarcar); assistido
+       e adicionar, só ao marcar/entrar na lista (não ao desfazer).
+     - Nota (0–10, filme, temporada e episódio) confirma no blur do
+       campo: háptico curto quando o valor mudou — sem som.
+     - Roleta: o som toca ao girar; o háptico, quando o resultado
+       pousa (.roulette-landed).
+     - Erro/aviso: texto de erro vermelho novo na tela ou o erro da
+       câmera ("Não foi possível abrir a câmera…") → duas curtinhas,
+       no máximo uma vez a cada 5 s.
+     Os ganchos são por delegação no DOM (o app original não é
+     tocado): o clique lê o estado ANTES da mudança (aria-pressed e
+     rótulo no momento do toque), porque o React só redesenha depois.
+     Diagnóstico: window.__lxSounds {play, haptic, classify, ...}. */
+  var LX_SOUND_DEFS = {
+    intro: { file: "intro-projetor.mp3", pt: "Intro do projetor", en: "Projector intro" },
+    adicionar: { file: "adicionar.mp3", pt: "Adicionar à lista", en: "Add to list" },
+    assistido: { file: "assistido.mp3", pt: "Marcar assistido", en: "Mark watched" },
+    favorito: { file: "favorito.mp3", pt: "Favorito", en: "Favorite" },
+    roleta: { file: "roleta.mp3", pt: "Roleta", en: "Roulette" },
+    microfone: { file: "microfone.mp3", pt: "Microfone", en: "Microphone" }
+  };
+  var LX_SOUND_IDS = ["intro", "adicionar", "assistido", "favorito", "roleta", "microfone"];
+  function lxSoundsEnabled() { return lxApkGet("soundsEnabled") === true; }
+  function lxHapticsEnabled() { return lxApkGet("hapticsEnabled") !== false; }
+  function lxSoundOn(id) {
+    if (!lxSoundsEnabled()) return false;
+    var map = lxApkGet("soundOn");
+    if (isRecord(map) && map[id] === false) return false;
+    /* Legado: antes da V6 o microfone tinha o seu próprio
+       interruptor (micSound=false); quem o desligou segue sem ele. */
+    if (id === "microfone" && lxApkGet("micSound") === false) return false;
+    return true;
+  }
+  function lxPlaySoundFile(id, vol) {
+    var def = LX_SOUND_DEFS[id];
+    if (!def || typeof Audio === "undefined") return null;
+    try {
+      var a = new Audio("./assets/sounds/" + def.file);
+      a.volume = (typeof vol === "number" ? vol : 1);
+      var p = a.play();
+      if (p && typeof p.catch === "function") p.catch(function () { /* sem som, a ação segue */ });
+      return p;
+    } catch (e) { return null; }
+  }
+  /* preview=true: o botão "Ouvir" dos Ajustes toca mesmo com o
+     mestre desligado — é um toque explícito para conferir o som. */
+  function lxPlaySound(id, vol, preview) {
+    if (!preview && !lxSoundOn(id)) return false;
+    return lxPlaySoundFile(id, vol) !== null || typeof Audio === "undefined" ? true : false;
+  }
+  function lxHapticsPlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics; } catch (e) { return null; } }
+  function lxVibrateOnce(ms) {
+    var Hp = lxHapticsPlugin();
+    if (Hp && typeof Hp.vibrate === "function") {
+      try { var r = Hp.vibrate({ duration: ms }); if (r && typeof r.catch === "function") r.catch(function () { /* sem háptico, a ação segue */ }); return; } catch (e) { /* cai no vibrate do navegador */ }
+    }
+    try { if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(ms); } catch (e) { /* sem háptico, a ação segue */ }
+  }
+  /* kind: "tap" = uma curtinha (12 ms); "double" = duas curtinhas,
+     para erro/aviso. Sem o plugin, navigator.vibrate com o mesmo
+     padrão ([12, 90, 12]). */
+  function lxHaptic(kind) {
+    if (!lxHapticsEnabled()) return;
+    if (kind === "double") {
+      try {
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function" && !lxHapticsPlugin()) { navigator.vibrate([12, 90, 12]); return; }
+      } catch (e) { /* cai nas duas curtinhas separadas */ }
+      lxVibrateOnce(12);
+      setTimeout(function () { lxVibrateOnce(12); }, 130);
+      return;
+    }
+    lxVibrateOnce(12);
+  }
+  /* A intro toca uma vez só, na primeira abertura com os sons
+     ligados. O marcador só é gravado quando o play é aceito: se o
+     WebView recusar o áudio sem gesto do usuário, tenta de novo no
+     primeiro toque na tela (uma vez). */
+  var lxIntroRetryArmed = false;
+  function lxMaybePlayIntro() {
+    if (lxApkGet("introPlayed")) return false;
+    if (!lxSoundOn("intro")) return false;
+    var p = lxPlaySoundFile("intro", 1);
+    if (p && typeof p.then === "function") {
+      p.then(function () { lxApkSet("introPlayed", true); }).catch(function () {
+        if (!lxIntroRetryArmed) {
+          lxIntroRetryArmed = true;
+          try {
+            var retry = function () { try { document.removeEventListener("pointerdown", retry); } catch (e) {} lxMaybePlayIntro(); };
+            document.addEventListener("pointerdown", retry);
+          } catch (e) { /* sem o retry, a intro fica para a próxima abertura */ }
+        }
+      });
+      return true;
+    }
+    lxApkSet("introPlayed", true);
+    return true;
+  }
+  /* Classifica um botão no momento do toque (estado ANTES da
+     mudança): devolve {sound, haptic} ou null. Pura — dá para testar
+     sem DOM (window.__lxSounds.classify). */
+  function lxClassifyActionBtn(b) {
+    if (!b) return null;
+    var label = "";
+    var text = "";
+    var pressed = "";
+    try { label = b.getAttribute ? (b.getAttribute("aria-label") || "") : ""; } catch (e) { label = ""; }
+    try { text = ((b.textContent || "") + "").trim(); } catch (e) { text = ""; }
+    try { pressed = b.getAttribute ? (b.getAttribute("aria-pressed") || "") : ""; } catch (e) { pressed = ""; }
+    /* Favorito: som só ao marcar. */
+    if (label === "Marcar como favorito") return { sound: "favorito", haptic: "tap" };
+    if (label === "Remover dos favoritos") return null;
+    /* Assistido: episódio / temporada (só ao marcar). */
+    if (label.indexOf("Marcar episódio") === 0 || label.indexOf("Marcar todos os episódios") === 0) return { sound: "assistido", haptic: "tap" };
+    if (label.indexOf("Desmarcar episódio") === 0 || label.indexOf("Desmarcar todos os episódios") === 0) return null;
+    /* Adicionar a uma coleção (só ao entrar) e à lista de importação. */
+    if ((label.indexOf("Adicionar à coleção") === 0 || label.indexOf("Add to collection") === 0) && pressed !== "true") return { sound: "adicionar", haptic: "tap" };
+    if (label.indexOf("Remover da coleção") === 0 || label.indexOf("Remove from collection") === 0) return null;
+    /* Adicionar ao catálogo: botão da sugestão ("Adicionar X") e o
+       botão dourado ("Adicionar ao catálogo" / "Add to catalog"). */
+    if (label.indexOf("Adicionar ") === 0 && label.indexOf("Adicionar à tela") !== 0) return { sound: "adicionar", haptic: "tap" };
+    if (text === "Adicionar ao catálogo" || text === "Add to catalog") return { sound: "adicionar", haptic: "tap" };
+    /* Botões de lista da ficha (role=group aria-label="Lista"):
+       o texto é o rótulo; pressed=true = já está nessa lista. */
+    if (pressed !== "true" && (text === "Assistido" || text === "Watched")) return { sound: "assistido", haptic: "tap" };
+    if (pressed !== "true" && (text === "Assistir em breve" || text === "Assistir um dia" || text === "Watch soon" || text === "Watch someday")) return { sound: "adicionar", haptic: "tap" };
+    /* Roleta: o som toca ao girar; o háptico vem quando pousa. */
+    if (text === "Girar a roleta" || text === "Spin the roulette") return { sound: "roleta", haptic: null, roulette: true };
+    return null;
+  }
+  function lxClosestBtn(t) {
+    var el = t;
+    try { if (el && el.closest) { var c = el.closest("button"); if (c) return c; } } catch (e) { /* cai no laço manual */ }
+    while (el) {
+      try { if (el.tagName && String(el.tagName).toUpperCase() === "BUTTON") return el; } catch (e) { /* segue subindo */ }
+      el = el.parentElement || el.parentNode;
+    }
+    return null;
+  }
+  var lxRouletteArmed = false;
+  var lxRouletteTimer = null;
+  function lxArmRoulette() {
+    lxRouletteArmed = true;
+    try { if (lxRouletteTimer) clearTimeout(lxRouletteTimer); } catch (e) { /* sem o temporizador, vale o observador */ }
+    lxRouletteTimer = setTimeout(function () { lxRouletteArmed = false; }, 20000);
+  }
+  function lxInSettings(el) {
+    var n = el;
+    while (n) {
+      try {
+        if (n.getAttribute && n.getAttribute("aria-label") === "Ajustes") return true;
+        if (n.tagName && String(n.tagName).toUpperCase() === "SECTION" && n.getAttribute && n.getAttribute("aria-label") === "Ajustes") return true;
+      } catch (e) { /* segue subindo */ }
+      n = n.parentElement || n.parentNode;
+    }
+    return false;
+  }
+  function lxSoundsClick(ev) {
+    try {
+      var b = lxClosestBtn(ev && ev.target);
+      if (!b) return;
+      var cls = lxClassifyActionBtn(b);
+      var haptic = null;
+      if (cls) {
+        if (cls.sound) lxPlaySound(cls.sound, 1);
+        if (cls.haptic) haptic = cls.haptic;
+        if (cls.roulette) lxArmRoulette();
+      }
+      /* Ligar/desligar um ajuste: qualquer botão com aria-pressed
+         dentro dos Ajustes (tema, idioma, os interruptores daqui). */
+      if (!haptic && lxInSettings(b)) {
+        try { if (b.getAttribute && b.getAttribute("aria-pressed") !== null) haptic = "tap"; } catch (e) { /* sem háptico */ }
+      }
+      if (haptic) lxHaptic(haptic);
+    } catch (e) { /* sem o gancho, o toque segue normal */ }
+  }
+  /* Nota 0–10 (filme, temporada, episódio): confirma no blur. O
+     háptico curto só dispara quando o valor mudou e não está vazio. */
+  var lxRatingPrev = {};
+  function lxRatingKey(inp) { try { return inp.getAttribute("aria-label") || ""; } catch (e) { return ""; } }
+  function lxIsRatingInput(el) {
+    if (!el || !el.getAttribute) return false;
+    var label = "";
+    try { label = el.getAttribute("aria-label") || ""; } catch (e) { label = ""; }
+    return label.indexOf("Sua nota") === 0 || label.indexOf("Your rating") === 0;
+  }
+  function lxSoundsFocusIn(ev) {
+    try {
+      var el = ev && ev.target;
+      if (!lxIsRatingInput(el)) return;
+      lxRatingPrev[lxRatingKey(el)] = (el.value === undefined || el.value === null) ? "" : String(el.value);
+    } catch (e) { /* sem o gancho, a nota segue normal */ }
+  }
+  function lxSoundsFocusOut(ev) {
+    try {
+      var el = ev && ev.target;
+      if (!lxIsRatingInput(el)) return;
+      var k = lxRatingKey(el);
+      var prev = lxRatingPrev[k];
+      var cur = (el.value === undefined || el.value === null) ? "" : String(el.value);
+      if (prev !== undefined && prev !== cur && cur.trim() !== "") lxHaptic("tap");
+      lxRatingPrev[k] = cur;
+    } catch (e) { /* sem o gancho, a nota segue normal */ }
+  }
+  /* Resultado da roleta + erro/aviso: observador do DOM. */
+  var lxErrSeen = [];
+  var lxErrLastAt = 0;
+  function lxErrMark(el) {
+    for (var i = 0; i < lxErrSeen.length; i++) if (lxErrSeen[i] === el) return false;
+    lxErrSeen.push(el);
+    if (lxErrSeen.length > 40) lxErrSeen.shift();
+    return true;
+  }
+  function lxCheckErrNode(node) {
+    if (!node) return;
+    var txt = "";
+    try { txt = (node.textContent || "") + ""; } catch (e) { txt = ""; }
+    if (!txt) return;
+    var isCamErr = txt.indexOf("Não foi possível abrir a câmera") >= 0;
+    var cls = "";
+    try { cls = String(node.className || ""); } catch (e) { cls = ""; }
+    var isRed = cls.indexOf("text-red") >= 0 && txt.trim().length > 0;
+    if (!isCamErr && !isRed) {
+      /* O texto de erro pode estar num filho: olha um nível abaixo. */
+      try {
+        var kids = node.querySelectorAll ? node.querySelectorAll('[class*="text-red"]') : [];
+        for (var i = 0; i < kids.length; i++) {
+          var kcls = String(kids[i].className || "");
+          if (kcls.indexOf("text-red") >= 0 && (kids[i].textContent || "").trim() && lxErrMark(kids[i])) { lxErrDouble(); return; }
+        }
+      } catch (e) { /* sem o varrido, vale o nó direto */ }
+      return;
+    }
+    if (lxErrMark(node)) lxErrDouble();
+  }
+  function lxErrDouble() {
+    var now = Date.now();
+    if (now - lxErrLastAt < 5000) return;
+    lxErrLastAt = now;
+    lxHaptic("double");
+  }
+  function lxFeedbackMutations(list) {
+    try {
+      if (lxRouletteArmed && typeof document !== "undefined" && document.querySelector) {
+        var landed = document.querySelector(".roulette-landed");
+        if (landed) { lxRouletteArmed = false; try { if (lxRouletteTimer) clearTimeout(lxRouletteTimer); } catch (e) {} lxHaptic("tap"); }
+      }
+      for (var i = 0; i < (list || []).length; i++) {
+        var m = list[i];
+        var added = m && m.addedNodes;
+        for (var j = 0; added && j < added.length; j++) lxCheckErrNode(added[j]);
+      }
+    } catch (e) { /* sem o observador, os sons de toque seguem */ }
+  }
+  try {
+    if (typeof document !== "undefined" && document) {
+      if (document.addEventListener) {
+        document.addEventListener("click", lxSoundsClick);
+        document.addEventListener("focusin", lxSoundsFocusIn);
+        document.addEventListener("focusout", lxSoundsFocusOut);
+      }
+      if (typeof MutationObserver !== "undefined" && document.body) {
+        var lxFeedbackObs = new MutationObserver(lxFeedbackMutations);
+        lxFeedbackObs.observe(document.body, { attributes: false, childList: true, subtree: true });
+      }
+    }
+  } catch (e) { /* sem os ganchos, os sons de toque não tocam */ }
+  try { lxMaybePlayIntro(); } catch (e) { /* sem a intro, o app segue */ }
+  window.__lxSounds = {
+    play: lxPlaySound, haptic: lxHaptic, classify: lxClassifyActionBtn,
+    playIntro: lxMaybePlayIntro, sounds: LX_SOUND_DEFS,
+    soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn
+  };
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
   function lxCompareVersions(a, b) {
@@ -1568,7 +1870,16 @@
         folderCustomSave: "Usar esta pasta",
         folderReset: "Voltar ao padrão",
         folderSaved: "Local do backup alterado.",
-        folderBadName: "Escolha um nome simples, sem / ou caracteres especiais."
+        folderBadName: "Escolha um nome simples, sem / ou caracteres especiais.",
+        soundsTitle: "Sons",
+        soundsText: "Sons curtos de cinema (V6, piano e corda de madeira com o chiado do projetor). Desligados por padrão; ligando, cada som pode ser ouvido e ligado ou desligado sozinho. A intro do projetor toca só na primeira abertura com os sons ligados.",
+        soundsOn: "Ligado",
+        soundsOff: "Desligado",
+        soundsListen: "Ouvir",
+        soundsMasterOn: "Sons ligados",
+        soundsMasterOff: "Sons desligados",
+        hapticsTitle: "Feedback tátil",
+        hapticsText: "Uma vibração curtinha só nos momentos importantes: adicionar, assistido, favorito, confirmar nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso e microfone. Nada em abrir detalhe, trocar de aba, rolar ou digitar."
       },
       en: {
         geminiTitle: "Photo & video identification (APK)",
@@ -1587,7 +1898,16 @@
         folderCustomSave: "Use this folder",
         folderReset: "Back to default",
         folderSaved: "Backup location changed.",
-        folderBadName: "Pick a simple name, without / or special characters."
+        folderBadName: "Pick a simple name, without / or special characters.",
+        soundsTitle: "Sounds",
+        soundsText: "Short cinema sounds (V6, piano and warm wood strings with soft projector hiss). Off by default; when on, each sound can be previewed and switched on or off on its own. The projector intro only plays on the first opening with sounds on.",
+        soundsOn: "On",
+        soundsOff: "Off",
+        soundsListen: "Listen",
+        soundsMasterOn: "Sounds on",
+        soundsMasterOff: "Sounds off",
+        hapticsTitle: "Haptic feedback",
+        hapticsText: "One short vibration only at the moments that matter: adding, watched, favorite, confirming a rating, roulette result, switching a setting on/off, error/warning, and microphone. Nothing when opening a detail, switching tabs, scrolling or typing."
       }
     };
     function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
@@ -1690,6 +2010,119 @@
       sec.appendChild(resetBtn);
       return sec;
     }
+    /* ---- Cartões só do APK nos Ajustes: Sons V6 + Feedback tátil ----
+       O mestre de sons começa DESLIGADO; o tátil começa LIGADO. Os
+       cartões vivem no mesmo lx-apk-cards do Gemini/backup, então o
+       scanner os recoloca se o app redesenhar os Ajustes. */
+    function lxApkToggleBtn(on, onText, offText) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.className = "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-bold " + (on ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface)] text-[var(--text)]");
+      b.textContent = on ? onText : offText;
+      return b;
+    }
+    function lxSoundsCard() {
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      sec.className = "lx-sounds-card";
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = T.soundsTitle;
+      sec.appendChild(h);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = T.soundsText;
+      sec.appendChild(p);
+      var masterRow = document.createElement("div");
+      masterRow.className = "mb-2 flex items-center gap-2";
+      var masterLabel = document.createElement("span");
+      masterLabel.className = "flex-1 text-sm font-medium text-[var(--text)]";
+      masterRow.appendChild(masterLabel);
+      var masterBtn = lxApkToggleBtn(lxSoundsEnabled(), T.soundsOn, T.soundsOff);
+      masterRow.appendChild(masterBtn);
+      sec.appendChild(masterRow);
+      var list = document.createElement("div");
+      list.className = "lx-sounds-list space-y-1.5";
+      LX_SOUND_IDS.forEach(function (id) {
+        var def = LX_SOUND_DEFS[id];
+        var row = document.createElement("div");
+        row.className = "flex items-center gap-2 rounded-xl bg-[var(--surface)] px-3 py-2";
+        var name = document.createElement("span");
+        name.className = "min-w-0 flex-1 truncate text-sm text-[var(--text)]";
+        name.textContent = lxApkLang() === "en" ? def.en : def.pt;
+        row.appendChild(name);
+        var hearBtn = document.createElement("button");
+        hearBtn.type = "button";
+        hearBtn.className = "shrink-0 rounded-full bg-[var(--surface2)] px-3 py-1.5 text-[13px] font-bold text-[var(--text)]";
+        hearBtn.textContent = T.soundsListen;
+        hearBtn.addEventListener("click", function () { lxPlaySound(id, 1, true); });
+        row.appendChild(hearBtn);
+        var map = lxApkGet("soundOn");
+        var savedOn = !(isRecord(map) && map[id] === false) && !(id === "microfone" && lxApkGet("micSound") === false);
+        var tog = lxApkToggleBtn(savedOn, T.soundsOn, T.soundsOff);
+        tog.addEventListener("click", function () {
+          var m = lxApkGet("soundOn");
+          if (!isRecord(m)) m = {};
+          var now = !(m[id] === false);
+          /* now = estado ANTES do toque (ligado); guardar o inverso. */
+          m[id] = now ? false : true;
+          lxApkSet("soundOn", m);
+          var isOn = m[id] !== false;
+          tog.setAttribute("aria-pressed", isOn ? "true" : "false");
+          tog.textContent = isOn ? T.soundsOn : T.soundsOff;
+          tog.className = "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-bold " + (isOn ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface)] text-[var(--text)]");
+        });
+        row.appendChild(tog);
+        list.appendChild(row);
+      });
+      sec.appendChild(list);
+      function syncMaster() {
+        var on = lxSoundsEnabled();
+        masterLabel.textContent = on ? T.soundsMasterOn : T.soundsMasterOff;
+        masterBtn.setAttribute("aria-pressed", on ? "true" : "false");
+        masterBtn.textContent = on ? T.soundsOn : T.soundsOff;
+        masterBtn.className = "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-bold " + (on ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface)] text-[var(--text)]");
+        list.style.display = on ? "" : "none";
+      }
+      masterBtn.addEventListener("click", function () {
+        lxApkSet("soundsEnabled", !lxSoundsEnabled());
+        syncMaster();
+      });
+      syncMaster();
+      return sec;
+    }
+    function lxHapticsCard() {
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      sec.className = "lx-haptics-card";
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = T.hapticsTitle;
+      sec.appendChild(h);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = T.hapticsText;
+      sec.appendChild(p);
+      var row = document.createElement("div");
+      row.className = "flex items-center gap-2";
+      var label = document.createElement("span");
+      label.className = "flex-1 text-sm font-medium text-[var(--text)]";
+      label.textContent = T.hapticsTitle;
+      row.appendChild(label);
+      var tog = lxApkToggleBtn(lxHapticsEnabled(), T.soundsOn, T.soundsOff);
+      tog.addEventListener("click", function () {
+        var now = lxHapticsEnabled();
+        lxApkSet("hapticsEnabled", !now);
+        var isOn = !now;
+        tog.setAttribute("aria-pressed", isOn ? "true" : "false");
+        tog.textContent = isOn ? T.soundsOn : T.soundsOff;
+        tog.className = "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-bold " + (isOn ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface)] text-[var(--text)]");
+      });
+      row.appendChild(tog);
+      sec.appendChild(row);
+      return sec;
+    }
     function lxApkBuildCards() {
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
@@ -1719,6 +2152,8 @@
       }
       wrap.appendChild(geminiCard);
       wrap.appendChild(lxApkFolderCard());
+      wrap.appendChild(lxSoundsCard());
+      wrap.appendChild(lxHapticsCard());
       return wrap;
     }
     window.__lxApkBuildCards = lxApkBuildCards;

@@ -77,6 +77,19 @@ arquivo `.apk` anexado. Não é Play Store.
   "Parar de ouvir" — tocando de novo, a sessão para (e o som toca
   mais baixo). Antes o botão só ficava vermelho enquanto ouvia, sem
   dizer que dava para parar.
+- Sons V6 (padrão oficial) + feedback tátil no APK: os 6 sons de
+  cinema — intro do projetor (4,0 s), adicionar, assistido, favorito,
+  roleta e microfone — agora tocam no momento certo (intro só na
+  primeira abertura com os sons ligados; os outros, ao clicar e ao
+  parar/enviar). Em Ajustes → Sons (desligado por padrão), cada som
+  tem botão de ouvir e liga/desliga próprio. O microfone passou a
+  respeitar esse ajuste (antes o som dele tocava sempre). Em Ajustes
+  → Feedback tátil (ligado por padrão), uma vibração curtinha só nos
+  momentos importantes — adicionar, assistido, favoritar, confirmar
+  nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso
+  (duas curtinhas) e microfone — via plugin @capacitor/haptics;
+  nada em abrir detalhe, trocar de aba, rolar, digitar ou cada
+  clique.
   sugestões fora da lista são as da original — prévia clicável,
   diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
   que foi removida.

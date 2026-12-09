@@ -270,10 +270,14 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   // Som e estado do microfone (2026-12-09): ao tocar no microfone, o
   // som toca e o ícone vira um quadrado de stop com "Parar de ouvir";
   // tocando de novo, a sessão para e o som toca mais baixo.
-  check("som do microfone presente na camada e copiado para o www",
-    layerSrc.includes("microfone.mp3") && layerSrc.includes("lx-mic-listening")
-    && fs.existsSync(path.join(root, "www", "assets", "sounds", "microfone.mp3")),
+  check("sons V6 presentes na camada e copiados para o www",
+    ["intro-projetor.mp3", "adicionar.mp3", "assistido.mp3", "favorito.mp3", "roleta.mp3", "microfone.mp3"].every(function (f) {
+      return layerSrc.includes(f) && fs.existsSync(path.join(root, "www", "assets", "sounds", f));
+    }) && layerSrc.includes("lx-mic-listening") && layerSrc.includes("__lxSounds")
+    && layerSrc.includes("lxSoundsCard") && layerSrc.includes("lxHapticsCard"),
     null);
+  check("haptics no package.json do APK",
+    JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@capacitor/haptics"] !== undefined, null);
   const audioPlays = [];
   global.Audio = class { constructor(src) { this.src = src; this.volume = 1; audioPlays.push(this); } play() { return Promise.resolve(); } };
   function fakeMicBtn(label, pressed) {
@@ -292,6 +296,16 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.__lxMicUi.scan();
   check("microfone parado não mostra stop nem toca som",
     !micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Buscar por voz" && audioPlays.length === 0, micBtn._attrs);
+  // Sons V6 desligados por padrão: o microfone mostra o stop, mas
+  // NÃO toca — o som só volta quando o mestre é ligado em Ajustes.
+  const micBtnOff = fakeMicBtn("Buscar por voz", false);
+  global.document.querySelectorAll = () => [micBtnOff];
+  micBtnOff._attrs["aria-pressed"] = "true";
+  global.__lxMicUi.scan();
+  check("sons desligados por padrão: microfone mostra stop sem tocar som",
+    micBtnOff._classes.has("lx-mic-listening") && audioPlays.length === 0, { plays: audioPlays.length });
+  global.document.querySelectorAll = () => [micBtn];
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
   micBtn._attrs["aria-pressed"] = "true";
   global.__lxMicUi.scan();
   check("microfone ouvindo vira stop, muda o rótulo e toca o som",
@@ -305,6 +319,71 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     && audioPlays.length === 2 && audioPlays[1].volume === 0.45, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[1] && audioPlays[1].volume });
   global.document.querySelectorAll = realQs;
   delete global.Audio;
+
+  // Sons V6 + hápticos (2026-12-09): classificação dos botões,
+  // mestre e por-som, háptico de fallback e intro uma vez só.
+  global.Capacitor = undefined;
+  const lxS = global.__lxSounds;
+  check("central de sons V6 exposta", !!lxS && typeof lxS.play === "function" && typeof lxS.classify === "function", null);
+  function fakeActionBtn(label, text, pressed) {
+    return { getAttribute: (k) => (k === "aria-label" ? label : (k === "aria-pressed" ? (pressed || null) : null)), textContent: text || "" };
+  }
+  const clsCases = [
+    [fakeActionBtn("Marcar como favorito", "", "false"), "favorito"],
+    [fakeActionBtn("Remover dos favoritos", "", "true"), null],
+    [fakeActionBtn("Marcar episódio 3 como assistido", "", null), "assistido"],
+    [fakeActionBtn("Desmarcar episódio 3 como assistido", "", null), null],
+    [fakeActionBtn("Marcar todos os episódios da temporada 2 como assistidos", "", null), "assistido"],
+    [fakeActionBtn("Adicionar à coleção Favoritos", "", "false"), "adicionar"],
+    [fakeActionBtn("Remover da coleção Favoritos", "", "true"), null],
+    [fakeActionBtn("Adicionar Clube da Luta", "", null), "adicionar"],
+    [fakeActionBtn(null, "Adicionar ao catálogo", null), "adicionar"],
+    [fakeActionBtn(null, "Assistido", "false"), "assistido"],
+    [fakeActionBtn(null, "Assistido", "true"), null],
+    [fakeActionBtn(null, "Assistir em breve", "false"), "adicionar"],
+    [fakeActionBtn(null, "Assistir um dia", "false"), "adicionar"],
+    [fakeActionBtn(null, "Girar a roleta", null), "roleta"],
+    [fakeActionBtn(null, "Girando…", null), null],
+    [fakeActionBtn("Buscar por voz", "", "false"), null],
+  ];
+  check("classificação dos botões de som/háptico",
+    clsCases.every(function (c) { var r = lxS.classify(c[0]); return (r && r.sound) === c[1] || (!r && c[1] === null); }),
+    clsCases.map(function (c) { var r = lxS.classify(c[0]); return (r && r.sound) || null; }));
+  const audioPlays2 = [];
+  global.Audio = class { constructor(src) { this.src = src; this.volume = 1; audioPlays2.push(this); } play() { return Promise.resolve(); } };
+  // Mestre ligado (do teste do microfone): adicionar toca.
+  check("som ligado toca", lxS.play("adicionar", 1) === true && audioPlays2.length === 1
+    && String(audioPlays2[0].src).indexOf("adicionar.mp3") >= 0, { plays: audioPlays2.length });
+  // Por-som desligado: não toca; prévia ("Ouvir") toca mesmo assim.
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { adicionar: false } }));
+  check("som desligado por-som não toca", lxS.play("adicionar", 1) === false && audioPlays2.length === 1, { plays: audioPlays2.length });
+  check("prévia Ouvir toca mesmo com o som desligado", lxS.play("adicionar", 1, true) === true && audioPlays2.length === 2, { plays: audioPlays2.length });
+  // Mestre desligado: nada toca (prévia à parte).
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: false }));
+  check("mestre desligado: nenhum som toca", lxS.play("favorito", 1) === false && audioPlays2.length === 2, { plays: audioPlays2.length });
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
+  // Háptico de fallback (sem plugin): tap = 12 ms; erro = padrão duplo.
+  const vibs = [];
+  global.navigator.vibrate = function (p) { vibs.push(p); return true; };
+  lxS.haptic("tap");
+  check("háptico curto usa vibrate(12)", vibs.length === 1 && vibs[0] === 12, { vibs });
+  lxS.haptic("double");
+  check("háptico de erro usa padrão duplo", vibs.length === 2 && Array.isArray(vibs[1]) && vibs[1][0] === 12 && vibs[1][2] === 12, { vibs });
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, hapticsEnabled: false }));
+  lxS.haptic("tap");
+  check("feedback tátil desligado não vibra", vibs.length === 2, { vibs });
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
+  // Intro: toca uma vez só, na primeira abertura com os sons ligados.
+  const introBefore = audioPlays2.length;
+  lxS.playIntro();
+  await new Promise((res) => setTimeout(res, 20));
+  check("intro toca na primeira abertura com sons ligados",
+    audioPlays2.length === introBefore + 1 && String(audioPlays2[audioPlays2.length - 1].src).indexOf("intro-projetor.mp3") >= 0, { plays: audioPlays2.length });
+  lxS.playIntro();
+  await new Promise((res) => setTimeout(res, 20));
+  check("intro não toca de novo", audioPlays2.length === introBefore + 1, { plays: audioPlays2.length });
+  delete global.Audio;
+  delete global.navigator.vibrate;
 
   // Erro nativo mapeado pela mensagem: "Insufficient permissions"
   // vira not-allowed (antes virava "network" e o app retentava à toa).
