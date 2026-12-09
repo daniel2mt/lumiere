@@ -8,12 +8,23 @@ Pasta: `~/workspace/lumiere-apk/assets/sounds/`
 
 | Som | Arquivo | Duração | Volume | Onde toca | Quando toca |
 |---|---|---|---|---|---|
-| 1. Intro do projetor | `intro-projetor.wav` | 4,0 s | baixo | Primeira abertura do app | Só na primeira vez que abre o app (nunca em toda abertura). Ruído suave de projetor + arpejo de piano + pad de cordas, fade out de 1,5 s. |
-| 2. Adicionar à lista | `adicionar.wav` | 0,18 s (v3) | baixo (pico 0,35) | Detalhe do filme/série/anime | Ao tocar em adicionar à lista/coleção. Corda de madeira grave, uma nota só. |
-| 3. Marcar assistido | `assistido.wav` | 0,32 s (v3) | baixo (pico 0,35) | Detalhe / episódio | Ao marcar assistido (filme ou episódio). Duas cordas graves. |
-| 4. Favorito | `favorito.wav` | 0,35 s (v3) | baixo (pico 0,35) | Detalhe | Ao marcar/desmarcar favorito (só ao marcar). Uma nota quente só, light. |
-| 5. Roleta / sorteio | `roleta.wav` | 1,80 s | mais suave (v2.1: −3,7 dB, pico 0,70 → 0,455) | Roleta (Coleções) | Durante o sorteio: tiques de madeira + sino no resultado. |
-| 6. Microfone | `microfone.wav` | 0,55 s | médio | Busca por voz e ditado das notas | **JÁ INTEGRADO no APK (2026-12-09):** toca ao começar a ouvir e, mais baixo, ao parar. Corda dedilhada (mi) + piano (si), com um pouco de ruído de projetor. O ícone vira um quadrado de stop com "Parar de ouvir" enquanto ouve. |
+| 1. Intro do projetor | `intro-projetor.wav` | 4,0 s | baixo (pico 0,45 — intocada na v7) | Primeira abertura do app | Só na primeira vez que abre o app (nunca em toda abertura). Ruído suave de projetor + arpejo de piano + pad de cordas, fade out de 1,5 s. |
+| 2. Adicionar à lista | `adicionar.wav` | 0,20 s (v6) | bem sutil (v7: pico 0,15, vol 0,6) | Detalhe do filme/série/anime | Ao tocar em adicionar à lista/coleção. Corda de madeira grave, uma nota só. |
+| 3. Marcar assistido | `assistido.wav` | 0,35 s (v6) | bem sutil (v7: pico 0,15, vol 0,6) | Detalhe / episódio | Ao marcar assistido (filme ou episódio). Duas cordas graves. |
+| 4. Favorito | `favorito.wav` | 0,40 s (v6) | bem sutil (v7: pico 0,15, vol 0,6) | Detalhe | Ao marcar/desmarcar favorito (só ao marcar). Uma nota quente só, light. |
+| 5. Roleta / sorteio | `roleta.wav` | 1,60 s (v6) | bem sutil (v7: pico 0,15, vol 0,7) | Roleta (Coleções) | Durante o sorteio: tiques de madeira + sino no resultado. |
+| 6. Microfone | `microfone.wav` | 0,25 s (v6) | bem sutil (v7: pico 0,15, vol 0,6) | Busca por voz e ditado das notas | **JÁ INTEGRADO no APK (2026-12-09):** toca ao começar a ouvir e, mais baixo, ao parar. Corda dedilhada (mi) + piano (si), com um pouco de ruído de projetor. O ícone vira um quadrado de stop com "Parar de ouvir" enquanto ouve. |
+
+## Ajuste v7 (feedback do Daniel, 2026-12-09 — mais sutil, bug da roleta, só a intro ligada)
+
+**O pedido:** tirando a intro, os outros sons ainda estavam meio altos — deixar bem mais sutis, mais simples, quase uma mini vibração, para não sobressair. O som da roleta não aparecia (bugado). E deixar como padrão, por enquanto, só o som de introdução ligado; o restante desligado.
+
+**O que mudou:**
+- **Volume (v7):** os 5 sons fora a intro foram regerados com pico 0,15 no arquivo (v6 era 0,38, −8 dB) e volume de reprodução 0,6 (roleta 0,7) — pico efetivo ~0,09, quase uma mini vibração. A **intro não foi tocada** (arquivo byte-idêntico à v6, pico 0,45, volume 1). Afinação conferida por FFT: adicionar 392 Hz, assistido Mi→Lá, favorito 523 Hz, microfone 587 Hz, roleta com sino em Lá 440. A prévia "Ouvir" em Ajustes agora usa o mesmo volume do som de verdade (antes tocava em volume 1, mais alto que o real).
+- **Bug da roleta — causa:** o botão muda o texto para "Girando…" no MESMO toque (o React redesenha antes de o clique chegar ao ouvinte do documento), e o classificador só conhecia "Girar a roleta" — por isso só a roleta falhava e os outros botões tocavam (eles só mudam de estado depois, via ação do servidor). Correção: "Girando…" (e "Spinning…") também valem como girar, e há uma rede de segurança no observador do DOM: se a roleta estiver girando (.roulette-spinning) sem o som do giro nos últimos 3 s, o som toca uma vez só.
+- **Padrão:** mestre de sons ligado por padrão, mas só a intro ligada; adicionar, assistido, favorito, roleta e microfone vêm desligados (o usuário liga em Ajustes → Sons). O interruptor guardado de cada som vale mais que o padrão. Quem já tinha ligado os sons antes continua com os seus interruptores guardados.
+- **Microfone:** começa a ouvir em volume 0,6 e para/envia em 0,27 (antes 1 e 0,45).
+- Testes: 106 checks, 0 falhas (inclui padrão v7, volumes, "Girando…" → roleta e a rede de segurança sem repetir no mesmo giro).
 
 ## Versão v6 (2026-12-09 — refação a partir do conceito Lumière)
 
@@ -93,8 +104,8 @@ Pasta: `~/workspace/lumiere-apk/assets/sounds/`
 
 Não vibra: abrir detalhe, trocar de aba, rolar, digitar.
 
-## Ajustes (implementado no APK, 2026-12-09)
-- `Sons`: desligado por padrão; ao ligar, mostra a lista dos 6 sons com um botão de ouvir cada um e ligar/desligar por som.
+## Ajustes (implementado no APK, 2026-12-09; padrão v7 em 2026-12-09)
+- `Sons`: mestre ligado por padrão, mas **só a intro ligada por padrão**; os outros 5 sons vêm desligados e podem ser ligados ali. Cada som com botão de ouvir (a prévia toca mesmo com o som desligado, no volume sutil da v7) e liga/desliga próprio.
 - `Feedback tátil`: ligado por padrão (respeitando o sistema), com opção de desligar.
 
 ## Para o Daniel escolher

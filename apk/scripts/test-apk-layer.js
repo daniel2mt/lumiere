@@ -107,6 +107,10 @@ check("polyfill nativo do microfone presente", layerSrc.includes("LxSpeechRecogn
 check("sem esconder a câmera", !layerSrc.includes('Identificar pela câmera"]{display:none'));
 check("banco próprio do APK", layerSrc.includes("lumiere-apk-db-v1"));
 check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
+check("transições do onboarding na camada gerada",
+  layerSrc.includes("lx-ob-in-fwd") && layerSrc.includes("lx-ob-in-back")
+  && layerSrc.includes("__lxOnboarding") && layerSrc.includes("prefers-reduced-motion")
+  && layerSrc.includes("[data-transitions='off']"), null);
 // Semeia um título sem sinopse PT ANTES de carregar a camada: o
 // loadDb() do fim do arquivo lê o banco do store e o guarda em memória,
 // então semear depois não apareceria para as ações.
@@ -296,29 +300,68 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.__lxMicUi.scan();
   check("microfone parado não mostra stop nem toca som",
     !micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Buscar por voz" && audioPlays.length === 0, micBtn._attrs);
-  // Sons V6 desligados por padrão: o microfone mostra o stop, mas
-  // NÃO toca — o som só volta quando o mestre é ligado em Ajustes.
+  // V7: por padrão só a intro ligada — o microfone mostra o stop,
+  // mas NÃO toca; o som só volta quando é ligado em Ajustes → Sons.
   const micBtnOff = fakeMicBtn("Buscar por voz", false);
   global.document.querySelectorAll = () => [micBtnOff];
   micBtnOff._attrs["aria-pressed"] = "true";
   global.__lxMicUi.scan();
-  check("sons desligados por padrão: microfone mostra stop sem tocar som",
+  check("só a intro ligada por padrão: microfone mostra stop sem tocar som",
     micBtnOff._classes.has("lx-mic-listening") && audioPlays.length === 0, { plays: audioPlays.length });
   global.document.querySelectorAll = () => [micBtn];
-  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { microfone: true } }));
   micBtn._attrs["aria-pressed"] = "true";
   global.__lxMicUi.scan();
-  check("microfone ouvindo vira stop, muda o rótulo e toca o som",
+  check("microfone ouvindo vira stop, muda o rótulo e toca o som (v7, vol 0,6)",
     micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Parar de ouvir"
-    && audioPlays.length === 1 && audioPlays[0].volume === 1
+    && audioPlays.length === 1 && audioPlays[0].volume === 0.6
     && String(audioPlays[0].src).indexOf("microfone.mp3") >= 0, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[0] && audioPlays[0].volume });
   micBtn._attrs["aria-pressed"] = "false";
   global.__lxMicUi.scan();
-  check("microfone parado de novo volta o rótulo e toca o som mais baixo",
+  check("microfone parado de novo volta o rótulo e toca o som mais baixo (0,27)",
     !micBtn._classes.has("lx-mic-listening") && micBtn._attrs["aria-label"] === "Buscar por voz"
-    && audioPlays.length === 2 && audioPlays[1].volume === 0.45, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[1] && audioPlays[1].volume });
+    && audioPlays.length === 2 && audioPlays[1].volume === 0.27, { label: micBtn._attrs["aria-label"], plays: audioPlays.length, vol: audioPlays[1] && audioPlays[1].volume });
   global.document.querySelectorAll = realQs;
   delete global.Audio;
+
+  // Transições do onboarding (2026-12-09): direção, detecção das
+  // 3 páginas e só-onboarding (outras telas .view-enter ficam fora).
+  const lxOb = global.__lxOnboarding;
+  check("transições do onboarding expostas", !!lxOb && typeof lxOb.scan === "function" && typeof lxOb.stepOf === "function", null);
+  function fakeStep(className, text) {
+    const attrs = {}; const classes = new Set((className || "").split(" ").filter(Boolean));
+    return {
+      className, textContent: text,
+      getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      _attrs: attrs, _classes: classes,
+    };
+  }
+  const step1 = fakeStep("welcome-screen view-enter flex min-h-dvh", "Lumière Sua coleção começa aqui, organizada do seu jeito. Começar");
+  const step2 = fakeStep("view-enter mx-auto flex min-h-dvh", "O que você gosta de assistir? Filmes e séries já vêm marcados. Continuar");
+  const step3 = fakeStep("view-enter mx-auto flex min-h-dvh", "E os extras? Além das abas de conteúdo. Entrar no Lumière ← Voltar às abas");
+  const other = fakeStep("view-enter flex", "Detalhe do filme Clube da Luta");
+  check("onboarding: páginas 1/2/3 detectadas, outras telas fora",
+    lxOb.stepOf(step1) === 1 && lxOb.stepOf(step2) === 2 && lxOb.stepOf(step3) === 3 && lxOb.stepOf(other) === 0,
+    [lxOb.stepOf(step1), lxOb.stepOf(step2), lxOb.stepOf(step3), lxOb.stepOf(other)]);
+  const realQs2 = global.document.querySelectorAll;
+  global.document.querySelectorAll = () => [step1, step2, step3, other];
+  lxOb.scan();
+  check("onboarding: páginas entram da direita (para a frente)",
+    step1._classes.has("lx-ob-fwd") && step2._classes.has("lx-ob-fwd") && step3._classes.has("lx-ob-fwd")
+    && !other._classes.has("lx-ob-fwd") && !other._classes.has("lx-ob-back")
+    && step1._attrs["data-lx-ob"] === "1" && step2._attrs["data-lx-ob"] === "2" && step3._attrs["data-lx-ob"] === "3",
+    { s1: [...step1._classes], s2: [...step2._classes], other: [...other._classes] });
+  // Voltar: a página seguinte entra da esquerda.
+  const step2b = fakeStep("view-enter mx-auto flex min-h-dvh", "O que você gosta de assistir? Continuar");
+  lxOb.setDir("back");
+  global.document.querySelectorAll = () => [step2b];
+  lxOb.scan();
+  check("onboarding: voltando, a página entra da esquerda",
+    step2b._classes.has("lx-ob-back") && !step2b._classes.has("lx-ob-fwd") && lxOb.getDir() === "back", { cls: [...step2b._classes] });
+  lxOb.setDir("fwd");
+  global.document.querySelectorAll = realQs2;
 
   // Sons V6 + hápticos (2026-12-09): classificação dos botões,
   // mestre e por-som, háptico de fallback e intro uma vez só.
@@ -343,7 +386,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     [fakeActionBtn(null, "Assistir em breve", "false"), "adicionar"],
     [fakeActionBtn(null, "Assistir um dia", "false"), "adicionar"],
     [fakeActionBtn(null, "Girar a roleta", null), "roleta"],
-    [fakeActionBtn(null, "Girando…", null), null],
+    // Bug da roleta (2026-12-09): o botão já mostra "Girando…" no
+    // mesmo toque, então esse texto também tem que valer como girar.
+    [fakeActionBtn(null, "Girando…", null), "roleta"],
+    [fakeActionBtn(null, "Spinning…", null), "roleta"],
+    [fakeActionBtn(null, "Abrir a roleta", null), null],
     [fakeActionBtn("Buscar por voz", "", "false"), null],
   ];
   check("classificação dos botões de som/háptico",
@@ -351,16 +398,42 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     clsCases.map(function (c) { var r = lxS.classify(c[0]); return (r && r.sound) || null; }));
   const audioPlays2 = [];
   global.Audio = class { constructor(src) { this.src = src; this.volume = 1; audioPlays2.push(this); } play() { return Promise.resolve(); } };
-  // Mestre ligado (do teste do microfone): adicionar toca.
-  check("som ligado toca", lxS.play("adicionar", 1) === true && audioPlays2.length === 1
-    && String(audioPlays2[0].src).indexOf("adicionar.mp3") >= 0, { plays: audioPlays2.length });
-  // Por-som desligado: não toca; prévia ("Ouvir") toca mesmo assim.
+  // V7, padrão de fábrica (nada guardado): mestre ligado, só a
+  // intro ligada; adicionar, roleta e microfone não tocam.
+  store.delete("lumiere-apk-v1");
+  check("padrão v7: só a intro ligada, o resto desligado",
+    lxS.play("intro") === true && lxS.play("adicionar") === false && lxS.play("roleta") === false && lxS.play("microfone") === false
+    && audioPlays2.length === 1 && String(audioPlays2[0].src).indexOf("intro-projetor.mp3") >= 0
+    && audioPlays2[0].volume === 1, { plays: audioPlays2.length, vol: audioPlays2[0] && audioPlays2[0].volume });
+  // Por-som ligado: adicionar toca, no volume sutil da v7 (0,6).
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { adicionar: true } }));
+  check("som ligado por-som toca no volume sutil da v7",
+    lxS.play("adicionar") === true && audioPlays2.length === 2
+    && String(audioPlays2[1].src).indexOf("adicionar.mp3") >= 0 && audioPlays2[1].volume === 0.6,
+    { plays: audioPlays2.length, vol: audioPlays2[1] && audioPlays2[1].volume });
+  // Por-som desligado: não toca; prévia ("Ouvir") toca mesmo assim,
+  // no mesmo volume sutil do som de verdade.
   store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { adicionar: false } }));
-  check("som desligado por-som não toca", lxS.play("adicionar", 1) === false && audioPlays2.length === 1, { plays: audioPlays2.length });
-  check("prévia Ouvir toca mesmo com o som desligado", lxS.play("adicionar", 1, true) === true && audioPlays2.length === 2, { plays: audioPlays2.length });
+  check("som desligado por-som não toca", lxS.play("adicionar") === false && audioPlays2.length === 2, { plays: audioPlays2.length });
+  check("prévia Ouvir toca mesmo com o som desligado, no volume da v7",
+    lxS.play("adicionar", undefined, true) === true && audioPlays2.length === 3 && audioPlays2[2].volume === 0.6,
+    { plays: audioPlays2.length, vol: audioPlays2[2] && audioPlays2[2].volume });
   // Mestre desligado: nada toca (prévia à parte).
   store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: false }));
-  check("mestre desligado: nenhum som toca", lxS.play("favorito", 1) === false && audioPlays2.length === 2, { plays: audioPlays2.length });
+  check("mestre desligado: nenhum som toca", lxS.play("favorito") === false && audioPlays2.length === 3, { plays: audioPlays2.length });
+  // Rede de segurança da roleta: girando na tela sem som tocado no
+  // giro → toca uma vez só (a segunda chamada no mesmo giro não repete).
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, soundOn: { roleta: true } }));
+  const realQsSel = global.document.querySelector;
+  global.document.querySelector = (sel) => (sel === ".roulette-spinning" ? {} : null);
+  const playsBeforeSpin = audioPlays2.length;
+  check("roleta girando na tela toca o som (rede de segurança)",
+    lxS.rouletteSpinCheck() === true && audioPlays2.length === playsBeforeSpin + 1
+    && String(audioPlays2[audioPlays2.length - 1].src).indexOf("roleta.mp3") >= 0
+    && audioPlays2[audioPlays2.length - 1].volume === 0.7, { plays: audioPlays2.length });
+  check("rede da roleta não repete o som no mesmo giro",
+    lxS.rouletteSpinCheck() === false && audioPlays2.length === playsBeforeSpin + 1, { plays: audioPlays2.length });
+  global.document.querySelector = realQsSel;
   store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
   // Háptico de fallback (sem plugin): tap = 12 ms; erro = padrão duplo.
   const vibs = [];

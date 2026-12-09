@@ -81,15 +81,31 @@ arquivo `.apk` anexado. Não é Play Store.
   cinema — intro do projetor (4,0 s), adicionar, assistido, favorito,
   roleta e microfone — agora tocam no momento certo (intro só na
   primeira abertura com os sons ligados; os outros, ao clicar e ao
-  parar/enviar). Em Ajustes → Sons (desligado por padrão), cada som
-  tem botão de ouvir e liga/desliga próprio. O microfone passou a
-  respeitar esse ajuste (antes o som dele tocava sempre). Em Ajustes
-  → Feedback tátil (ligado por padrão), uma vibração curtinha só nos
-  momentos importantes — adicionar, assistido, favoritar, confirmar
-  nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso
-  (duas curtinhas) e microfone — via plugin @capacitor/haptics;
-  nada em abrir detalhe, trocar de aba, rolar, digitar ou cada
-  clique.
+  parar/enviar). Em Ajustes → Sons, cada som tem botão de ouvir e
+  liga/desliga próprio. O microfone passou a respeitar esse ajuste
+  (antes o som dele tocava sempre). Em Ajustes → Feedback tátil
+  (ligado por padrão), uma vibração curtinha só nos momentos
+  importantes — adicionar, assistido, favoritar, confirmar nota,
+  resultado da roleta, ligar/desligar um ajuste, erro/aviso (duas
+  curtinhas) e microfone — via plugin @capacitor/haptics; nada em
+  abrir detalhe, trocar de aba, rolar, digitar ou cada clique.
+- Sons v7 (2026-12-09): tirando a intro (intocada), os outros 5 sons
+  ficaram bem mais sutis — pico 0,15 no arquivo (antes 0,38) e
+  volume 0,6 na reprodução (roleta 0,7), quase uma mini vibração,
+  para não sobressair. Por padrão, agora só a intro vem ligada; os
+  outros 5 vêm desligados e podem ser ligados em Ajustes → Sons.
+  O som da roleta foi corrigido: o botão muda para "Girando…" no
+  mesmo toque (o React redesenha antes de o clique chegar ao
+  ouvinte), então o som nunca era disparado — agora "Girando…"
+  também vale como girar, e há uma rede de segurança que toca o som
+  se vir a roleta girando na tela sem o som do giro.
+- Transições do onboarding no APK: as páginas da introdução
+  (bem-vindo → categorias → extras) agora entram com deslize
+  direcional — para a frente, da direita; voltando, da esquerda —
+  e os elementos sobem em cascata (título, texto, cartões e botão,
+  um depois do outro), rápido e sutil, no estilo do app. Antes era
+  só o fade simples de 0,22 s em todas as páginas. Respeita o
+  "reduzir movimento" do sistema e Ajustes → Transições desligadas.
   sugestões fora da lista são as da original — prévia clicável,
   diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
   que foi removida.

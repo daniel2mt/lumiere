@@ -36,12 +36,25 @@
        nada; o APK registra o "backButton" do plugin @capacitor/app
        e reproduz o "← Voltar" do app (ou o "Fechar" do overlay no
        topo), e só sai do app quando não há mais nada para voltar.
-     - Sons V6 + feedback tátil (2026-12-09, padrão oficial): os 6
-       sons de cinema (intro, adicionar, assistido, favorito, roleta,
-       microfone) tocam no momento certo, com Ajustes → Sons
-       (desligado por padrão, ouvir + liga/desliga por som) e
+     - Sons V6 + feedback tátil (2026-12-09, padrão oficial; v7 em
+       2026-12-09: os 5 sons fora a intro ficaram bem mais sutis,
+       pico 0,15 no arquivo e volume 0,6 na reprodução): os 6 sons
+       de cinema (intro, adicionar, assistido, favorito, roleta,
+       microfone) tocam no momento certo, com Ajustes → Sons (só a
+       intro ligada por padrão, ouvir + liga/desliga por som) e
        Ajustes → Feedback tátil (ligado por padrão, háptico curto só
-       nos momentos importantes, via @capacitor/haptics).
+       nos momentos importantes, via @capacitor/haptics). O som da
+       roleta toca ao girar — inclusive quando o botão já mostra
+       "Girando…" no mesmo toque, que era o bug que o calava.
+     - Transições do onboarding (2026-12-09, pedido do Daniel): a
+       introdução já tinha o fade simples do app (0,22 s) em todas as
+       páginas; a camada enriquece a entrada de cada página
+       (bem-vindo → categorias → extras) com deslize direcional
+       (para a frente, da direita; para trás, da esquerda) e os
+       elementos subindo em cascata — título, texto, cartões e botão,
+       um depois do outro, rápido e sutil, no estilo do app. Respeita
+       Ajustes → Transições desligadas e o "reduzir movimento" do
+       sistema.
      - Mídia do detalhe sem chave: quando a coleta original volta
        sem trailer (sem chave do TMDB, filmes não têm backdrops nem
        vídeos e as abas Imagens/Vídeo nem aparecem; e mesmo com
@@ -248,7 +261,12 @@
   /* Rota pela central de sons V6 (abaixo): o microfone respeita
      Ajustes → Sons como os outros 5 sons (antes tocava sempre). */
   function lxPlayMicSound(vol) {
-    try { lxPlaySound("microfone", (typeof vol === "number" ? vol : 1)); } catch (e) { /* sem som, o microfone segue */ }
+    /* vol é um multiplicador do volume do som (1 ao começar a ouvir,
+       0,45 ao parar/enviar): o volume-base é o da v7 (0,6). */
+    try {
+      var base = (LX_SOUND_DEFS.microfone && typeof LX_SOUND_DEFS.microfone.vol === "number") ? LX_SOUND_DEFS.microfone.vol : 1;
+      lxPlaySound("microfone", base * (typeof vol === "number" ? vol : 1));
+    } catch (e) { /* sem som, o microfone segue */ }
   }
   var LX_MIC_CSS_DONE = false;
   function lxMicCss() {
@@ -305,6 +323,111 @@
   } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
   try { setInterval(function () { lxMicScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
 
+  /* ---- Transições do onboarding (2026-12-09, pedido do Daniel) ----
+     A introdução já tem uma transição do próprio app: cada página
+     (bem-vindo, categorias, extras) nasce com a classe .view-enter,
+     um fade de 0,22 s subindo 8 px. O Daniel achou pouco para a
+     boas-vindas e pediu uma transição mais bonitinha, com cara de
+     boas-vindas mais encorpada — como as transições sutis que ele já
+     pediu para o app. O bundle original não é editado (o APK é 1:1
+     com a original), então a camada enriquece a entrada por cima:
+     - deslize direcional: indo para a frente (Começar / Continuar)
+       a página entra da direita; voltando ("← Voltar às abas"), da
+       esquerda — o React remonta a página a cada passo, então a
+       entrada é detectada por um observador do DOM;
+     - cascata: título, texto, cartões e botão sobem um depois do
+       outro, com atrasos de 30 ms, rápido e sutil (a página inteira
+       entra em ~0,38 s; o último elemento, em ~0,6 s);
+     - nada de peso: só CSS, sem travar o toque nem mudar o layout.
+     Respeita o "reduzir movimento" do sistema e o Ajustes →
+     Transições desligadas do app (data-transitions="off"): nos dois
+     casos, a animação some e a página aparece direta, como antes.
+     Diagnóstico: window.__lxOnboarding {scan, setDir, getDir,
+     stepOf} guarda a direção e identifica a página (1/2/3). */
+  var LX_OB_CSS_DONE = false;
+  var lxObDir = "fwd";
+  function lxObCss() {
+    if (LX_OB_CSS_DONE) return;
+    try {
+      if (typeof document === "undefined" || !document.head) return;
+      var st = document.createElement("style");
+      st.textContent = "@keyframes lx-ob-in-fwd{0%{opacity:0;transform:translateX(22px)}to{opacity:1;transform:translateX(0)}}"
+        + "@keyframes lx-ob-in-back{0%{opacity:0;transform:translateX(-22px)}to{opacity:1;transform:translateX(0)}}"
+        + "@keyframes lx-ob-child{0%{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}"
+        + ".lx-ob-fwd.view-enter{animation:.38s cubic-bezier(.22,.8,.3,1) both lx-ob-in-fwd}"
+        + ".lx-ob-back.view-enter{animation:.38s cubic-bezier(.22,.8,.3,1) both lx-ob-in-back}"
+        + ".lx-ob-fwd>*,.lx-ob-back>*{animation:lx-ob-child .45s cubic-bezier(.22,.8,.3,1) both}"
+        + ".lx-ob-fwd>:nth-child(1),.lx-ob-back>:nth-child(1){animation-delay:.02s}"
+        + ".lx-ob-fwd>:nth-child(2),.lx-ob-back>:nth-child(2){animation-delay:.05s}"
+        + ".lx-ob-fwd>:nth-child(3),.lx-ob-back>:nth-child(3){animation-delay:.08s}"
+        + ".lx-ob-fwd>:nth-child(4),.lx-ob-back>:nth-child(4){animation-delay:.11s}"
+        + ".lx-ob-fwd>:nth-child(5),.lx-ob-back>:nth-child(5){animation-delay:.14s}"
+        + ".lx-ob-fwd>:nth-child(6),.lx-ob-back>:nth-child(6){animation-delay:.17s}"
+        + "@media (prefers-reduced-motion:reduce){.lx-ob-fwd.view-enter,.lx-ob-back.view-enter,.lx-ob-fwd>*,.lx-ob-back>*{animation:none!important}}"
+        + "[data-transitions='off'] .lx-ob-fwd.view-enter,[data-transitions='off'] .lx-ob-back.view-enter,[data-transitions='off'] .lx-ob-fwd>*,[data-transitions='off'] .lx-ob-back>*{animation:none!important}";
+      document.head.appendChild(st);
+      LX_OB_CSS_DONE = true;
+    } catch (e) { /* sem o CSS, vale o fade simples do app */ }
+  }
+  /* Só as três páginas do onboarding ganham a transição — .view-enter
+     também é usado em outras telas do app, e elas ficam como estão. */
+  function lxObStepOf(el) {
+    try {
+      var cn = String(el.className || "");
+      if (cn.indexOf("welcome-screen") >= 0) return 1;
+      var txt = el.textContent || "";
+      if (txt.indexOf("O que você gosta de assistir?") >= 0) return 2;
+      if (txt.indexOf("E os extras?") >= 0) return 3;
+    } catch (e) { /* sem o passo, a página fica como antes */ }
+    return 0;
+  }
+  function lxObScan() {
+    try {
+      if (typeof document === "undefined" || !document.querySelectorAll) return;
+      lxObCss();
+      var nodes = document.querySelectorAll(".view-enter");
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var marked = 0;
+        try { marked = el.getAttribute ? Number(el.getAttribute("data-lx-ob") || "0") : 0; } catch (e) { marked = 0; }
+        if (marked) continue;
+        var step = lxObStepOf(el);
+        if (!step) continue;
+        try { el.setAttribute("data-lx-ob", String(step)); } catch (e) { /* sem a marca, o escaneador tenta de novo */ }
+        try { if (el.classList) el.classList.add(lxObDir === "back" ? "lx-ob-back" : "lx-ob-fwd"); } catch (e) { /* sem a classe, vale o fade simples */ }
+      }
+    } catch (e) { /* sem o escaneador, a introdução segue como antes */ }
+  }
+  function lxObNavClick(ev) {
+    try {
+      var el = ev && ev.target;
+      while (el && el.tagName !== "BUTTON" && el.tagName !== "A") el = el.parentElement;
+      if (!el) return;
+      var txt = (el.textContent || "").trim();
+      if (txt === "Começar" || txt === "Continuar") lxObDir = "fwd";
+      else if (txt.indexOf("Voltar") === 0 || txt.indexOf("← Voltar") === 0) lxObDir = "back";
+    } catch (e) { /* sem a direção, vale "para a frente" */ }
+  }
+  window.__lxOnboarding = {
+    scan: lxObScan,
+    setDir: function (d) { if (d === "back" || d === "fwd") lxObDir = d; },
+    getDir: function () { return lxObDir; },
+    stepOf: lxObStepOf,
+  };
+  try {
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("click", lxObNavClick, true);
+    }
+  } catch (e) { /* sem o ouvinte, a direção fica "para a frente" */ }
+  try {
+    if (typeof MutationObserver !== "undefined" && document && document.body) {
+      var lxObObs = new MutationObserver(function () { lxObScan(); });
+      lxObObs.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) { /* sem o observador, vale o intervalo abaixo */ }
+  try { setInterval(function () { lxObScan(); }, 400); } catch (e) { /* sem o intervalo, vale o observador */ }
+  try { lxObScan(); } catch (e) { /* a primeira página aparece sem a transição extra */ }
+
   /* ---- Sons V6 + feedback tátil (2026-12-09, padrão oficial) ----
      Daniel aprovou a V6 como o som oficial do Lumière: uma só família
      de timbre (piano/corda de madeira quente, Lá 440 Hz) com o chiado
@@ -313,8 +436,11 @@
      www/assets/sounds/ pelo build-apk-layer.js; sem eles o build
      falha (não se finge som que não existe).
      Regras (combinadas com o Daniel, ver PLANO-SONS-E-HAPTICS.md):
-     - Sons DESLIGADOS por padrão. Mestre em Ajustes → Sons; cada som
-       tem botão de ouvir (prévia) e liga/desliga próprio.
+     - Por padrão, SÓ a intro ligada (pedido do Daniel, 2026-12-09):
+       o mestre em Ajustes → Sons vem ligado, mas só a intro vem
+       ligada; adicionar, assistido, favorito, roleta e microfone
+       vêm desligados e o usuário liga os que quiser. O interruptor
+       guardado de cada som vale mais que esse padrão.
      - Intro SÓ na primeira abertura com os sons ligados (a primeira
        abertura "audível"): o marcador introPlayed só é gravado quando
        a intro toca de verdade — com os sons desligados, a primeira
@@ -322,6 +448,11 @@
        abertura depois de ligar os sons. Sem autoplay enganado: o
        WebView bloqueia áudio sem gesto do usuário, então se o play
        inicial for recusado, tenta de novo no primeiro toque na tela.
+     - V7 (2026-12-09): tirando a intro (intocada, pico 0,45), os
+       outros 5 sons ficaram bem mais sutis — arquivo com pico 0,15
+       (v6 era 0,38) e volume de reprodução 0,6 (roleta 0,7), quase
+       uma mini vibração, para não sobressair. A prévia "Ouvir" usa
+       o mesmo volume do som de verdade.
      - Haptics CURTO e RARO, só em: adicionar, assistido, favoritar,
        confirmar nota, resultado da roleta, ligar/desligar um ajuste,
        erro/aviso (duas curtinhas) e microfone (ao começar a ouvir e
@@ -336,40 +467,60 @@
      - Nota (0–10, filme, temporada e episódio) confirma no blur do
        campo: háptico curto quando o valor mudou — sem som.
      - Roleta: o som toca ao girar; o háptico, quando o resultado
-       pousa (.roulette-landed).
+       pousa (.roulette-landed). Bug corrigido (2026-12-09): o botão
+       da roleta muda o texto para "Girando…" no MESMO toque (o React
+       redesenha antes de o clique chegar ao ouvinte do documento),
+       então o classificador, que só conhecia "Girar a roleta", não
+       via som nenhum — os outros botões só mudam depois, por isso
+       só a roleta falhava. Agora "Girando…" também vale como girar,
+       e o observador do DOM toca o som se vir a roleta girando
+       (.roulette-spinning) sem que o som já tenha tocado no giro.
      - Erro/aviso: texto de erro vermelho novo na tela ou o erro da
        câmera ("Não foi possível abrir a câmera…") → duas curtinhas,
        no máximo uma vez a cada 5 s.
      Os ganchos são por delegação no DOM (o app original não é
      tocado): o clique lê o estado ANTES da mudança (aria-pressed e
-     rótulo no momento do toque), porque o React só redesenha depois.
+     rótulo no momento do toque), porque o React só redesenha depois
+     — EXCETO a roleta, que redesenha no mesmo toque (ver acima).
      Diagnóstico: window.__lxSounds {play, haptic, classify, ...}. */
   var LX_SOUND_DEFS = {
-    intro: { file: "intro-projetor.mp3", pt: "Intro do projetor", en: "Projector intro" },
-    adicionar: { file: "adicionar.mp3", pt: "Adicionar à lista", en: "Add to list" },
-    assistido: { file: "assistido.mp3", pt: "Marcar assistido", en: "Mark watched" },
-    favorito: { file: "favorito.mp3", pt: "Favorito", en: "Favorite" },
-    roleta: { file: "roleta.mp3", pt: "Roleta", en: "Roulette" },
-    microfone: { file: "microfone.mp3", pt: "Microfone", en: "Microphone" }
+    intro: { file: "intro-projetor.mp3", pt: "Intro do projetor", en: "Projector intro", vol: 1 },
+    adicionar: { file: "adicionar.mp3", pt: "Adicionar à lista", en: "Add to list", vol: 0.6 },
+    assistido: { file: "assistido.mp3", pt: "Marcar assistido", en: "Mark watched", vol: 0.6 },
+    favorito: { file: "favorito.mp3", pt: "Favorito", en: "Favorite", vol: 0.6 },
+    roleta: { file: "roleta.mp3", pt: "Roleta", en: "Roulette", vol: 0.7 },
+    microfone: { file: "microfone.mp3", pt: "Microfone", en: "Microphone", vol: 0.6 }
   };
+  /* Padrão por som quando o usuário nunca mexeu no interruptor
+     daquele som: só a intro ligada (pedido do Daniel, 2026-12-09). */
+  var LX_SOUND_DEFAULT_ON = { intro: true, adicionar: false, assistido: false, favorito: false, roleta: false, microfone: false };
   var LX_SOUND_IDS = ["intro", "adicionar", "assistido", "favorito", "roleta", "microfone"];
-  function lxSoundsEnabled() { return lxApkGet("soundsEnabled") === true; }
+  /* Mestre: ligado por padrão (só a intro soa sem mexer em nada —
+     ver LX_SOUND_DEFAULT_ON); desligar o mestre cala tudo. */
+  function lxSoundsEnabled() { return lxApkGet("soundsEnabled") !== false; }
   function lxHapticsEnabled() { return lxApkGet("hapticsEnabled") !== false; }
-  function lxSoundOn(id) {
-    if (!lxSoundsEnabled()) return false;
+  /* Interruptor por som, sem olhar o mestre: o guardado vale; sem
+     nada guardado, vale o padrão (só a intro ligada). */
+  function lxSoundSetting(id) {
     var map = lxApkGet("soundOn");
-    if (isRecord(map) && map[id] === false) return false;
+    if (isRecord(map) && typeof map[id] === "boolean") return map[id];
     /* Legado: antes da V6 o microfone tinha o seu próprio
        interruptor (micSound=false); quem o desligou segue sem ele. */
     if (id === "microfone" && lxApkGet("micSound") === false) return false;
-    return true;
+    return !!LX_SOUND_DEFAULT_ON[id];
+  }
+  function lxSoundOn(id) {
+    if (!lxSoundsEnabled()) return false;
+    return lxSoundSetting(id);
   }
   function lxPlaySoundFile(id, vol) {
     var def = LX_SOUND_DEFS[id];
     if (!def || typeof Audio === "undefined") return null;
     try {
       var a = new Audio("./assets/sounds/" + def.file);
-      a.volume = (typeof vol === "number" ? vol : 1);
+      /* Sem volume explícito, usa o volume do som (v7: 0,6 nos
+         cliques/microfone, 0,7 na roleta, 1 na intro intocada). */
+      a.volume = (typeof vol === "number" ? vol : (typeof def.vol === "number" ? def.vol : 1));
       var p = a.play();
       if (p && typeof p.catch === "function") p.catch(function () { /* sem som, a ação segue */ });
       return p;
@@ -425,8 +576,10 @@
       });
       return true;
     }
-    lxApkSet("introPlayed", true);
-    return true;
+    /* Sem Audio (nada para tocar) não marca como tocada — tenta de
+       novo depois. Com play() sem Promise, o toque foi feito. */
+    if (p) { lxApkSet("introPlayed", true); return true; }
+    return false;
   }
   /* Classifica um botão no momento do toque (estado ANTES da
      mudança): devolve {sound, haptic} ou null. Pura — dá para testar
@@ -456,8 +609,12 @@
        o texto é o rótulo; pressed=true = já está nessa lista. */
     if (pressed !== "true" && (text === "Assistido" || text === "Watched")) return { sound: "assistido", haptic: "tap" };
     if (pressed !== "true" && (text === "Assistir em breve" || text === "Assistir um dia" || text === "Watch soon" || text === "Watch someday")) return { sound: "adicionar", haptic: "tap" };
-    /* Roleta: o som toca ao girar; o háptico vem quando pousa. */
-    if (text === "Girar a roleta" || text === "Spin the roulette") return { sound: "roleta", haptic: null, roulette: true };
+    /* Roleta: o som toca ao girar; o háptico vem quando pousa.
+       "Girando…" também vale: o botão muda para esse texto no MESMO
+       toque (o React redesenha antes de o clique chegar ao ouvinte
+       do documento), então só "Girar a roleta" nunca casava — era
+       o bug do som da roleta não aparecer. */
+    if (text === "Girar a roleta" || text === "Spin the roulette" || text === "Girando…" || text === "Girando..." || text === "Spinning…" || text === "Spinning...") return { sound: "roleta", haptic: null, roulette: true };
     return null;
   }
   function lxClosestBtn(t) {
@@ -471,6 +628,23 @@
   }
   var lxRouletteArmed = false;
   var lxRouletteTimer = null;
+  var lxRouletteLastPlay = 0;
+  /* Rede de segurança do som da roleta: se o botão já estiver
+     girando (.roulette-spinning) e o som não tocou neste giro —
+     nem pelo clique, nem por aqui, nos últimos 3 s — toca agora.
+     O clique continua sendo o caminho principal; este só cobre o
+     caso de o classificador não ter visto o toque. */
+  function lxRouletteSpinCheck() {
+    try {
+      if (typeof document === "undefined" || !document.querySelector) return false;
+      if (!document.querySelector(".roulette-spinning")) return false;
+      var now = Date.now();
+      if (now - lxRouletteLastPlay < 3000) return false;
+      if (!lxPlaySound("roleta")) return false;
+      lxRouletteLastPlay = now;
+      return true;
+    } catch (e) { return false; }
+  }
   function lxArmRoulette() {
     lxRouletteArmed = true;
     try { if (lxRouletteTimer) clearTimeout(lxRouletteTimer); } catch (e) { /* sem o temporizador, vale o observador */ }
@@ -494,7 +668,8 @@
       var cls = lxClassifyActionBtn(b);
       var haptic = null;
       if (cls) {
-        if (cls.sound) lxPlaySound(cls.sound, 1);
+        if (cls.sound === "roleta") { if (lxPlaySound("roleta")) lxRouletteLastPlay = Date.now(); }
+        else if (cls.sound) lxPlaySound(cls.sound);
         if (cls.haptic) haptic = cls.haptic;
         if (cls.roulette) lxArmRoulette();
       }
@@ -573,6 +748,7 @@
   }
   function lxFeedbackMutations(list) {
     try {
+      lxRouletteSpinCheck();
       if (lxRouletteArmed && typeof document !== "undefined" && document.querySelector) {
         var landed = document.querySelector(".roulette-landed");
         if (landed) { lxRouletteArmed = false; try { if (lxRouletteTimer) clearTimeout(lxRouletteTimer); } catch (e) {} lxHaptic("tap"); }
@@ -601,7 +777,8 @@
   window.__lxSounds = {
     play: lxPlaySound, haptic: lxHaptic, classify: lxClassifyActionBtn,
     playIntro: lxMaybePlayIntro, sounds: LX_SOUND_DEFS,
-    soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn
+    soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn,
+    soundSetting: lxSoundSetting, rouletteSpinCheck: lxRouletteSpinCheck
   };
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
@@ -1872,7 +2049,7 @@
         folderSaved: "Local do backup alterado.",
         folderBadName: "Escolha um nome simples, sem / ou caracteres especiais.",
         soundsTitle: "Sons",
-        soundsText: "Sons curtos de cinema (V6, piano e corda de madeira com o chiado do projetor). Desligados por padrão; ligando, cada som pode ser ouvido e ligado ou desligado sozinho. A intro do projetor toca só na primeira abertura com os sons ligados.",
+        soundsText: "Sons curtos de cinema (V6, piano e corda de madeira com o chiado do projetor), agora bem mais sutis (v7). Por padrão, só a intro do projetor vem ligada; os outros vêm desligados e podem ser ligados aqui. A intro do projetor toca só na primeira abertura com os sons ligados.",
         soundsOn: "Ligado",
         soundsOff: "Desligado",
         soundsListen: "Ouvir",
@@ -1900,7 +2077,7 @@
         folderSaved: "Backup location changed.",
         folderBadName: "Pick a simple name, without / or special characters.",
         soundsTitle: "Sounds",
-        soundsText: "Short cinema sounds (V6, piano and warm wood strings with soft projector hiss). Off by default; when on, each sound can be previewed and switched on or off on its own. The projector intro only plays on the first opening with sounds on.",
+        soundsText: "Short cinema sounds (V6, piano and warm wood strings with soft projector hiss), now much softer (v7). By default, only the projector intro is on; the others start off and can be switched on here. The projector intro only plays on the first opening with sounds on.",
         soundsOn: "On",
         soundsOff: "Off",
         soundsListen: "Listen",
@@ -2056,17 +2233,20 @@
         hearBtn.type = "button";
         hearBtn.className = "shrink-0 rounded-full bg-[var(--surface2)] px-3 py-1.5 text-[13px] font-bold text-[var(--text)]";
         hearBtn.textContent = T.soundsListen;
-        hearBtn.addEventListener("click", function () { lxPlaySound(id, 1, true); });
+        hearBtn.addEventListener("click", function () { lxPlaySound(id, undefined, true); });
         row.appendChild(hearBtn);
         var map = lxApkGet("soundOn");
-        var savedOn = !(isRecord(map) && map[id] === false) && !(id === "microfone" && lxApkGet("micSound") === false);
+        /* Estado do interruptor: o guardado vale; sem nada guardado,
+           só a intro vem ligada (padrão da v7). Não usa lxSoundOn
+           aqui porque o mestre desligado não apaga o por-som. */
+        var savedOn = lxSoundSetting(id);
         var tog = lxApkToggleBtn(savedOn, T.soundsOn, T.soundsOff);
         tog.addEventListener("click", function () {
           var m = lxApkGet("soundOn");
           if (!isRecord(m)) m = {};
-          var now = !(m[id] === false);
-          /* now = estado ANTES do toque (ligado); guardar o inverso. */
-          m[id] = now ? false : true;
+          /* now = estado ANTES do toque (o interruptor do som). */
+          var now = lxSoundSetting(id);
+          m[id] = !now;
           lxApkSet("soundOn", m);
           var isOn = m[id] !== false;
           tog.setAttribute("aria-pressed", isOn ? "true" : "false");
