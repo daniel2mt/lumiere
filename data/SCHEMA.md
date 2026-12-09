@@ -37,6 +37,43 @@ Para anime, guardar **três nomes, todos oficiais, nunca traduzidos por IA**:
 
 No lote 1 (Kitsu), todos os 100 animes estão com `pt_br: null` porque o Kitsu não traz o nome brasileiro. Isso está correto: o preenchimento de `pt_br` é um passo de enriquecimento futuro por fonte oficial (ex.: Wikidata, por título+ano), nunca por tradução automática.
 
+## Enriquecimento de nomes em português (regra do Daniel, 2026-12-09)
+
+Se uma obra não tiver nome em português numa fonte, **procurar em outros
+bancos de dados e outras formas que tenham essa informação, mesmo que sejam
+secundárias** — nunca deixar de procurar por ter parado na primeira fonte.
+Fontes secundárias aceitáveis (sempre com o nome oficial, verificado por
+título+ano para não trocar a obra): Wikidata (rótulos pt-BR), Wikipedia
+pt-BR, TMDB pt-BR, JustWatch Brasil, AdoroCinema, Filmow, MyDramaList/Viki
+(para doramas), AniList/Kitsu (para anime). **Regra que não muda: todos os
+nomes são oficiais, nunca traduzidos por IA.** Se nenhuma fonte oficial
+trouxer o nome brasileiro, o campo fica `null` — não inventar.
+
+Registrar em cada registro enriquecido de onde veio o `pt_br` (campo de
+origem da fonte, ex.: `pt_br_source`), para o dado continuar auditável.
+
+## Popularidade: consulta dupla/tripla (regra do Daniel, 2026-12-09)
+
+Às vezes é legal **procurar as obras mais populares em um lugar e fazer o
+banco de dados em outro** — uma consulta dupla, ou tripla, quando fizer
+sentido:
+
+1. **Descobrir a popularidade** num lugar que ordena por popularidade
+   (ex.: TMDB `popular`/`top_rated`, Trakt, MyAnimeList/AniList para anime,
+   TVMaze por audiência) — só para saber *quais* obras buscar e em que ordem.
+2. **Construir o registro** em outro lugar, com os nomes oficiais completos
+   (original + pt-BR + inglês + japonês, quando for anime) — ex.: Wikidata
+   por título+ano, ou a fonte principal da categoria.
+3. **Completar o que faltar** (ex.: o `pt_br`) numa terceira fonte oficial,
+   conforme a seção de enriquecimento acima.
+
+Aplicar esse método nos próximos lotes quando fizer sentido — por exemplo,
+para corrigir a limitação dos filmes virem em ordem arbitrária do SPARQL:
+usar uma lista de populares para ordenar os próximos lotes, mantendo o
+registro construído no Wikidata. Nunca usar a fonte de popularidade como
+desculpa para inventar nome: a lista só diz *o que* buscar; os nomes vêm
+sempre de fontes oficiais.
+
 ## Pessoa / bio (`data/people/`, ainda não iniciado)
 
 - Guardar **só a bio** da pessoa (texto curto oficial).

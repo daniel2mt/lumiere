@@ -54,3 +54,12 @@ pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
 Lote 2 em diante: repetir `data/scripts/fetch_batch.py <n>` (500 filmes + 500
 séries + 100 animes por lote) e atualizar esta tabela. A cada 20.000 títulos,
 avisar o Daniel.
+
+**Método dos próximos lotes (regra do Daniel, 2026-12-09):** quando fizer
+sentido, usar consulta dupla/tripla — descobrir as obras mais populares num
+lugar e construir o registro em outro, completando o `pt_br` numa terceira
+fonte oficial quando a primeira não trouxer (ver `SCHEMA.md`, seções
+"Enriquecimento de nomes em português" e "Popularidade: consulta
+dupla/tripla"). Isso vale, por exemplo, para ordenar os próximos lotes de
+filmes por popularidade em vez de ordem arbitrária. Sempre só com nomes
+oficiais, nunca traduzido por IA.

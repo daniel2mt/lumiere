@@ -26,8 +26,11 @@ banco é consumido pelo app ou pelo APK enquanto estiver incompleto.
 | `source` / id da fonte | De onde veio o registro (wikidata, tvmaze, kitsu...). |
 
 Todos os nomes são oficiais, nunca traduzidos por IA. Quando uma fonte não
-traz o nome em português, o campo fica `null` — é preenchido depois por
-outra fonte oficial, nunca inventado.
+traz o nome em português, o campo fica `null` — e aí procura-se em outros
+bancos de dados e outras formas que tenham essa informação, mesmo que sejam
+secundárias (Wikidata, Wikipedia pt-BR, TMDB pt-BR, JustWatch, AdoroCinema,
+Filmow, MyDramaList/Viki, AniList/Kitsu). É preenchido depois por outra
+fonte oficial, nunca inventado.
 
 ## Fontes (sem chave)
 
