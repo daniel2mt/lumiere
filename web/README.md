@@ -13,8 +13,10 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
 
 A versão completa (na raiz deste repositório) é fullstack: servidor +
 banco SQLite, backup automático e sincronização com Google Drive, e vira
-APK. A versão web é **um único arquivo `index.html`**, sem servidor e
-sem banco:
+APK. A versão web é **o código compilado da Lumière 1.0, copiado
+byte a byte, mais uma camada local no navegador** (`assets/local-backend.js`)
+que responde às chamadas que antes iam ao servidor — sem servidor e sem
+banco:
 
 - **Dados só neste navegador** (localStorage): catálogo, notas, notas
   pessoais de 0 a 10, listas, coleções e ajustes ficam salvos no aparelho.
@@ -27,26 +29,38 @@ sem banco:
 - Tutorial de "Adicionar à tela inicial" com passos separados para
   **Android** (Chrome) e **iOS** (Safari).
 
-## O que tem na 1.0
+## O que tem nesta versão
 
 - Abas Filmes, Séries, Animes e categorias opcionais (novelas e doramas,
   curtas, animação, documentários, reality, stand-up, infantil).
-- Busca com sugestões, ano ao lado de cada título e identificação por
-  câmera (foto ou vídeo curto, ao vivo ou envio local) numa única câmera.
-- Importação em massa colando uma lista ou enviando arquivo, com revisão
-  antes de adicionar.
-- Detalhe com pôster e fundo trocáveis, trailer, notas por site,
-  classificação indicativa brasileira, temporadas e episódios.
+- Busca em português por similaridade, sem depender do OMDB: identifica
+  o título em português antes de pesquisar (aceita erro de grafia,
+  sem artigo inicial, só o subtítulo), com núcleo via Wikidata e
+  pôsteres da Wikipédia; a chave do TMDB, quando sincronizada, só
+  melhora os resultados.
+- Detalhe com pôster e fundo trocáveis, Trailer e imagens, notas por
+  site, classificação indicativa brasileira (via TMDB), temporadas e
+  episódios, e sinopses oficiais em português (TMDB pt-BR ou Wikipédia
+  em português; em inglês, quando não há em português) — nunca
+  traduzidas por IA.
+- Sugestões da sua lista e **Sugestões fora da minha lista**, clicáveis,
+  com prévia e botão de adicionar ao catálogo.
 - Coleções, roleta, favoritos, estatísticas e temas (Luz de Projetor,
   Cortina Vermelha, Azul Meia-Noite e outros), modos claro/escuro/sistema.
 - O app abre vazio, na tela de boas-vindas, sem nenhum filme de exemplo.
 - Opção "Redefinir o app" em Ajustes, que apaga tudo deste navegador.
+- Identificação por foto/vídeo (câmera) fica para a versão APK; o ícone
+  da câmera foi removido da web. Importação de arquivo TXT continua
+  funcionando; PDF, CBR e CBZ não são lidos na web.
 
-## Chave do TMDB (pessoal, de cada usuário)
+## Chaves pessoais (de cada usuário)
 
 Para mais pôsteres e fundos, cada usuário usa a **sua própria chave
-gratuita do TMDB**, colada dentro do app em Ajustes. Nenhuma chave vai
-neste código — nunca cole uma chave num arquivo do repositório.
+gratuita do TMDB** e a sua própria chave do Fanart.tv, coladas dentro
+do app em Ajustes. Nenhuma chave pessoal vai neste código — nunca cole
+uma chave num arquivo do repositório. (A única chave literal no código
+é a chave pública de demonstração do OMDb, `thewdb`, que já era usada
+na versão original.)
 
 ## Como usar
 
@@ -63,10 +77,14 @@ Depois, acesse `http://localhost:8000`.
 
 ```
 web/
-  index.html   # app inteiro: HTML + CSS + JS, autocontido
-  README.md    # este arquivo
+  index.html                 # entrada do app
+  assets/
+    index-nh4wyfw5.js        # app original da Lumière 1.0 (compilado)
+    index-xj5yvjpt.css       # estilos originais
+    local-backend.js         # camada local: responde no navegador às
+                             # chamadas que antes iam ao servidor
+    lumiere-icon-cut-*.png   # ícone do app (tela de boas-vindas)
+    lumiere-icon-*.jpg       # ícone / favicon
+  README.md                  # este arquivo
   .gitignore
 ```
-
-Não há outros arquivos: a versão web não usa ícones binários — o
-símbolo da tela de boas-vindas é desenhado em CSS/SVG no próprio arquivo.
