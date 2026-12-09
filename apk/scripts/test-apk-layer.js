@@ -199,6 +199,35 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("sem o plugin Filesystem, o seletor não finge cancelamento",
     !!lxPickerErr && lxPickerErr.name !== "AbortError", lxPickerErr && lxPickerErr.message);
 
+  // Escolha do local do backup offline: Documentos/Lumiere Backup é
+  // o padrão, mas o usuário pode trocar em Ajustes (Download,
+  // armazenamento interno ou uma subpasta em Documentos) e o backup
+  // passa a gravar lá — o aviso e a linha do último backup mostram
+  // o local escolhido.
+  check("padrão do backup offline é Documentos/Lumiere Backup",
+    global.__lxOfflineFolderLabel() === "Documentos/Lumiere Backup", global.__lxOfflineFolderLabel());
+  global.__lxSetOfflineFolder({ directory: "EXTERNAL_STORAGE", parent: "Download" });
+  check("pasta escolhida muda o rótulo",
+    global.__lxOfflineFolderLabel() === "Download/Lumiere Backup", global.__lxOfflineFolderLabel());
+  const fsWrites2 = [];
+  global.Capacitor = { Plugins: { Filesystem: { writeFile: async (o) => { fsWrites2.push(o); return { uri: o.path }; } } } };
+  const lxRoot2 = await global.showDirectoryPicker({ mode: "readwrite" });
+  const lxFolder2 = await lxRoot2.getDirectoryHandle("Lumiere Backup", { create: true });
+  const lxFh2 = await lxFolder2.getFileHandle("catalogo.txt", { create: true });
+  const lxWs2 = await lxFh2.createWritable();
+  await lxWs2.write("Clube da Luta (1999)\n");
+  await lxWs2.close();
+  check("backup offline grava na pasta escolhida (Download)",
+    fsWrites2.length === 1 && fsWrites2[0].path === "Download/Lumiere Backup/catalogo.txt"
+    && fsWrites2[0].directory === "EXTERNAL_STORAGE", fsWrites2);
+  global.__lxSetOfflineFolder({ directory: "DOCUMENTS", parent: "Meus Filmes" });
+  check("subpasta em Documentos vira o local",
+    global.__lxOfflineFolderLabel() === "Documentos/Meus Filmes/Lumiere Backup", global.__lxOfflineFolderLabel());
+  global.__lxSetOfflineFolder(null);
+  check("limpar a escolha volta ao padrão",
+    global.__lxOfflineFolderLabel() === "Documentos/Lumiere Backup", global.__lxOfflineFolderLabel());
+  global.Capacitor = undefined;
+
   // Ação de sugestões da original continua existindo (nativa, não injetada).
   const ext = await callAction("getExternalSuggestions", { itemId: 1, lang: "pt" });
   check("getExternalSuggestions responde", !!ext.data && Array.isArray(ext.data.suggestions), ext);

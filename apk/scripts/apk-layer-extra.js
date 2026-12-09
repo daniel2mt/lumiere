@@ -14,6 +14,19 @@
        CBR (unrar-js) lidos no próprio aparelho, sem servidor; a
        classificação das obras e o OCR das páginas em imagem usam a
        mesma chave do Gemini; sem ela, vale a leitura de linhas.
+     - Microfone nativo: o WebView do Android não tem
+       window.SpeechRecognition, então o botão do microfone só piscava
+       (a correção resistente da Web só embrulha a API quando ela
+       existe). O APK entrega a mesma superfície por cima do
+       reconhecimento de voz nativo do Android (plugin
+       @capacitor-community/speech-recognition), sem chave e sem
+       servidor — busca por voz e ditado das notas.
+     - Mídia do detalhe sem chave: quando a coleta original volta
+       vazia (sem chave do TMDB, filmes não têm backdrops nem vídeos
+       e as abas Imagens/Vídeo nem aparecem), o APK tenta o trailer
+       oficial pelo título no Wikidata (P1651) com a mesma checagem
+       dupla da original (oEmbed + título casa com a obra) e imagens
+       da Wikipédia — nada inventado, nada sem verificação.
      - Google Drive: OAuth PKCE + API REST do Drive direto do
        aparelho, com o ID do cliente OAuth do próprio app, embutido
        na camada (Google Cloud, projeto lumiere-517209, tipo Android,
@@ -41,6 +54,104 @@
   }
   function lxApkSet(k, v) { try { var o = lxApkStore(); if (v === null || v === undefined) delete o[k]; else o[k] = v; window.localStorage.setItem(LX_APK_STORE_KEY, JSON.stringify(o)); } catch (e) { /* sem guardar, o recurso pede a chave de novo */ } }
   function lxApkGet(k) { return lxApkStore()[k]; }
+
+  /* ---- Microfone nativo (SpeechRecognition) ----
+     O app usa window.SpeechRecognition / webkitSpeechRecognition
+     (função lb() do bundle: new SpeechRecognition(), lang, onresult
+     com results[0][0].transcript, onend/onerror, start/stop). No
+     WebView do Android essa API NÃO EXISTE — o wrapper resistente da
+     Web só embrulha a API nativa quando ela existe, então no APK o
+     tb() do app devolvia null, lb() retornava null e o botão só
+     piscava, sem ouvir nada. É o mesmo bug do microfone que já foi
+     corrigido nas outras versões, mas lá a API existia (Chrome); aqui
+     ela não existe, então o APK entrega a mesma superfície por cima
+     do reconhecimento de voz nativo do Android (plugin
+     @capacitor-community/speech-recognition, SpeechRecognizer do
+     Google, sem chave e sem servidor). A sessão é uma só por vez e
+     fala a língua do app: onresult com results[0][0].transcript.
+     Sem o plugin (nunca deveria acontecer no APK), o microfone
+     devolve erro "not-allowed" em vez de piscar sem fazer nada. */
+  function lxSpeechPlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SpeechRecognition; } catch (e) { return null; } }
+  try {
+    if (typeof window.SpeechRecognition !== "function" && typeof window.webkitSpeechRecognition !== "function") {
+      var LX_SPEECH_ACTIVE = null;
+      function LxSpeechRecognition() {
+        var self = this;
+        self.lang = ""; self.interimResults = false; self.continuous = false; self.maxAlternatives = 1;
+        self.onresult = null; self.onend = null; self.onerror = null; self.onstart = null;
+        var listeners = {};
+        var running = false, ended = false, wantStop = false, aborted = false, stopTimer = null;
+        function emit(name, ev) {
+          var fn = self["on" + name];
+          if (typeof fn === "function") { try { fn(ev); } catch (e) { /* handler do app */ } }
+          (listeners[name] || []).slice().forEach(function (f) { try { f(ev); } catch (e) { /* handler do app */ } });
+        }
+        function finish(ev, isError) {
+          if (ended) return;
+          ended = true; running = false;
+          if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+          if (LX_SPEECH_ACTIVE === self) LX_SPEECH_ACTIVE = null;
+          if (isError) emit("error", ev);
+          emit("end", ev);
+        }
+        function resultEvent(transcript) {
+          var alt = { transcript: transcript, confidence: 1 };
+          var res = [alt]; res.isFinal = true;
+          var results = [res]; results.resultIndex = 0;
+          return { results: results, resultIndex: 0 };
+        }
+        self.addEventListener = function (n, f) { (listeners[n] = listeners[n] || []).push(f); };
+        self.removeEventListener = function (n, f) { var l = listeners[n] || []; var i = l.indexOf(f); if (i >= 0) l.splice(i, 1); };
+        self.start = function () {
+          if (running) return;
+          var plugin = lxSpeechPlugin();
+          if (!plugin || typeof plugin.start !== "function") {
+            setTimeout(function () { finish({ error: "not-allowed" }, true); }, 0);
+            return;
+          }
+          running = true; ended = false; wantStop = false; aborted = false;
+          LX_SPEECH_ACTIVE = self;
+          emit("start", null);
+          Promise.resolve().then(function () { return plugin.available(); }).then(function (r) {
+            if (!r || r.available === false) { var e = new Error("speech unavailable"); e.code = "not-allowed"; throw e; }
+            return plugin.requestPermissions();
+          }).then(function (p) {
+            if (p && p.speechRecognition === "denied") { var e2 = new Error("speech denied"); e2.code = "not-allowed"; throw e2; }
+            return plugin.start({ language: self.lang || "pt-BR", maxResults: self.maxAlternatives || 1, partialResults: false, popup: false });
+          }).then(function (res) {
+            var matches = (res && res.matches) || [];
+            if (aborted) { finish(null, false); return; }
+            if (matches.length && matches[0]) emit("result", resultEvent(matches[0]));
+            else if (!wantStop) emit("error", { error: "no-speech" });
+            finish(null, false);
+          }).catch(function (err) {
+            var code = (err && err.code) ? String(err.code) : "network";
+            if (typeof err === "string" && /permission/i.test(err)) code = "not-allowed";
+            else if (typeof err === "string" && /not available|unavailable/i.test(err)) code = "not-allowed";
+            if (wantStop || aborted) { finish(null, false); return; }
+            finish({ error: code }, true);
+          });
+        };
+        function lxStopSession(abort) {
+          if (abort) aborted = true;
+          wantStop = true;
+          var plugin = lxSpeechPlugin();
+          if (plugin && running && typeof plugin.stop === "function") {
+            try { plugin.stop(); } catch (e) { /* o fim vem pela promessa do start */ }
+            /* Segurança: se o nativo nunca responder, a luz não pode
+               ficar acesa para sempre. */
+            if (!stopTimer) stopTimer = setTimeout(function () { finish(null, false); }, 3000);
+          } else if (!running) finish(null, false);
+        }
+        self.stop = function () { lxStopSession(false); };
+        self.abort = function () { lxStopSession(true); };
+      }
+      window.SpeechRecognition = LxSpeechRecognition;
+      window.webkitSpeechRecognition = LxSpeechRecognition;
+      /* Gancho para os testes da camada (harness Node). */
+      try { window.__lxSpeechRecognition = LxSpeechRecognition; } catch (e) { /* só o gancho */ }
+    }
+  } catch (e) { /* sem o polyfill, o microfone segue como antes */ }
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
   function lxCompareVersions(a, b) {
@@ -363,8 +474,8 @@
      ter cancelado nada. Por isso, no APK o seletor é substituído por
      uma implementação nativa com o plugin Filesystem (@capacitor/
      filesystem, já dependência do APK): os arquivos vão direto para
-     Documentos/Lumiere Backup/<nome> — a mesma pasta que o app promete
-     na mensagem de sucesso — sem pedir pasta nenhuma. A interface é a
+     a pasta de backup escolhida em Ajustes (padrão: Documentos/
+     Lumiere Backup) — sem pedir pasta nenhuma. A interface é a
      mesma que o app já usa (getDirectoryHandle / getFileHandle /
      createWritable / write / close), então o app não muda. Se o plugin
      Filesystem não existir, rejeita com erro comum (nunca AbortError):
@@ -373,6 +484,57 @@
   function lxFsPlugin() {
     try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem; } catch (e) { return null; }
   }
+  /* ---- Local do backup offline (escolha do usuário) ----
+     O padrão continua Documentos/Lumiere Backup, que o Daniel gostou
+     (catalogo.txt, backup-completo.json, info.txt). Mas agora ele pode
+     trocar o lugar em Ajustes, no cartão "Local do backup offline
+     (APK)": a escolha é guardada em "offlineBackupFolder" e o backup
+     passa a usar a pasta escolhida — sem escolher nada, fica o padrão.
+     Limite honesto: o plugin Filesystem do Capacitor não tem seletor
+     de pasta do sistema (o showDirectoryPicker do WebView aborta
+     sozinho), então a escolha é entre os lugares que o plugin alcança
+     de verdade — Documentos, Download e a raiz do armazenamento
+     interno — mais um nome de subpasta dentro de Documentos. Não há
+     como escolher uma pasta qualquer do app Arquivos; por isso as
+     opções são estas, e o aviso de backup concluído sempre mostra o
+     local exato escolhido. */
+  function lxOfflineFolder() {
+    try {
+      var f = lxApkGet("offlineBackupFolder");
+      if (f && isRecord(f) && (f.directory === "DOCUMENTS" || f.directory === "EXTERNAL_STORAGE")
+        && typeof f.parent === "string" && f.parent.indexOf("/") < 0 && f.parent !== "." && f.parent !== "..") {
+        return { directory: f.directory, parent: f.parent };
+      }
+    } catch (e) { /* sem a escolha guardada, vale o padrão */ }
+    return { directory: "DOCUMENTS", parent: "" };
+  }
+  function lxOfflineFolderLabel(f) {
+    f = f || lxOfflineFolder();
+    if (f.directory === "EXTERNAL_STORAGE") {
+      if (f.parent === "Download") return "Download/Lumiere Backup";
+      if (f.parent) return "Armazenamento interno/" + f.parent + "/Lumiere Backup";
+      return "Armazenamento interno/Lumiere Backup";
+    }
+    if (f.parent) return "Documentos/" + f.parent + "/Lumiere Backup";
+    return "Documentos/Lumiere Backup";
+  }
+  function lxOfflineFolderWhere(f) {
+    f = f || lxOfflineFolder();
+    if (f.directory === "EXTERNAL_STORAGE") {
+      if (f.parent === "Download") return "Para achar no celular: abra o app Arquivos → Armazenamento interno → Download → Lumiere Backup.";
+      if (f.parent) return "Para achar no celular: abra o app Arquivos → Armazenamento interno → " + f.parent + " → Lumiere Backup.";
+      return "Para achar no celular: abra o app Arquivos → Armazenamento interno → Lumiere Backup.";
+    }
+    if (f.parent) return "Para achar no celular: abra o app Arquivos → Armazenamento interno → Documentos → " + f.parent + " → Lumiere Backup.";
+    return "Para achar no celular: abra o app Arquivos → Armazenamento interno → Documentos → Lumiere Backup.";
+  }
+  function lxOfflineFolderPath(file) {
+    var f = lxOfflineFolder();
+    return (f.parent ? f.parent + "/" : "") + "Lumiere Backup/" + file;
+  }
+  window.__lxOfflineFolder = lxOfflineFolder;
+  window.__lxOfflineFolderLabel = lxOfflineFolderLabel;
+  window.__lxSetOfflineFolder = function (f) { lxApkSet("offlineBackupFolder", f); };
   function lxNativeFileHandle(path) {
     return {
       kind: "file",
@@ -384,7 +546,8 @@
           close: function () {
             var Fs = lxFsPlugin();
             if (!Fs || !Fs.writeFile) return Promise.reject(new Error("filesystem"));
-            return Fs.writeFile({ path: path, data: chunks, directory: "DOCUMENTS", recursive: true, encoding: "utf8" }).then(function () { lxOfflineFileDone(path.split("/").pop()); });
+            var folder = lxOfflineFolder();
+            return Fs.writeFile({ path: lxOfflineFolderPath(path.split("/").pop()), data: chunks, directory: folder.directory, recursive: true, encoding: "utf8" }).then(function () { lxOfflineFileDone(path.split("/").pop()); });
           }
         });
       }
@@ -403,15 +566,15 @@
     };
   }
   /* ---- Aviso persistente do backup offline ----
-     O backup offline grava os 3 arquivos em Documentos/Lumiere
-     Backup sem pedir pasta nenhuma (o seletor não abre no WebView),
-     então o usuário não vê para onde foi: o botão só pisca e a
-     mensagem de sucesso do app é um <p> pequeno nos Ajustes, fácil
-     de passar batido. Por isso, quando os 3 arquivos terminam de
-     gravar, a camada mostra um aviso fixo na tela — ele fica até o
-     usuário tocar em "Entendi" — com o caminho completo, os nomes
-     dos arquivos, a data e um botão para compartilhar o backup
-     (plugin Share, que já é dependência do APK). O aviso só aparece
+     O backup offline grava os 3 arquivos na pasta escolhida em
+     Ajustes (padrão: Documentos/Lumiere Backup) sem pedir pasta
+     nenhuma (o seletor não abre no WebView), então o usuário não vê
+     para onde foi: o botão só pisca e a mensagem de sucesso do app é
+     um <p> pequeno nos Ajustes, fácil de passar batido. Por isso,
+     quando os 3 arquivos terminam de gravar, a camada mostra um aviso
+     fixo na tela — ele fica até o usuário tocar em "Entendi" — com o
+     local escolhido, os nomes dos arquivos, a data e um botão para
+     compartilhar o backup (plugin Share, que já é dependência do APK). O aviso só aparece
      quando os 3 writeFile resolveram; se algum falhar, o app cai no
      caminho do ZIP como antes e nenhum sucesso é fingido. A
      restauração do backup não é tocada: ela lê o JSON importado e
@@ -432,7 +595,8 @@
   function lxShareBackupFile() {
     var Sh = lxSharePlugin(); var Fs = lxFsPlugin();
     if (!Sh || !Sh.share || !Fs || !Fs.getUri) return Promise.resolve(false);
-    return Fs.getUri({ path: "Lumiere Backup/backup-completo.json", directory: "DOCUMENTS" }).then(function (u) {
+    var folder = lxOfflineFolder();
+    return Fs.getUri({ path: lxOfflineFolderPath("backup-completo.json"), directory: folder.directory }).then(function (u) {
       return Sh.share({ title: "Lumiere Backup", text: "Backup do Lumière — backup-completo.json", url: u.uri, dialogTitle: "Compartilhar backup" });
     }).then(function () { return true; }).catch(function () { return false; });
   }
@@ -459,11 +623,11 @@
       card.appendChild(h);
       var p1 = document.createElement("p");
       p1.style.cssText = "margin:0 0 8px;font-size:14px;line-height:1.5;";
-      p1.textContent = "Salvo em Documentos/Lumiere Backup" + (count ? " — " + count + " títulos" : "") + (when ? " — " + when : "") + ".";
+      p1.textContent = "Salvo em " + lxOfflineFolderLabel() + (count ? " — " + count + " títulos" : "") + (when ? " — " + when : "") + ".";
       card.appendChild(p1);
       var p2 = document.createElement("p");
       p2.style.cssText = "margin:0 0 8px;font-size:13px;line-height:1.5;color:#C9C4B8;";
-      p2.textContent = "Para achar no celular: abra o app Arquivos → Armazenamento interno → Documentos → Lumiere Backup.";
+      p2.textContent = lxOfflineFolderWhere();
       card.appendChild(p2);
       var p3 = document.createElement("p");
       p3.style.cssText = "margin:0 0 14px;font-size:13px;line-height:1.6;color:#C9C4B8;";
@@ -798,7 +962,7 @@
       if (typeof document === "undefined" || !document || !document.querySelectorAll) return;
       var when = "";
       try { when = new Date(rec.at).toLocaleString("pt-BR"); } catch (e) { when = ""; }
-      var text = "Último backup offline: Documentos/Lumiere Backup" + (rec.count ? " — " + rec.count + " títulos" : "") + (when ? " — " + when : "") + ".";
+      var text = "Último backup offline: " + lxOfflineFolderLabel() + (rec.count ? " — " + rec.count + " títulos" : "") + (when ? " — " + when : "") + ".";
       var existing = document.querySelector ? document.querySelector(".lx-offline-last") : null;
       if (existing) { if (existing.textContent !== text) existing.textContent = text; return; }
       var btns = document.querySelectorAll("button");
@@ -816,6 +980,117 @@
     } catch (e) { /* sem a linha, o aviso do backup segue */ }
   }
 
+  /* ---- Mídia do detalhe sem chave (abas Imagens e Vídeo) ----
+     O bundle da original já tem as abas Imagens e Vídeo e o trailer
+     com checagem dupla — elas só aparecem quando getTitleMedia
+     devolve alguma coisa. Sem chave do TMDB sincronizada no APK, a
+     coleta original volta vazia para filmes (backdrops e vídeos do
+     TMDB pedem chave; Fanart também; TVMaze só cobre séries e o trio
+     de anime só cobre animes), então a ficha "acabava nas anotações",
+     sem aba nenhuma. Este acréscimo só entra quando a coleta
+     original volta vazia (ou falha): resolve o trailer oficial pelo
+     título no Wikidata (P1651) e verifica cada candidato com a MESMA
+     checagem dupla da original (oEmbed do YouTube + título casa com
+     a obra + prova de dublado/legendado), e traz até 2 imagens da
+     Wikipédia do título. Nada é inventado: sem candidato verificado,
+     não há trailer; sem imagem da Wikipédia, não há aba de imagens.
+     O resultado fica em cache por 7 dias (lx-media-fb). Com a chave
+     do TMDB sincronizada, a coleta original já devolve tudo e este
+     caminho nem roda. */
+  function lxWikidataTrailerIds(titles) {
+    var seenQ = {};
+    function searchOne(lg, q) {
+      return fetchJsonRetry("https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&type=item&limit=6&language=" + lg + "&uselang=" + lg + "&search=" + encodeURIComponent(q), 9000, 2)
+        .then(function (d) { var out = []; (d && Array.isArray(d.search) ? d.search : []).forEach(function (e) { if (e && e.id && !seenQ[e.id]) { seenQ[e.id] = true; out.push(e.id); } }); return out; })
+        .catch(function () { return []; });
+    }
+    var qs = (titles || []).filter(Boolean).slice(0, 3);
+    var chain = Promise.resolve([]);
+    qs.forEach(function (q) {
+      chain = chain.then(function (acc) {
+        if (acc.length >= 6) return acc;
+        return searchOne("pt", q).then(function (a) { return searchOne("en", q).then(function (b) { return acc.concat(a, b).slice(0, 6); }); });
+      });
+    });
+    return chain.then(function (ids) {
+      if (!ids.length) return [];
+      return fetchJsonRetry("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims&ids=" + ids.join("|"), 9000, 2)
+        .then(function (g) {
+          var ents = (g && isRecord(g.entities)) ? g.entities : {};
+          var out = [];
+          ids.forEach(function (id) {
+            var claims = ents[id] && isRecord(ents[id].claims) ? ents[id].claims["P1651"] : null;
+            (claims || []).forEach(function (c) {
+              var dv = c && c.mainsnak && isRecord(c.mainsnak.datavalue) ? c.mainsnak.datavalue.value : null;
+              if (typeof dv === "string" && /^[\w-]{11}$/.test(dv) && out.indexOf(dv) < 0) out.push(dv);
+            });
+          });
+          return out;
+        }).catch(function () { return []; });
+    });
+  }
+  function lxVerifyTrailer(videoId, label, workTitles) {
+    return ytOEmbedTitle(videoId).then(function (title) {
+      if (!title) return false;
+      if (!trailerTitleMatches(title, workTitles)) return false;
+      if (label === "dublado" && !trailerDubEvidence(title)) return false;
+      if (label === "legendado" && trailerDubEvidence(title)) return false;
+      return true;
+    });
+  }
+  function lxMediaKeyless(item, lang) {
+    var workTitles = [item.title, item.originalTitle, item.titleEn, item.titleJp, item.trueOriginalTitle].filter(Boolean);
+    var label = lang === "en" ? "oficial" : "legendado";
+    var trailerP = lxWikidataTrailerIds(workTitles).then(function (ids) {
+      var chain = Promise.resolve(null);
+      ids.slice(0, 4).forEach(function (id) {
+        chain = chain.then(function (found) {
+          if (found) return found;
+          return lxVerifyTrailer(id, label, workTitles).then(function (ok) {
+            return ok ? { videoId: id, watchUrl: "https://www.youtube.com/watch?v=" + id, embedUrl: "https://www.youtube.com/embed/" + id, thumbUrl: "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg", label: label } : null;
+          });
+        });
+      });
+      return chain;
+    }).catch(function () { return null; });
+    var shotsP = wikiPosters(workTitles, lang).then(function (byTitle) {
+      var out = [];
+      Object.keys(byTitle).forEach(function (k) { var u = byTitle[k]; if (u && out.indexOf(u) < 0) out.push(u); });
+      return out.slice(0, 2);
+    }).catch(function () { return []; });
+    return Promise.all([trailerP, shotsP]).then(function (r) {
+      return { shots: r[1] || [], trs: r[0] ? [r[0]] : [] };
+    });
+  }
+  try {
+    var lxOrigGetTitleMedia = ACTIONS.getTitleMedia;
+    if (typeof lxOrigGetTitleMedia === "function" && !ACTIONS.getTitleMedia.__lxKeyless) {
+      var lxWrappedGetTitleMedia = function (args) {
+        var item = null;
+        try { item = findItem(args.itemId); } catch (e) { item = null; }
+        return Promise.resolve().then(function () { return lxOrigGetTitleMedia(args); }).catch(function () { return null; }).then(function (res) {
+          var base = res && isRecord(res) ? res : { screenshots: [], trailers: [] };
+          var shots = Array.isArray(base.screenshots) ? base.screenshots : [];
+          var trs = Array.isArray(base.trailers) ? base.trailers : [];
+          if (shots.length || trs.length || !item) return base;
+          var lang = args.lang === "en" ? "en" : "pt";
+          var ck = "lx-media-fb:" + item.id + ":" + lang;
+          try {
+            var cached = kvGet(ck, 7 * 24 * 60 * 60 * 1000);
+            if (cached) { var p = JSON.parse(cached); if (p && Array.isArray(p.shots) && Array.isArray(p.trs)) return { screenshots: p.shots, trailers: p.trs }; }
+          } catch (e) { /* sem cache, tenta a coleta sem chave */ }
+          return lxMediaKeyless(item, lang).then(function (fb) {
+            var out = { screenshots: fb.shots, trailers: fb.trs };
+            try { kvPut(ck, JSON.stringify(out)); } catch (e) { /* sem cache, o detalhe segue */ }
+            return out;
+          }).catch(function () { return base; });
+        });
+      };
+      lxWrappedGetTitleMedia.__lxKeyless = true;
+      ACTIONS.getTitleMedia = lxWrappedGetTitleMedia;
+    }
+  } catch (e) { /* sem o fallback, a mídia segue como antes */ }
+
   /* ---- Cartão só do APK nos Ajustes (chave do Gemini) ----
      O Drive não tem cartão aqui (e está desativado temporariamente,
      ver LX_DRIVE_DISABLED): o ID de cliente OAuth já vem embutido
@@ -826,13 +1101,35 @@
         geminiTitle: "Identificação por foto e vídeo (APK)",
         geminiText: "A identificação de uma cena por foto ou vídeo usa a sua chave gratuita do Google Gemini (Google AI Studio), direto do aparelho — igual à chave do TMDB. Sem ela, a câmera tira a foto, mas não identifica o título.",
         geminiPh: "Chave do Google Gemini",
-        save: "Salvar", saved: "Salvo."
+        save: "Salvar", saved: "Salvo.",
+        folderTitle: "Local do backup offline (APK)",
+        folderText: "O backup offline salva em Documentos/Lumiere Backup. Escolha outro lugar se quiser deixar mais organizado — o próximo backup já usa a pasta escolhida.",
+        folderCurrent: "Local atual: ",
+        folderDocs: "Documentos (padrão)",
+        folderDownload: "Download",
+        folderInternal: "Armazenamento interno",
+        folderCustomPh: "Nome de uma pasta em Documentos",
+        folderCustomSave: "Usar esta pasta",
+        folderReset: "Voltar ao padrão",
+        folderSaved: "Local do backup alterado.",
+        folderBadName: "Escolha um nome simples, sem / ou caracteres especiais."
       },
       en: {
         geminiTitle: "Photo & video identification (APK)",
         geminiText: "Identifying a scene from a photo or video uses your free Google Gemini key (Google AI Studio), straight from the device — like the TMDB key. Without it, the camera takes the photo but cannot identify the title.",
         geminiPh: "Google Gemini key",
-        save: "Save", saved: "Saved."
+        save: "Save", saved: "Saved.",
+        folderTitle: "Offline backup location (APK)",
+        folderText: "Offline backup saves to Documents/Lumiere Backup. Pick another place if you want it more organized — the next backup already uses the chosen folder.",
+        folderCurrent: "Current location: ",
+        folderDocs: "Documents (default)",
+        folderDownload: "Downloads",
+        folderInternal: "Internal storage",
+        folderCustomPh: "Name of a folder in Documents",
+        folderCustomSave: "Use this folder",
+        folderReset: "Back to default",
+        folderSaved: "Backup location changed.",
+        folderBadName: "Pick a simple name, without / or special characters."
       }
     };
     function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
@@ -870,11 +1167,77 @@
       });
       return sec;
     }
+    function lxApkFolderCard() {
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = T.folderTitle;
+      sec.appendChild(h);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = T.folderText;
+      sec.appendChild(p);
+      var cur = document.createElement("p");
+      cur.className = "lx-offline-folder-current mb-2 text-sm leading-relaxed text-[var(--text)]";
+      cur.textContent = T.folderCurrent + lxOfflineFolderLabel();
+      sec.appendChild(cur);
+      var msg = document.createElement("p");
+      msg.className = "mt-2 text-xs leading-relaxed text-[var(--dim)]";
+      sec.appendChild(msg);
+      function pick(folder, label) {
+        lxApkSet("offlineBackupFolder", folder);
+        cur.textContent = T.folderCurrent + label;
+        msg.textContent = T.folderSaved;
+      }
+      var presets = [
+        { label: T.folderDocs, folder: { directory: "DOCUMENTS", parent: "" } },
+        { label: T.folderDownload, folder: { directory: "EXTERNAL_STORAGE", parent: "Download" } },
+        { label: T.folderInternal, folder: { directory: "EXTERNAL_STORAGE", parent: "" } }
+      ];
+      var row = document.createElement("div");
+      row.className = "mb-2 flex flex-wrap gap-2";
+      presets.forEach(function (pr) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold text-[var(--text)]";
+        b.textContent = pr.label;
+        b.addEventListener("click", function () { pick(pr.folder, lxOfflineFolderLabel(pr.folder)); });
+        row.appendChild(b);
+      });
+      sec.appendChild(row);
+      var row2 = document.createElement("div");
+      row2.className = "flex gap-2";
+      var inp = document.createElement("input");
+      inp.type = "text";
+      inp.placeholder = T.folderCustomPh;
+      inp.className = "min-w-0 flex-1 rounded-full bg-[var(--surface)] px-3.5 py-2 text-sm text-[var(--text)] outline-none";
+      row2.appendChild(inp);
+      var saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "rounded-full bg-[var(--gold)] px-4 py-2 text-sm font-bold text-[#171205]";
+      saveBtn.textContent = T.folderCustomSave;
+      saveBtn.addEventListener("click", function () {
+        var name = (inp.value || "").trim().replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").slice(0, 40);
+        if (!name || name === "." || name === "..") { msg.textContent = T.folderBadName; return; }
+        pick({ directory: "DOCUMENTS", parent: name }, lxOfflineFolderLabel({ directory: "DOCUMENTS", parent: name }));
+      });
+      row2.appendChild(saveBtn);
+      sec.appendChild(row2);
+      var resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "mt-2 rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold text-[var(--text)]";
+      resetBtn.textContent = T.folderReset;
+      resetBtn.addEventListener("click", function () { pick({ directory: "DOCUMENTS", parent: "" }, lxOfflineFolderLabel({ directory: "DOCUMENTS", parent: "" })); });
+      sec.appendChild(resetBtn);
+      return sec;
+    }
     function lxApkBuildCards() {
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
       wrap.className = "lx-apk-cards";
       wrap.appendChild(lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); }));
+      wrap.appendChild(lxApkFolderCard());
       return wrap;
     }
     function lxApkScanSettings() {

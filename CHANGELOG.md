@@ -46,7 +46,17 @@ arquivo `.apk` anexado. Não é Play Store.
   "Lumiere Backup", no horário escolhido.
 
 ### Alterações
-- A base do APK passou a ser o dist da Lumière original (1:1): as
+- O local do backup offline agora pode ser trocado em Ajustes, no
+  cartão "Local do backup offline (APK)": o padrão continua
+  Documentos/Lumiere Backup (catalogo.txt, backup-completo.json,
+  info.txt), mas dá para escolher Download/Lumiere Backup,
+  Armazenamento interno/Lumiere Backup ou uma pasta com o nome que o
+  Daniel quiser dentro de Documentos — o próximo backup já usa a
+  pasta escolhida, e o aviso de backup concluído e a linha do último
+  backup mostram o local escolhido. Limite: o plugin Filesystem do
+  Capacitor não tem seletor de pasta do sistema (o do WebView aborta
+  sozinho), então não dá para apontar uma pasta qualquer do app
+  Arquivos — só estes lugares que o plugin alcança de verdade.
   sugestões fora da lista são as da original — prévia clicável,
   diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
   que foi removida.
