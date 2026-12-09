@@ -1008,7 +1008,8 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("sombreado cobre toda a descrição na frente do cartaz",
     global.__lxDetailShadow && global.__lxDetailShadow.applied() === true
     && global.document.head.children.some((el) => String(el.textContent || "").indexOf(".detail-art-text,.detail-art-text *") >= 0
-      && String(el.textContent || "").indexOf("0 0 110px") >= 0
+      && String(el.textContent || "").indexOf("0 0 130px") >= 0
+      && String(el.textContent || "").indexOf("radial-gradient") >= 0
       && String(el.textContent || "").indexOf("Notas dos sites") >= 0), null);
   // Nomes: a fonte devolve entidades HTML ("Shin&apos;ichiro") e o app
   // mostrava a entidade crua — o Watanabe do Cowboy Bebop.
@@ -1024,7 +1025,33 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     && JSON.stringify(global.__lxKind.candidates("series")) === JSON.stringify(["series"])
     && JSON.stringify(global.__lxKind.candidates("anime")) === JSON.stringify(["anime", "series"])
     && JSON.stringify(global.__lxKind.candidates("anime-movie")) === JSON.stringify(["film", "anime"]), null);
-  // Não detectados: merge puro (o que some, o que fica, o que não volta).
+  // Tipo da obra: só as abas ativadas entram nas opções (2ª rodada).
+  // Com Animes desativado, um anime episódico só pode ir para Séries.
+  await callAction("updateSettings", { interests: ["film", "series"] });
+  check("tipo: só abas ativadas aparecem nas opções",
+    JSON.stringify(global.__lxKind.activeKinds()) === JSON.stringify(["film", "series"])
+    && JSON.stringify(global.__lxKind.filterKinds(["anime", "series"])) === JSON.stringify(["series"])
+    && JSON.stringify(global.__lxKind.filterKinds(["film", "anime"])) === JSON.stringify(["film"]), null);
+  await callAction("updateSettings", { interests: ["film", "series", "anime"] });
+  check("tipo: com tudo ativado, o filtro não tira nada",
+    JSON.stringify(global.__lxKind.filterKinds(["anime", "series"])) === JSON.stringify(["anime", "series"]), null);
+  // Busca: a supressão continua ligando/desligando (o detalhe em si
+  // é testado mais abaixo, com o Voltar falso).
+  // Importação: a varredura é agendada (debounce), não a cada mutação.
+  check("importação: scan com debounce existe",
+    typeof global.__lxImport.scanSoon === "function" && typeof global.__lxImport.watchdog === "function", null);
+  // Coleções: trocar de exibição tem trava (clique duplo rápido não
+  // troca no meio da troca) e volta para Lista.
+  global.__lxColl.switchLayout("carrossel");
+  check("coleções: trocar para Carrossel funciona",
+    global.__lxColl.view().layout === "carrossel", global.__lxColl.view());
+  global.__lxColl.switchLayout("pasta");
+  check("coleções: clique rápido em seguida é ignorado pela trava",
+    global.__lxColl.view().layout === "carrossel", global.__lxColl.view());
+  await new Promise((r) => setTimeout(r, 400));
+  global.__lxColl.switchLayout("lista");
+  check("coleções: depois da trava, volta para Lista",
+    global.__lxColl.view().layout === "lista", global.__lxColl.view());
   const ndMerge = global.__lxImport.merge;
   const m1 = ndMerge({ items: [], dismissed: [] }, ["filmografia Tarantino", "Saga Alien"]);
   check("não detectados: merge soma as linhas novas",
@@ -1039,9 +1066,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxConcepts.fold("Quentin Tarantino") === "quentin tarantino"
     && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
     && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
-  // Notificações: 3,75 s (não 6 s) e só encurta o aviso descartável.
-  check("notificação dura 3,75 s",
-    global.__lxToast && global.__lxToast.durationMs === 3750, null);
+  // Notificações: 2 s (não 6 s, nem 3,75 s) e só encurta o aviso descartável.
+  check("notificação dura 2 s",
+    global.__lxToast && global.__lxToast.durationMs === 2000 && global.__lxToast.outMs === 450, null);
   const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
     textContent: text,
     querySelectorAll: (sel) => {
@@ -1076,6 +1103,10 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("busca: fechar o detalhe do catálogo clica o Voltar",
     global.__lxSearch.closeDetail() === true && catDetailBtn.clicked === true, { clicked: catDetailBtn.clicked });
   global.document.querySelectorAll = docQSA2;
+  global.document.querySelectorAll = (sel) => (sel === 'button[aria-label="Voltar"]' ? [catDetailBtn] : []);
+  check("busca: detalhe do catálogo presente é detectável",
+    global.__lxSearch.detailPresent() === true, null);
+  global.document.querySelectorAll = docQSA2;
   // Coleções: filtro com os 5 tipos marcados por padrão e Lista como padrão.
   check("coleções: 5 tipos visíveis por padrão",
     (() => { const v = global.__lxColl.types().visible;
@@ -1093,6 +1124,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     if (id === "tt0409591") return Object.assign({}, base, { Title: "Naruto", Year: "2002–2007", Runtime: "23 min", Genre: "Animation, Action, Adventure", Director: "Hayato Date", Writer: "Masashi Kishimoto", Actors: "Junko Takeuchi", Plot: "Test.", Language: "Japanese", Country: "Japan", Awards: "N/A", Poster: "N/A", imdbID: id, Type: "series" });
     if (id === "tt0111161") return Object.assign({}, base, { Title: "Um Sonho de Liberdade", Year: "1994", Runtime: "142 min", Genre: "Drama", Director: "Frank Darabont", Writer: "Stephen King, Frank Darabont", Actors: "Tim Robbins, Morgan Freeman", Plot: "Test.", Language: "English", Country: "United States", Awards: "Nominated for 7 Oscars.", Poster: "N/A", imdbID: id, Type: "movie" });
     if (id === "tt9999999") return Object.assign({}, base, { Title: "Filme Teste", Year: "2020", Runtime: "100 min", Genre: "Drama", Director: "Agnès Varda", Writer: "Jean-Luc Godard &amp; François Truffaut", Actors: "Ator Teste", Plot: "Test.", Language: "French", Country: "France", Awards: "N/A", Poster: "N/A", imdbID: id, Type: "movie" });
+    if (id === "tt0120737") return Object.assign({}, base, { Title: "O Senhor dos Anéis: A Sociedade do Anel", Year: "2001", Runtime: "178 min", Genre: "Adventure, Drama, Fantasy", Director: "Peter Jackson", Writer: "J.R.R. Tolkien", Actors: "Elijah Wood", Plot: "Test.", Language: "English", Country: "New Zealand", Awards: "Won 4 Oscars.", Poster: "N/A", imdbID: id, Type: "movie" });
+    if (id === "tt0167261") return Object.assign({}, base, { Title: "O Senhor dos Anéis: As Duas Torres", Year: "2002", Runtime: "179 min", Genre: "Adventure, Drama, Fantasy", Director: "Peter Jackson", Writer: "J.R.R. Tolkien", Actors: "Elijah Wood", Plot: "Test.", Language: "English", Country: "New Zealand", Awards: "Won 2 Oscars.", Poster: "N/A", imdbID: id, Type: "movie" });
+    if (id === "tt0167260") return Object.assign({}, base, { Title: "O Senhor dos Anéis: O Retorno do Rei", Year: "2003", Runtime: "201 min", Genre: "Adventure, Drama, Fantasy", Director: "Peter Jackson", Writer: "J.R.R. Tolkien", Actors: "Elijah Wood", Plot: "Test.", Language: "English", Country: "New Zealand", Awards: "Won 11 Oscars.", Poster: "N/A", imdbID: id, Type: "movie" });
     return null;
   };
   // Verificação do tipo direto na fonte.
@@ -1153,6 +1187,16 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.__lxColl.compute();
   check("coleções: sugestão Por década aparece com 3 títulos",
     global.__lxColl.suggestions().some((s) => s.type === "decada" && s.name === "Década de 1990"), global.__lxColl.suggestions());
+  // Sagas: 3 filmes do Senhor dos Anéis viram "Trilogia O Senhor dos
+  // Anéis" — antes só apareciam década/atores/diretores.
+  await callAction("addFromSearch", { kind: "film", imdbId: "tt0120737", displayTitle: null });
+  await callAction("addFromSearch", { kind: "film", imdbId: "tt0167261", displayTitle: null });
+  await callAction("addFromSearch", { kind: "film", imdbId: "tt0167260", displayTitle: null });
+  global.__lxColl.compute();
+  check("coleções: trilogia Senhor dos Anéis é sugerida como saga",
+    global.__lxColl.suggestions().some((s) => s.type === "saga" && s.name === "Trilogia O Senhor dos Anéis" && s.itemIds.length === 3), global.__lxColl.suggestions());
+  check("coleções: sugestão local de saga existe",
+    global.__lxColl.localSuggestions().some((s) => s.type === "saga" && s.name === "Trilogia O Senhor dos Anéis"), global.__lxColl.localSuggestions());
   omdbMock = savedOmdbMock;
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */

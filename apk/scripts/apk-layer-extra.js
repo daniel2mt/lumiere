@@ -455,8 +455,9 @@
     try {
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
-      st.textContent = ".detail-art-text,.detail-art-text *{text-shadow:0 2px 4px rgba(0,0,0,.88),0 4px 12px rgba(0,0,0,.78),0 8px 30px rgba(0,0,0,.72),0 0 60px rgba(0,0,0,.66),0 0 110px rgba(0,0,0,.5)}"
-        + "[aria-label=\"Notas dos sites\"] span{text-shadow:0 2px 4px rgba(0,0,0,.88),0 4px 12px rgba(0,0,0,.78),0 8px 30px rgba(0,0,0,.72),0 0 60px rgba(0,0,0,.66)}";
+      st.textContent = ".detail-art-text,.detail-art-text *{text-shadow:0 2px 3px rgba(0,0,0,.97),0 3px 8px rgba(0,0,0,.95),0 6px 18px rgba(0,0,0,.92),0 10px 40px rgba(0,0,0,.88),0 0 70px rgba(0,0,0,.82),0 0 130px rgba(0,0,0,.68)}"
+        + ".detail-art-text{background:radial-gradient(120% 100% at 50% 40%,rgba(0,0,0,.78) 0%,rgba(0,0,0,.58) 55%,rgba(0,0,0,.2) 85%,rgba(0,0,0,0) 100%)}"
+        + "[aria-label=\"Notas dos sites\"] span{text-shadow:0 2px 3px rgba(0,0,0,.97),0 3px 8px rgba(0,0,0,.95),0 6px 18px rgba(0,0,0,.92),0 10px 40px rgba(0,0,0,.88),0 0 70px rgba(0,0,0,.82)}";
       document.head.appendChild(st);
       LX_DETAIL_SHADOW_DONE = true;
     } catch (e) { /* sem o CSS, o sombreado da original segue */ }
@@ -2652,6 +2653,24 @@
     if (verified === "anime-movie") return ["film", "anime"];
     return null;
   }
+  /* Só as abas ativadas como padrão (settings.interests) entram nas
+     opções de onde adicionar (2026-12-09, 2ª rodada): se Animes não
+     está ativado, não aparece "Anime" para confundir — um anime
+     episódico cai em Série, que é o lugar episódico ativado. Sem
+     interesses guardados (onboarding não concluído), vale tudo. */
+  function lxActiveInterests() {
+    try {
+      var d = loadDb();
+      var it = d && d.settings && d.settings.interests;
+      return Array.isArray(it) && it.length ? it.slice() : null;
+    } catch (e) { return null; }
+  }
+  function lxFilterKinds(cands) {
+    var act = lxActiveInterests();
+    if (!act) return cands;
+    var f = (cands || []).filter(function (k) { return act.indexOf(k) >= 0; });
+    return f.length ? f : null;
+  }
   function lxShowKindChooser(args, verified, candidates) {
     return new Promise(function (resolve) {
       try {
@@ -2726,7 +2745,8 @@
         if (decided && decided.length) return insertAll(decided);
         return lxVerifyKind(args).then(function (verified) {
           if (!verified) return lxOrigAddFromSearch(args).then(function (res) { return lxCleanAddedResult(res); });
-          var candidates = lxKindCandidates(verified) || [];
+          var candidates = lxFilterKinds(lxKindCandidates(verified)) || [];
+          if (!candidates.length) return lxOrigAddFromSearch(args).then(function (res) { return lxCleanAddedResult(res); });
           var requested = args.kind;
           var onlyTrue = candidates.length === 1 && candidates[0] === requested;
           if (onlyTrue) return lxOrigAddFromSearch(args).then(function (res) { return lxCleanAddedResult(res); });
@@ -2746,6 +2766,7 @@
     }
   } catch (e) { /* sem o envoltório, a adição segue como a original */ }
   window.__lxKind = { verify: lxVerifyKind, candidates: lxKindCandidates, decisions: lxKindDecisions,
+    activeKinds: lxActiveInterests, filterKinds: lxFilterKinds,
     doubts: lxKindDoubts, setBulk: function (b) { LX_BULK_ACTIVE = !!b; }, isBulk: function () { return LX_BULK_ACTIVE; },
     label: function (k) { return LX_KIND_LABEL[k] || k; }, chooser: lxShowKindChooser, origAdd: function () { return lxOrigAddFromSearch; },
     remember: function (args, kinds) { var k = lxKindKey(args); if (k) lxKindRemember(k, kinds); } };
@@ -3053,10 +3074,12 @@
     var bal = lxEl("div", "lx-balloon");
     bal.appendChild(lxEl("h4", null, "Estes títulos são série, filme ou anime? Marque o tipo certo"));
     doubts.forEach(function (d) {
+      var doubtKinds = lxFilterKinds(d.candidates || ["film", "series", "anime"]);
+      if (!doubtKinds) return; /* nenhum lugar ativado serve para esta obra: ela fica na dúvida, sem entrar na categoria errada */
       var row = lxEl("div", "lx-balloon-row");
       row.appendChild(lxEl("span", null, d.displayTitle || d.key));
       var btns = lxEl("div", "lx-kind-btns");
-      ["film", "series", "anime"].forEach(function (k) {
+      doubtKinds.forEach(function (k) {
         var b = lxEl("button", null, LX_KIND_LABEL[k]);
         b.type = "button";
         if ((d.addedKinds || []).indexOf(k) >= 0) { b.disabled = true; b.textContent = "✓ " + LX_KIND_LABEL[k]; }
@@ -3297,7 +3320,23 @@
       }
     } catch (e) {}
   }
+  function lxImportScanSoon() {
+    /* Debounce: a detecção mexe no DOM o tempo todo (barra de
+       progresso, linhas aparecendo) — varrer a tela inteira a cada
+       mutação saturava a thread e travava o app (run 43). */
+    if (LX_IMPORT_SCAN_PENDING) return;
+    LX_IMPORT_SCAN_PENDING = true;
+    setTimeout(function () { LX_IMPORT_SCAN_PENDING = false; lxImportScan(); }, 400);
+  }
+  var LX_IMPORT_LAST_SCAN = 0;
+  var LX_IMPORT_SCANNING = false;
+  var LX_IMPORT_SCAN_PENDING = false;
+  var LX_IMPORT_PROGRESS = { text: "", at: 0, warned: false };
   function lxImportScan() {
+    if (LX_IMPORT_SCANNING) return;
+    if (Date.now() - LX_IMPORT_LAST_SCAN < 500) return;
+    LX_IMPORT_SCANNING = true;
+    LX_IMPORT_LAST_SCAN = Date.now();
     try {
       lxImportCss();
       var ta = document.querySelector ? document.querySelector("textarea[aria-label=\"Lista de títulos, um por linha\"]") : null;
@@ -3330,18 +3369,50 @@
       lxKindDoubtRender(anchor);
       lxPersonAmbRender(anchor);
       lxSagaCollRender();
+      lxImportWatchdog();
     } catch (e) { /* a tela de importar segue sem os balões */ }
+    LX_IMPORT_SCANNING = false;
   }
-  window.__lxImport = { scan: lxImportScan, merge: lxNdMerge, ndState: lxNdState,
+  function lxImportWatchdog() {
+    /* Se a detecção ficar parada no mesmo ponto por 45 s, oferece
+       recarregar o app: o catálogo está no aparelho, e a detecção
+       volta como "pausada — toque para continuar" (estado da
+       original), sem perder o que já foi detectado. */
+    try {
+      var bar = null;
+      if (document.querySelectorAll) {
+        var bars = document.querySelectorAll('[role="progressbar"]');
+        if (bars && bars.length) bar = bars[0];
+      }
+      var ta = document.querySelector ? document.querySelector("textarea[aria-label=\"Lista de títulos, um por linha\"]") : null;
+      if (!ta || !bar) { LX_IMPORT_PROGRESS = { text: "", at: 0, warned: false }; return; }
+      var txt = String(bar.textContent || "") + "|" + String(bar.getAttribute ? (bar.getAttribute("aria-valuenow") || "") : "");
+      if (txt !== LX_IMPORT_PROGRESS.text) { LX_IMPORT_PROGRESS = { text: txt, at: Date.now(), warned: false }; return; }
+      if (LX_IMPORT_PROGRESS.warned || Date.now() - LX_IMPORT_PROGRESS.at < 45000) return;
+      LX_IMPORT_PROGRESS.warned = true;
+      var old = document.querySelector ? document.querySelector(".lx-stuck-balloon") : null;
+      if (old) return;
+      var bal = lxEl("div", "lx-balloon lx-stuck-balloon");
+      bal.appendChild(lxEl("h4", null, "A detecção parece travada neste ponto há um tempo"));
+      bal.appendChild(lxEl("p", null, "O catálogo está salvo no aparelho. Recarregando, a detecção volta como pausada e dá para continuar de onde parou."));
+      var rb = lxEl("button", "lx-gold-btn", "Recarregar o app");
+      rb.type = "button";
+      rb.addEventListener("click", function () { try { window.location.reload(); } catch (e) {} });
+      bal.appendChild(rb);
+      var anchor = lxFindAfterListAnchor();
+      if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(bal, anchor.nextSibling);
+    } catch (e) {}
+  }
+  window.__lxImport = { scan: lxImportScan, scanSoon: lxImportScanSoon, watchdog: lxImportWatchdog, merge: lxNdMerge, ndState: lxNdState,
     doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; },
     reviewGroups: lxReviewGroups, refresh: lxRefreshApp };
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxImportObs = new MutationObserver(function () { lxImportScan(); });
+      var lxImportObs = new MutationObserver(function () { lxImportScanSoon(); });
       lxImportObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
-  try { setInterval(function () { lxImportScan(); }, 1000); } catch (e) {}
+  try { setInterval(function () { lxImportScanSoon(); }, 1000); } catch (e) {}
   try { lxImportScan(); } catch (e) {}
 
   /* ---- Busca: título/capa abrem a prévia, Adicionar só adiciona (2026-12-09)
@@ -3359,6 +3430,20 @@
      window.__lxSearch {arm, isArmed, closeDetail}. */
   var LX_SUPPRESS_DETAIL_UNTIL = 0;
   var LX_SUPPRESS_CLOSED = false;
+  var LX_SEARCH_QUERY = "";
+  var LX_SEARCH_LAST_TRY = 0;
+  var LX_SEARCH_RESTORED = false;
+  function lxSearchInputEl() {
+    try {
+      if (!document.querySelectorAll) return null;
+      var ins = document.querySelectorAll("input");
+      for (var i = 0; i < ins.length; i++) {
+        var ph = String((ins[i].getAttribute && ins[i].getAttribute("placeholder")) || "");
+        if (ph.indexOf("Buscar") >= 0) return ins[i];
+      }
+    } catch (e) {}
+    return null;
+  }
   function lxSearchIsCatalogDetail(btn) {
     try {
       var el = btn, guard = 0, txt = "";
@@ -3366,22 +3451,75 @@
     } catch (e) {}
     return false;
   }
+  function lxSearchDetailPresent() {
+    try {
+      if (!document.querySelectorAll) return false;
+      var btns = document.querySelectorAll('button[aria-label="Voltar"]');
+      for (var i = 0; i < btns.length; i++) if (lxSearchIsCatalogDetail(btns[i])) return true;
+    } catch (e) {}
+    return false;
+  }
   function lxCloseCatalogDetail() {
     try {
       if (!document.querySelectorAll) return false;
       var btns = document.querySelectorAll('button[aria-label="Voltar"]');
+      var best = null, bestScore = -1;
       for (var i = 0; i < btns.length; i++) {
-        if (lxSearchIsCatalogDetail(btns[i])) {
-          btns[i].click();
-          return true;
+        if (!lxSearchIsCatalogDetail(btns[i])) continue;
+        /* O Voltar certo é o da telinha do item: o ancestral dele tem
+           "Adicionar a uma coleção". O Voltar da tela de busca (que
+           voltaria para o menu) não tem esse ancestral — clicar nele
+           era o que fechava a busca (run 43). Em dúvida, pega o
+           ÚLTIMO Voltar de detalhe (o mais acima na tela). */
+        var el = btns[i], guard = 0, score = 0;
+        while (el && guard < 8) {
+          guard++;
+          var t = String(el.textContent || "");
+          if (t.indexOf("Adicionar a uma coleção") >= 0) { score = 2; break; }
+          if (t.indexOf("Assistir em breve") >= 0) score = 1;
+          el = el.parentElement;
         }
+        if (score >= bestScore) { best = btns[i]; bestScore = score; }
       }
+      if (best) { best.click(); return true; }
     } catch (e) {}
     return false;
   }
+  function lxSearchRestore() {
+    /* Depois de fechar a telinha, a busca tem que continuar lá: se a
+       tela de busca sumiu junto, reabre a busca e devolve a pesquisa. */
+    try {
+      if (LX_SEARCH_RESTORED || !LX_SEARCH_QUERY) return;
+      if (lxSearchInputEl()) { LX_SEARCH_RESTORED = true; return; }
+      var btns = document.querySelectorAll ? document.querySelectorAll("button") : [];
+      for (var i = 0; i < btns.length; i++) {
+        var t = String(btns[i].textContent || "").trim();
+        if (t === "Buscar" || t.indexOf("Buscar no catálogo") === 0) { btns[i].click(); break; }
+      }
+      LX_SEARCH_RESTORED = true;
+      setTimeout(function () {
+        try {
+          var inp = lxSearchInputEl();
+          if (inp) {
+            var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement && window.HTMLInputElement.prototype, "value");
+            if (setter && setter.set) setter.set.call(inp, LX_SEARCH_QUERY);
+            else inp.value = LX_SEARCH_QUERY;
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        } catch (e) {}
+      }, 600);
+    } catch (e) {}
+  }
   function lxSearchSuppressCheck() {
     if (Date.now() > LX_SUPPRESS_DETAIL_UNTIL || LX_SUPPRESS_CLOSED) return;
-    if (lxCloseCatalogDetail()) LX_SUPPRESS_CLOSED = true;
+    /* Não para na primeira tentativa: a telinha pode abrir depois do
+       clique (a adição é assíncrona) e o primeiro Voltar pode ser o
+       errado. Tenta de novo a cada passada enquanto houver detalhe;
+       só marca como fechado quando o detalhe sumiu de verdade. */
+    if (!lxSearchDetailPresent()) { LX_SUPPRESS_CLOSED = true; lxSearchRestore(); return; }
+    if (Date.now() - LX_SEARCH_LAST_TRY < 300) return;
+    LX_SEARCH_LAST_TRY = Date.now();
+    lxCloseCatalogDetail();
   }
   try {
     if (typeof document !== "undefined" && document.addEventListener) {
@@ -3393,8 +3531,10 @@
           if (!row) return;
           var addBtn = t.closest('button[aria-label^="Adicionar "]');
           if (addBtn) {
-            LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 20000;
+            try { var inp = lxSearchInputEl(); LX_SEARCH_QUERY = inp ? String(inp.value || "") : ""; } catch (e) { LX_SEARCH_QUERY = ""; }
+            LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000;
             LX_SUPPRESS_CLOSED = false;
+            LX_SEARCH_RESTORED = false;
             return;
           }
           if (t.closest('button[aria-label^="Ver detalhes"]')) return;
@@ -3412,9 +3552,9 @@
     }
   } catch (e) {}
   try { setInterval(function () { lxSearchSuppressCheck(); }, 400); } catch (e) {}
-  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 20000; LX_SUPPRESS_CLOSED = false; },
+  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SEARCH_RESTORED = false; },
     isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
-    closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail };
+    closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent };
 
   /* ---- Notificações de cima: 3,5–4 s com transição de ir e vir (2026-12-09)
      Daniel: em vez de 6 segundos, 3,5 a 4 no máximo, com uma transiçãozinha
@@ -3427,8 +3567,8 @@
      o clique chegar ao app. Avisos de trabalho em andamento (barra de
      progresso) e o do backup pronto não encurtam: eles esperam o trabalho
      ou o toque do Daniel. Diagnóstico: window.__lxToast {durationMs, ...}. */
-  var LX_TOAST_MS = 3750;
-  var LX_TOAST_OUT_MS = 280;
+  var LX_TOAST_MS = 2000;
+  var LX_TOAST_OUT_MS = 450;
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
   var LX_TOAST_TIMER = null;
@@ -3438,9 +3578,9 @@
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
       st.id = "lx-toast-css";
-      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:translateY(0)}}"
-        + ".lx-toast-anim{animation:lxToastIn .3s ease-out both}"
-        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) !important;transition:opacity .28s ease,transform .28s ease !important;pointer-events:none !important}";
+      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}"
+        + ".lx-toast-anim{animation:lxToastIn .55s cubic-bezier(.22,1,.36,1) both}"
+        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .45s cubic-bezier(.22,1,.36,1),transform .45s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -3656,7 +3796,11 @@
         + ".lx-layout-carrossel .lx-coll-card{position:relative;min-height:170px}"
         + ".lx-layout-carrossel .lx-coll-card .lx-coll-head{position:relative;z-index:1}"
         + ".lx-layout-carrossel .lx-coll-card .collection-name{color:#F5F1E8 !important;text-shadow:0 2px 10px rgba(0,0,0,.8)}"
-        + ".lx-restore-btn{position:fixed;right:16px;bottom:88px;z-index:60;width:46px;height:46px;border-radius:999px;background:var(--surface);border:1px solid #D4A94E;color:#D4A94E;font-size:20px;line-height:1;box-shadow:0 8px 24px rgba(0,0,0,.45)}"
+        + ".lx-restore-btn{border-radius:999px;background:var(--surface);border:1px solid #D4A94E;color:#D4A94E;font-size:12.5px;font-weight:600;padding:7px 12px;white-space:nowrap}"
+        + ".lx-coll-menu-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:8px 14px;font-size:13px;font-weight:600;white-space:nowrap}"
+        + ".lx-coll-menu-btn[aria-expanded=true]{background:#D4A94E;color:#171205;font-weight:700}"
+        + ".lx-coll-menu{border:1px solid var(--border);background:var(--surface);border-radius:16px;padding:10px;margin:2px 0 10px}"
+        + ".lx-coll-menu .lx-coll-ctrl{margin:0}"
         + "@media (prefers-reduced-motion:reduce){.lx-coll-open,.lx-coll-layout-anim{animation:none}}";
       document.head.appendChild(st);
       LX_COLL_CSS_DONE = true;
@@ -3739,11 +3883,66 @@
     }
     return cells;
   }
+  /* Sagas conhecidas por palavra-chave do título (2026-12-09, 2ª
+     rodada): o catálogo sozinho não diz que 3 filmes são uma saga —
+     sem este mapa, "O Senhor dos Anéis" só virava década/atores. A
+     chave é o título dobrado (sem acento); o nome é o oficial da
+     saga, e trilogy:true marca as trilogias conhecidas. */
+  var LX_KNOWN_SAGAS = [
+    { keys: ["senhor dos aneis", "lord of the rings"], name: "O Senhor dos Anéis", trilogy: true },
+    { keys: ["harry potter"], name: "Harry Potter", trilogy: false },
+    { keys: ["star wars", "guerra nas estrelas"], name: "Star Wars", trilogy: false },
+    { keys: ["alien"], name: "Alien", trilogy: false },
+    { keys: ["predador", "predator"], name: "Predador", trilogy: false },
+    { keys: ["poderoso chefao", "godfather"], name: "O Poderoso Chefão", trilogy: true },
+    { keys: ["matrix"], name: "Matrix", trilogy: true },
+    { keys: ["vingadores", "avengers"], name: "Vingadores", trilogy: false },
+    { keys: ["homem aranha", "spider man"], name: "Homem-Aranha", trilogy: false },
+    { keys: ["batman"], name: "Batman", trilogy: false },
+    { keys: ["james bond", "007"], name: "James Bond", trilogy: false },
+    { keys: ["velozes e furiosos", "fast and furious"], name: "Velozes e Furiosos", trilogy: false },
+    { keys: ["missao impossivel", "mission impossible"], name: "Missão: Impossível", trilogy: false },
+    { keys: ["jurassic"], name: "Jurassic Park", trilogy: false },
+    { keys: ["piratas do caribe", "pirates of the caribbean"], name: "Piratas do Caribe", trilogy: false },
+    { keys: ["indiana jones"], name: "Indiana Jones", trilogy: false },
+    { keys: ["rocky"], name: "Rocky", trilogy: false },
+    { keys: ["rambo"], name: "Rambo", trilogy: false },
+    { keys: ["exterminador", "terminator"], name: "O Exterminador do Futuro", trilogy: false },
+    { keys: ["de volta para o futuro", "back to the future"], name: "De Volta para o Futuro", trilogy: true },
+    { keys: ["toy story"], name: "Toy Story", trilogy: false },
+    { keys: ["shrek"], name: "Shrek", trilogy: false },
+    { keys: ["mad max"], name: "Mad Max", trilogy: false },
+    { keys: ["planeta dos macacos", "planet of the apes"], name: "Planeta dos Macacos", trilogy: false },
+    { keys: ["duro de matar", "die hard"], name: "Duro de Matar", trilogy: false }
+  ];
   function lxCollSuggestionsLocal() {
     var out = [];
     try {
       var d = loadDb();
       var items = d.items || [];
+      /* Sagas/trilogias conhecidas a partir dos títulos do catálogo:
+         2 ou mais filmes da mesma saga viram sugestão — "Trilogia O
+         Senhor dos Anéis" com 3 filmes, "Saga Alien" com mais. */
+      LX_KNOWN_SAGAS.forEach(function (sg) {
+        var ids = [];
+        items.forEach(function (it) {
+          var hay = lxFold(it.title) + " " + lxFold(it.originalTitle || "");
+          if (sg.keys.some(function (k) { return hay.indexOf(k) >= 0; }) && ids.indexOf(it.id) < 0) ids.push(it.id);
+        });
+        /* O mesmo filme duas vezes no catálogo não infla a saga: conta
+           uma vez por título+ano (a trilogia tem 3, não 4). */
+        var seenT = {};
+        ids = ids.filter(function (id) {
+          var it = null;
+          items.forEach(function (x) { if (x.id === id) it = x; });
+          var k = it ? lxNormTitleLoose(it.title) + "|" + (it.year || "") : String(id);
+          if (seenT[k]) return false; seenT[k] = true; return true;
+        });
+        if (ids.length >= 2) {
+          var isTri = sg.trilogy && ids.length === 3;
+          out.push({ type: "saga", name: (isTri ? "Trilogia " : "Saga ") + sg.name, sub: isTri ? "Trilogia" : "Saga", kind: "saga", itemIds: ids.slice() });
+        }
+      });
       function group(keyFn, type, nameFn, subFn) {
         var map = {}, order = [];
         items.forEach(function (it) {
@@ -3930,7 +4129,24 @@
       Object.keys(seriesGroups).forEach(function (qid) {
         var g = seriesGroups[qid];
         if (g.itemIds.length >= 2) {
-          net.push({ type: "universo", name: g.label, sub: "Universo", kind: "saga", itemIds: g.itemIds.slice(), parts: null });
+          /* Grupo de filmes da mesma série (P179) é saga, não
+             universo: "Trilogia O Senhor dos Anéis" com 3 filmes,
+             "Saga Alien" com mais. Universo fica para os grupos
+             mistos/séries. */
+          var allFilms = true;
+          try {
+            g.itemIds.forEach(function (id) {
+              var it2 = null;
+              items.forEach(function (x) { if (x.id === id) it2 = x; });
+              if (!it2 || it2.kind !== "film") allFilms = false;
+            });
+          } catch (e) { allFilms = false; }
+          if (allFilms) {
+            var isTri = g.itemIds.length === 3;
+            net.push({ type: "saga", name: (isTri ? "Trilogia " : "Saga ") + g.label, sub: isTri ? "Trilogia" : "Saga", kind: "saga", itemIds: g.itemIds.slice(), parts: g.itemIds.length });
+          } else {
+            net.push({ type: "universo", name: g.label, sub: "Universo", kind: "saga", itemIds: g.itemIds.slice(), parts: null });
+          }
         }
       });
       var adaptNames = { livros: "Adaptações de livros", quadrinhos: "Adaptações de quadrinhos", jogos: "Adaptações de jogos", remakes: "Remakes" };
@@ -3965,8 +4181,31 @@
     } catch (e) {}
     return list;
   }
+  var LX_COLL_SWITCH_AT = 0;
+  var LX_COLL_APPLIED = { layout: null, grid: null };
+  function lxCollSwitchLayout(layout) {
+    /* Trava de troca (run 43): clicar em Carrossel e logo em outro
+       trocava no meio da troca — a parte de cima sumia e a exibição
+       ficava presa na antiga. Agora um clique só vale 350 ms depois
+       do anterior, e trocar para a exibição atual não faz nada. */
+    if (Date.now() - LX_COLL_SWITCH_AT < 350) return;
+    LX_COLL_SWITCH_AT = Date.now();
+    var v = lxCollViewState(); if (v.layout === layout) return;
+    v.layout = layout; lxCollViewSave(v); lxCollScan();
+  }
+  function lxCollSwitchGrid(grid) {
+    if (Date.now() - LX_COLL_SWITCH_AT < 350) return;
+    LX_COLL_SWITCH_AT = Date.now();
+    var v = lxCollViewState(); if (v.grid === grid) return;
+    v.grid = grid; lxCollViewSave(v); lxCollScan();
+  }
   function lxCollScan() {
     try {
+      /* A aba Coleções não está na tela durante a importação — e a
+         varredura dela (sugestões de rede, grupos) competia com a
+         detecção e ajudava a travar o app (run 43). */
+      var impTa = document.querySelector ? document.querySelector("textarea[aria-label=\"Lista de títulos, um por linha\"]") : null;
+      if (impTa) return;
       lxCollCss();
       var section = document.querySelector ? document.querySelector('section[aria-label="Coleções"]') : null;
       var restoreBtn = document.querySelector ? document.querySelector(".lx-restore-btn") : null;
@@ -3974,23 +4213,56 @@
       var view = lxCollViewState();
       var types = lxCollTypesState();
       section.classList ? null : null;
-      var cls = String(section.className || "");
-      ["lx-layout-lista", "lx-layout-pasta", "lx-layout-carrossel"].forEach(function (c) { cls = cls.replace(c, ""); });
-      ["lx-grid-poster", "lx-grid-quadrado", "lx-grid-texto"].forEach(function (c) { cls = cls.replace(c, ""); });
-      section.className = (cls + " lx-layout-" + view.layout + " lx-grid-" + view.grid).replace(/\s+/g, " ").trim();
+      if (LX_COLL_APPLIED.layout !== view.layout || LX_COLL_APPLIED.grid !== view.grid) {
+        var cls = String(section.className || "");
+        ["lx-layout-lista", "lx-layout-pasta", "lx-layout-carrossel"].forEach(function (c) { cls = cls.replace(c, ""); });
+        ["lx-grid-poster", "lx-grid-quadrado", "lx-grid-texto"].forEach(function (c) { cls = cls.replace(c, ""); });
+        section.className = (cls + " lx-layout-" + view.layout + " lx-grid-" + view.grid).replace(/\s+/g, " ").trim();
+        LX_COLL_APPLIED = { layout: view.layout, grid: view.grid };
+      }
       var head = section.querySelector ? section.querySelector(".lx-coll-ctrls") : null;
       if (!head) {
+        /* Dois botõezinhos, e as opções abrem num painel ao clicar
+           (2026-12-09, 2ª rodada): a parte de cima tinha 18 botões
+           na tela e virava uma bagunça. Agora só "Exibição" e "Tipos
+           de coleção" ficam visíveis, mais o "Guardadas" do histórico. */
         head = lxEl("div", "lx-coll-ctrls");
+        var topRow = lxEl("div", "lx-coll-ctrl");
+        function lxCollMenuBtn(label, menuId) {
+          var mb = lxEl("button", "lx-coll-menu-btn", label);
+          mb.type = "button"; mb.setAttribute("aria-expanded", "false"); mb.setAttribute("data-lx-menu", menuId);
+          mb.addEventListener("click", function () {
+            var open = mb.getAttribute("aria-expanded") === "true";
+            var panels = head.querySelectorAll ? head.querySelectorAll(".lx-coll-menu") : [];
+            for (var pi = 0; pi < panels.length; pi++) panels[pi].style.display = "none";
+            var btns = head.querySelectorAll ? head.querySelectorAll(".lx-coll-menu-btn") : [];
+            for (var bi = 0; bi < btns.length; bi++) btns[bi].setAttribute("aria-expanded", "false");
+            if (!open) {
+              var panel = head.querySelector ? head.querySelector('.lx-coll-menu[data-menu="' + menuId + '"]') : null;
+              if (panel) panel.style.display = "";
+              mb.setAttribute("aria-expanded", "true");
+            }
+          });
+          return mb;
+        }
+        var viewBtn = lxCollMenuBtn("Exibição: Lista", "view");
+        viewBtn.setAttribute("data-lx-view-btn", "1");
+        topRow.appendChild(viewBtn);
+        topRow.appendChild(lxCollMenuBtn("Tipos de coleção", "types"));
+        var rbTop = lxEl("button", "lx-restore-btn", "Guardadas ↺");
+        rbTop.type = "button"; rbTop.setAttribute("aria-label", "Coleções dispensadas e apagadas");
+        rbTop.addEventListener("click", function () { lxCollRestorePanel(); });
+        topRow.appendChild(rbTop);
+        head.appendChild(topRow);
+        var viewPanel = lxEl("div", "lx-coll-menu");
+        viewPanel.setAttribute("data-menu", "view"); viewPanel.style.display = "none";
         var vrow = lxEl("div", "lx-coll-ctrl");
         vrow.appendChild(lxEl("span", "lx-coll-lbl", "Exibição"));
         [["lista", "Lista"], ["pasta", "Pasta"], ["carrossel", "Carrossel"]].forEach(function (pair) {
           var b = lxEl("button", "lx-coll-chip", pair[1]);
           b.type = "button"; b.setAttribute("aria-pressed", view.layout === pair[0] ? "true" : "false");
           b.setAttribute("data-layout", pair[0]);
-          b.addEventListener("click", function () {
-            var v = lxCollViewState(); v.layout = pair[0]; lxCollViewSave(v);
-            head.classList ? null : null; lxCollScan();
-          });
+          b.addEventListener("click", function () { lxCollSwitchLayout(pair[0]); });
           vrow.appendChild(b);
         });
         vrow.appendChild(lxEl("span", "lx-coll-lbl", "Capas"));
@@ -3998,12 +4270,13 @@
           var b2 = lxEl("button", "lx-coll-chip", pair[1]);
           b2.type = "button"; b2.setAttribute("aria-pressed", view.grid === pair[0] ? "true" : "false");
           b2.setAttribute("data-grid", pair[0]);
-          b2.addEventListener("click", function () {
-            var v = lxCollViewState(); v.grid = pair[0]; lxCollViewSave(v); lxCollScan();
-          });
+          b2.addEventListener("click", function () { lxCollSwitchGrid(pair[0]); });
           vrow.appendChild(b2);
         });
-        head.appendChild(vrow);
+        viewPanel.appendChild(vrow);
+        head.appendChild(viewPanel);
+        var typePanel = lxEl("div", "lx-coll-menu");
+        typePanel.setAttribute("data-menu", "types"); typePanel.style.display = "none";
         var trow = lxEl("div", "lx-coll-ctrl");
         trow.appendChild(lxEl("span", "lx-coll-lbl", "Tipos"));
         LX_COLL_TYPES.forEach(function (t) {
@@ -4028,7 +4301,8 @@
           lxCollTypesSave({ visible: Object.assign({}, LX_COLL_DEFAULT_VISIBLE) }); lxCollScan();
         });
         trow.appendChild(all); trow.appendChild(def);
-        head.appendChild(trow);
+        typePanel.appendChild(trow);
+        head.appendChild(typePanel);
         if (section.firstChild) section.insertBefore(head, section.firstChild);
         else section.appendChild(head);
       } else {
@@ -4042,6 +4316,8 @@
           else if (gr) ch.setAttribute("aria-pressed", view.grid === gr ? "true" : "false");
           else if (ty) ch.setAttribute("aria-pressed", types.visible[ty] ? "true" : "false");
         }
+        var vb = head.querySelector ? head.querySelector('[data-lx-view-btn="1"]') : null;
+        if (vb) vb.textContent = "Exibição: " + (view.layout === "lista" ? "Lista" : view.layout === "pasta" ? "Pasta" : "Carrossel");
       }
       var h2s = section.querySelectorAll ? section.querySelectorAll("h2") : [];
       for (var hi = 0; hi < h2s.length; hi++) {
@@ -4188,7 +4464,7 @@
       }
       var sugg = LX_COLL_SUGGESTIONS;
       LX_COLL_TYPES.forEach(function (t) {
-        if (t.id === "filmografia" || t.id === "saga") return;
+        if (t.id === "filmografia") return; /* filmografia é a lista automática da original; sagas agora têm seção própria */
         var list = sugg.filter(function (s) { return s.type === t.id; });
         var sec = section.querySelector ? section.querySelector('.lx-coll-type[data-type="' + t.id + '"]') : null;
         if (!types.visible[t.id] || !list.length) { if (sec) sec.style.display = "none"; return; }
@@ -4248,14 +4524,11 @@
         });
       });
       var rlist = lxCollRestoreList();
-      if (!restoreBtn) {
-        restoreBtn = lxEl("button", "lx-restore-btn", "↺");
-        restoreBtn.type = "button";
-        restoreBtn.setAttribute("aria-label", "Restaurar coleções dispensadas ou apagadas");
-        restoreBtn.addEventListener("click", function () { lxCollRestorePanel(); });
-        document.body.appendChild(restoreBtn);
-      }
-      restoreBtn.style.display = rlist.length ? "" : "none";
+      /* O botão "Guardadas" agora vive dentro do cabeçalho da aba
+         Coleções (não mais fixo no canto da tela, onde tampava os
+         Ajustes). Só aparece quando há algo guardado. */
+      var rb2 = head ? head.querySelector(".lx-restore-btn") : null;
+      if (rb2) rb2.style.display = rlist.length ? "" : "none";
       var collSig = "";
       try { var dbItems = loadDb().items || []; collSig = dbItems.length + ":" + dbItems.reduce(function (m, it) { return Math.max(m, it.id || 0); }, 0); } catch (e) {}
       if (collSig !== LX_COLL_SIG) { LX_COLL_SIG = collSig; lxCollBuildNetSuggestions(); }
@@ -4273,7 +4546,7 @@
       overlay.innerHTML = "<div style=\"position:fixed;inset:0;z-index:9999;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55);padding:16px\">"
         + "<div style=\"width:100%;max-width:420px;border-radius:20px;border:1px solid var(--border);background:var(--surface);padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.4)\">"
         + "<p style=\"margin:0 0 4px;font-family:var(--font-display,inherit);font-size:18px;color:var(--text)\">Coleções guardadas</p>"
-        + "<p style=\"margin:0 0 12px;font-size:13px;color:var(--dim)\">As que foram dispensadas, apagadas ou recusadas — toque em Restaurar para trazer de volta.</p>"
+        + "<p style=\"margin:0 0 12px;font-size:13px;color:var(--dim)\">As que foram dispensadas, apagadas ou recusadas — marque as que quiser e toque em Restaurar para trazer de volta, ou em Apagar para apagar de vez.</p>"
         + "<div class=\"lx-restore-list\"></div>"
         + "<button type=\"button\" data-act=\"close\" style=\"width:100%;margin-top:14px;border-radius:999px;background:var(--surface2);padding:11px;font-size:14px;color:var(--text)\">Fechar</button>"
         + "</div></div>";
@@ -4281,32 +4554,97 @@
       if (!list.length && listEl) {
         listEl.appendChild(lxEl("p", null, "Nada por aqui — nenhuma coleção dispensada ou apagada."));
       }
-      list.forEach(function (r) {
+      var checked = {};
+      list.forEach(function (r, ri) { checked[ri] = true; });
+      function lxRestoreOne(r) {
+        try {
+          var st2 = lxCollAutoState();
+          if (r.kind === "disapproved") { delete st2.disapproved[r.key]; lxCollAutoSave(st2); }
+          else if (r.kind === "deleted") {
+            st2.deleted = st2.deleted.filter(function (x) { return x !== st2.deleted[Number(r.key.split(":")[1])]; });
+            lxCollAutoSave(st2);
+            ACTIONS.createCollection({ name: r.name, kind: r.collKind || "saga", itemIds: r.itemIds || [] });
+          } else if (r.kind === "prompt") {
+            var d = loadDb();
+            d.dismissed = (d.dismissed || []).filter(function (k) { return k !== r.dismissKey; });
+            saveDb();
+          }
+        } catch (e) {}
+      }
+      function lxDeleteStoredOne(r) {
+        /* Apagar de vez: some do histórico e não volta sozinho. Para
+           uma dispensada, apagar é o mesmo que tirar da lista de
+           guardadas — a sugestão pode reaparecer depois, como nova. */
+        try {
+          var st2 = lxCollAutoState();
+          if (r.kind === "disapproved") { delete st2.disapproved[r.key]; lxCollAutoSave(st2); }
+          else if (r.kind === "deleted") {
+            st2.deleted = st2.deleted.filter(function (x) { return x !== st2.deleted[Number(r.key.split(":")[1])]; });
+            lxCollAutoSave(st2);
+          } else if (r.kind === "prompt") {
+            var d = loadDb();
+            d.dismissed = (d.dismissed || []).filter(function (k) { return k !== r.dismissKey; });
+            saveDb();
+          }
+        } catch (e) {}
+      }
+      list.forEach(function (r, ri) {
         var row = lxEl("div", "lx-balloon-row");
+        var cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = true;
+        cb.setAttribute("aria-label", "Selecionar " + r.name);
+        cb.addEventListener("change", function () { checked[ri] = cb.checked; });
+        row.appendChild(cb);
         row.appendChild(lxEl("span", null, r.name + " · " + (r.type === "filmografia" ? "Filmografia" : r.type === "colecao" ? "Coleção" : r.type === "prompt" ? "Filmografia (2 títulos)" : r.type)));
         var b = lxEl("button", "lx-gold-btn", "Restaurar");
         b.type = "button";
         b.addEventListener("click", function () {
           b.disabled = true; b.textContent = "Restaurando…";
-          try {
-            var st2 = lxCollAutoState();
-            if (r.kind === "disapproved") { delete st2.disapproved[r.key]; lxCollAutoSave(st2); }
-            else if (r.kind === "deleted") {
-              st2.deleted = st2.deleted.filter(function (x) { return x !== st2.deleted[Number(r.key.split(":")[1])]; });
-              lxCollAutoSave(st2);
-              ACTIONS.createCollection({ name: r.name, kind: r.collKind || "saga", itemIds: r.itemIds || [] });
-            } else if (r.kind === "prompt") {
-              var d = loadDb();
-              d.dismissed = (d.dismissed || []).filter(function (k) { return k !== r.dismissKey; });
-              saveDb();
-            }
-          } catch (e) {}
+          lxRestoreOne(r);
           lxRefreshApp();
           setTimeout(function () { if (overlay.parentElement) overlay.parentElement.removeChild(overlay); lxCollScan(); }, 500);
         });
         row.appendChild(b);
+        var del = lxEl("button", "lx-ghost-btn", "Apagar");
+        del.type = "button";
+        del.setAttribute("aria-label", "Apagar de vez " + r.name);
+        del.addEventListener("click", function () {
+          lxDeleteStoredOne(r);
+          if (row.parentElement) row.parentElement.removeChild(row);
+          lxCollScan();
+        });
+        row.appendChild(del);
         if (listEl) listEl.appendChild(row);
       });
+      if (list.length && listEl) {
+        var bulk = lxEl("div", "lx-balloon-actions");
+        var rbAll = lxEl("button", "lx-gold-btn", "Restaurar selecionadas");
+        rbAll.type = "button";
+        rbAll.addEventListener("click", function () {
+          list.forEach(function (r, ri) { if (checked[ri]) lxRestoreOne(r); });
+          lxRefreshApp();
+          setTimeout(function () { if (overlay.parentElement) overlay.parentElement.removeChild(overlay); lxCollScan(); }, 500);
+        });
+        var dbAll = lxEl("button", "lx-ghost-btn", "Apagar selecionadas");
+        dbAll.type = "button";
+        dbAll.addEventListener("click", function () {
+          list.forEach(function (r, ri) { if (checked[ri]) lxDeleteStoredOne(r); });
+          if (overlay.parentElement) overlay.parentElement.removeChild(overlay);
+          lxCollScan();
+        });
+        var clearAll = lxEl("button", "lx-ghost-btn", "Limpar tudo");
+        clearAll.type = "button";
+        clearAll.addEventListener("click", function () {
+          try {
+            var st2 = lxCollAutoState();
+            st2.disapproved = {}; st2.deleted = []; lxCollAutoSave(st2);
+          } catch (e) {}
+          if (overlay.parentElement) overlay.parentElement.removeChild(overlay);
+          lxCollScan();
+        });
+        bulk.appendChild(rbAll); bulk.appendChild(dbAll); bulk.appendChild(clearAll);
+        listEl.appendChild(bulk);
+      }
       overlay.addEventListener("click", function (ev) {
         var t = ev.target;
         if (t && t.getAttribute && t.getAttribute("data-act") === "close") {
@@ -4337,13 +4675,20 @@
     }
   } catch (e) {}
   window.__lxColl = { types: lxCollTypesState, view: lxCollViewState, suggestions: function () { return LX_COLL_SUGGESTIONS; },
+    localSuggestions: lxCollSuggestionsLocal, switchLayout: lxCollSwitchLayout, switchGrid: lxCollSwitchGrid,
     scan: lxCollScan, compute: lxCollBuildNetSuggestions, restoreList: lxCollRestoreList,
     autoState: lxCollAutoState, netTick: lxCollNetTick, materialize: lxCollMaterialize };
+  var LX_COLL_SCAN_PENDING = false;
+  function lxCollScanSoon() {
+    if (LX_COLL_SCAN_PENDING) return;
+    LX_COLL_SCAN_PENDING = true;
+    setTimeout(function () { LX_COLL_SCAN_PENDING = false; lxCollScan(); }, 500);
+  }
   try {
     if (typeof MutationObserver !== "undefined" && document && document.body) {
-      var lxCollObs = new MutationObserver(function () { lxCollScan(); });
+      var lxCollObs = new MutationObserver(function () { lxCollScanSoon(); });
       lxCollObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
-  try { setInterval(function () { lxCollScan(); }, 1000); } catch (e) {}
+  try { setInterval(function () { lxCollScanSoon(); }, 1000); } catch (e) {}
   try { lxCollScan(); lxCollBuildNetSuggestions(); } catch (e) {}

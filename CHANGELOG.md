@@ -214,6 +214,51 @@ arquivo `.apk` anexado. Não é Play Store.
   ficam guardados, sem apagar nada, para ligar de novo quando o erro
   400 estiver resolvido.
 
+- Correções do teste do Daniel no run 43 (2026-12-09, 2ª rodada):
+  - Adicionar na busca não fecha mais a busca: ao clicar em
+    Adicionar, a telinha do item adicionado é fechada sozinha e a
+    pesquisa continua lá, para ir descendo e adicionando mais coisa
+    uma atrás da outra. Antes, fechar a telinha clicava o Voltar
+    errado e a busca sumia, mostrando o menu com aquele título.
+  - Sombreado com degradê desligado ainda mais forte: além da sombra
+    das letras mais forte, o bloco inteiro da descrição na frente do
+    cartaz ganhou um halo escuro suave, que some nas bordas (sem
+    virar painel com borda dura), para ler mesmo com fundo cheio de
+    informação.
+  - Aba Coleções organizada: a parte de cima tinha 18 botões na tela
+    e virou uma bagunça. Agora só dois botãozinhos ficam visíveis —
+    "Exibição" e "Tipos de coleção" — e as opções abrem num painel ao
+    clicar. A troca de exibição tem trava: clicar em Carrossel e logo
+    em outro não troca mais no meio da troca, e a parte de cima não
+    some.
+  - Histórico das coleções ("Guardadas") saiu do canto fixo da tela,
+    onde tampava os Ajustes, e foi para dentro do cabeçalho da aba
+    Coleções. O painel ganhou caixinha por item, "Restaurar
+    selecionadas", "Apagar selecionadas" (apaga de vez) e "Limpar
+    tudo", além de Restaurar e Apagar por item.
+  - Onde adicionar só mostra as abas ativadas: se Animes não está
+    ativado como padrão, "Anime" não aparece nas opções — um anime
+    episódico vai para Séries. Sem abas escolhidas (onboarding não
+    concluído), vale tudo.
+  - Notificações de cima agora duram 2 segundos (antes 3,75 s), com
+    uma transição de entrada e saída mais bonita e um pouco mais
+    alongada, no conceito Lumière.
+  - Importação não trava mais: as varreduras da camada durante a
+    detecção foram desaceleradas (debounce, sem varrer a tela a cada
+    mudança do DOM) e a aba Coleções não varre nada enquanto a
+    importação está aberta. Se a detecção ficar parada no mesmo ponto
+    por 45 s, aparece um aviso com "Recarregar o app" — o catálogo
+    está salvo e a detecção volta como pausada para continuar.
+  - Sagas e trilogias agora são sugeridas de verdade: 3 filmes do
+    Senhor dos Anéis viram "Trilogia O Senhor dos Anéis" (antes só
+    apareciam década, atores e diretores). As sugestões de saga
+    ganharam seção própria na aba Coleções — antes existiam nos dados
+    mas nunca apareciam na tela — e grupos de filmes da mesma série
+    (Wikidata) viram saga/trilogia, não universo. O mesmo filme duas
+    vezes no catálogo não infla a saga.
+  - Nomes de famosos continuam corrigidos (Watanabe): entidades HTML
+    decodificadas ao ler e ao gravar, sem inventar acento.
+
 ### Bugs corrigidos
 - Arte sem chave do TMDB: no APK, quem não sincroniza a chave do TMDB
   ficava sem pôster, fundo, backdrops nem screenshots nos filmes (a
