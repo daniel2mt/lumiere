@@ -1,0 +1,20 @@
+# Dependências
+node_modules/
+# (package-lock.json FICA versionado: o CI usa `npm ci` com ele.)
+
+# Build web gerado (recriado por scripts/sync-www.sh)
+www/
+
+# Build Android
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/*.iml
+android/app/*.iml
+
+# Assinatura — NUNCA versionar
+*.keystore
+*.jks
+keystore/
+.env

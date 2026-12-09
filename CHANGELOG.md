@@ -1,0 +1,73 @@
+# Lumière — Patch Notes
+
+Notas de cada versão da Lumière, no próprio GitHub, para ficar organizado.
+Regra combinada com o Daniel (2026-12-09): **a partir do momento em que
+os bancos de dados locais forem colocados** (índice de 100 mil títulos e
+bios), **toda atualização** da Lumière — original, Web ou APK — ganha uma
+entrada aqui, mostrando **a versão, o que mudou, o que foi alterado e
+qual bug foi corrigido**. Antes disso, a versão fica em 1.0 e as
+correções entram nas entradas abaixo sem contar versão nova.
+
+Formato de cada entrada:
+
+```markdown
+## [versão] — data
+### Novidades
+- ...
+### Alterações
+- ...
+### Bugs corrigidos
+- ...
+```
+
+As releases do APK no GitHub usam este arquivo como corpo da release
+(`body_path: CHANGELOG.md` no workflow `build-apk.yml`).
+
+---
+
+## [1.0.0 APK] — 2026-12-09
+
+Primeira versão do APK (Capacitor), publicada como GitHub Release com o
+arquivo `.apk` anexado. Não é Play Store.
+
+### Novidades
+- Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
+  gerado na nuvem pelo GitHub Actions.
+- Ícones do Daniel (512 px e adaptativos) aplicados ao APK.
+- Câmera nativa via Capacitor (foto tirada na hora; a identificação
+  por foto/vídeo via IA continua dependendo de servidor e fica para depois).
+
+### Alterações
+- O app roda com a camada local da Lumière Web (dados no aparelho,
+  sem servidor Bun/SQLite dentro do APK).
+- "Buscar atualização" em Ajustes e verificação automática ao abrir o
+  app (no máximo 1x por dia) consultam as releases do GitHub.
+- A opção "Adicionar à tela de início" foi removida do APK, pois ele
+  já está instalado.
+
+### Bugs corrigidos
+- Nenhum nesta versão (primeira versão do APK).
+
+## [1.0] — 2026-12-08 / 2026-12-09
+
+Versão estável da Lumière original e da Lumière Web.
+
+### Novidades
+- Catálogo pessoal de filmes, séries, animes e categorias opcionais.
+- Lumière Web: cópia 1:1 da 1.0 para navegador, sem servidor.
+- Busca em português por similaridade, sem depender do OMDb.
+- Sinopses oficiais em português (TMDB/Wikipédia) e em inglês, sem
+  tradução por IA.
+- Sugestões fora da lista, clicáveis, com prévia e botão de adicionar.
+- Bios de diretores, atores e atrizes clicáveis, mesmo fora do catálogo.
+
+### Alterações
+- Cache padrão de 100 MB (barrinha de 20 a 300 MB em Ajustes).
+- Classificação etária com opção "Não mostrar" / "Desativado" em Ajustes.
+
+### Bugs corrigidos
+- Busca em português inconsistente e dependente do limite da chave
+  compartilhada do OMDb.
+- Ficha do filme travando nas anotações e sem Trailer/Imagens na Web.
+- Microfone de busca e de notas com sessões competindo e piscando.
+- Pôsteres das sugestões fora da lista gigantes na Web.
