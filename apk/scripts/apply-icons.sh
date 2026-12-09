@@ -16,20 +16,37 @@
 # arestas esbranquiçadas no contorno. Por isso o script, ao gerar os
 # ícones, faz três coisas: (1) corta 3% da borda do original, removendo
 # a linha fina e clara que contorna o quadrado — era ela que, cortada
-# pela máscara redonda, virava o halo esbranquiçado; (2) aplica máscara
-# squircle bem arredondada (raio 30%), com antialiasing supersampled,
-# e fora da máscara fica transparente, sem halo branco; (3) encolhe um
-# pouquinho o símbolo do meio (legado 92% do tamanho; foreground 240px
-# em vez de 264px em 432px) para ter respiro dentro do ícone redondo —
+# pela máscara redonda, virava o halo esbranquiçado; (2) o símbolo é
+# encolhido um pouquinho (legado 92% do tamanho; foreground 240px em
+# vez de 264px em 432px) para ter respiro dentro do ícone redondo —
 # o símbolo não fica grande demais nem cortado.
+#
+# FUNDO BRANCO — BUG CORRIGIDO (2026-12-09): a tentativa anterior de
+# arredondar deixou os cantos TRANSPARENTES (canvas transparente fora
+# da máscara squircle), e o launcher do Daniel preenche transparência
+# com BRANCO — a "parte redonda adicionada ficou branca". Além disso,
+# o template do Capacitor traz values/ic_launcher_background.xml com
+# #FFFFFF e o ic_launcher.xml apontando para
+# @color/ic_launcher_background, e o teste antigo do script
+# (`grep -q 'ic_launcher_background'`) casava com as duas formas
+# (@color e @mipmap), então o sed de correção NUNCA rodava — o fundo
+# adaptativo continuava branco no APK gerado no CI. Por isso, agora:
+# (a) NENHUM ícone gerado tem transparência — todos nascem num canvas
+# opaco preto #0E0E11, e o arredondamento é feito pela máscara do
+# próprio launcher sobre o quadrado preto opaco (círculo preto, nunca
+# círculo branco); (b) o foreground adaptativo é um canvas opaco preto
+# de 432x432 com o símbolo no meio, então mesmo que o fundo fosse
+# branco ele ficaria coberto; (c) o XML é corrigido procurando
+# especificamente por @color/ic_launcher_background; (d) o valor da
+# cor em values/ic_launcher_background.xml é forçado para #0E0E11.
 #
 # Regra do Android adaptativo: o launcher corta o foreground para a
 # máscara (círculo, squircle) e só garante visível o centro de 66dp dos
 # 108dp. Por isso o foreground é o arquivo exato reduzido para caber na
-# área segura (240px a 432px), centralizado num canvas transparente,
-# sobre o fundo preto #0E0E11: o quadrado preto inteiro aparece, sem
-# corte, dentro da máscara. O ícone legado/redondo é o arquivo exato
-# redimensionado direto (48/72/96/144/192), arredondado como acima.
+# área segura (240px a 432px), centralizado num canvas PRETO OPACO
+# #0E0E11: o quadrado preto inteiro aparece, sem corte, dentro da
+# máscara. O ícone legado/redondo é o arquivo exato redimensionado
+# direto (48/72/96/144/192), sobre fundo preto opaco como acima.
 #
 # Fontes, nesta ordem:
 #   1. apk/assets/icons/lumiere-icon-1024.png — o arquivo exato (fonte).
@@ -83,35 +100,29 @@ fi
 ensure_pil
 
 # round_icon <origem> <tamanho-canvas> <tamanho-símbolo> <destino> —
-# gera o ícone arredondado: corta 3% da borda do original (remove a
-# linha fina e clara do contorno), reduz o símbolo, centraliza num
-# canvas transparente e aplica máscara squircle (raio 30% do símbolo)
-# com antialiasing supersampled. Fora da máscara: transparente, sem
-# halo branco. Espelha /tmp/make-rounded.py (gerador dos PNGs vendados).
+# gera o ícone SOBRE FUNDO PRETO OPACO: corta 3% da borda do original
+# (remove a linha fina e clara do contorno), reduz o símbolo, centraliza
+# num canvas PRETO OPACO #0E0E11. NENHUMA transparência: os cantos são
+# pretos, e o arredondamento é feito pela máscara do launcher (círculo /
+# squircle) sobre o quadrado preto — o resultado é um círculo PRETO,
+# nunca branco. Espelha /tmp/make-icons-black.py (gerador dos PNGs
+# vendados). NÃO aplicar máscara de recorte com transparência aqui: foi
+# exatamente isso que deixou a parte redonda branca no celular do Daniel.
 round_icon() {
   python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
 import sys
-from PIL import Image, ImageDraw
+from PIL import Image
 src, out_size, symbol_px, dst = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
-SS = 4
+BLACK = (14, 14, 17)  # #0E0E11
 im = Image.open(src).convert('RGBA')
 w, h = im.size
 crop = int(w * 0.03)
 im = im.crop((crop, crop, w - crop, h - crop))
 im = im.resize((symbol_px, symbol_px), Image.LANCZOS)
-canvas = Image.new('RGBA', (out_size, out_size), (0, 0, 0, 0))
+canvas = Image.new('RGBA', (out_size, out_size), BLACK + (255,))
 off = (out_size - symbol_px) // 2
 canvas.paste(im, (off, off), im)
-m = Image.new('L', (out_size * SS, out_size * SS), 0)
-d = ImageDraw.Draw(m)
-r = int(0.30 * symbol_px * SS)
-d.rounded_rectangle([off * SS, off * SS, (off + symbol_px) * SS - 1,
-                     (off + symbol_px) * SS - 1], radius=r, fill=255)
-m = m.resize((out_size, out_size), Image.LANCZOS)
-rr, gg, bb, aa = canvas.split()
-aa = Image.composite(aa, Image.new('L', canvas.size, 0), m)
-canvas.putalpha(aa)
-canvas.save(dst)
+canvas.convert('RGB').save(dst)
 PYEOF
 }
 
@@ -146,12 +157,13 @@ PYEOF
 }
 
 # make_foreground <arquivo-exato> <destino-432> — foreground adaptativo:
-# o arquivo exato do Daniel, arredondado e reduzido para 240px (era
-# 264px: símbolo um pouquinho menor, com respiro dentro do ícone
-# redondo), centralizado num canvas transparente de 432x432. O quadrado
-# preto inteiro aparece dentro da máscara do launcher, sem corte e sem
-# arestas esbranquiçadas. Nunca usa o recorte da tela de boas-vindas
-# nem o símbolo sozinho.
+# o arquivo exato do Daniel, reduzido para 240px (era 264px: símbolo um
+# pouquinho menor, com respiro dentro do ícone redondo), centralizado
+# num canvas PRETO OPACO de 432x432. O quadrado preto inteiro aparece
+# dentro da máscara do launcher, sem corte e sem arestas esbranquiçadas,
+# e o fundo opaco preto cobre qualquer fundo branco que o template
+# trouxer. Nunca usa o recorte da tela de boas-vindas nem o símbolo
+# sozinho.
 make_foreground() {
   round_icon "$1" 432 240 "$2"
 }
@@ -193,13 +205,26 @@ for spec in "mdpi 48 108" "hdpi 72 162" "xhdpi 96 216" "xxhdpi 144 324" "xxxhdpi
 done
 
 # Garante que o adaptive icon use o background do Daniel, não uma cor.
+# ATENÇÃO (bug corrigido 2026-12-09): o teste antigo era
+# `grep -q 'ic_launcher_background'`, que casa tanto com
+# @color/ic_launcher_background quanto com @mipmap/ic_launcher_background
+# — ou seja, com o template do Capacitor (que aponta para @color, cor
+# #FFFFFF) o teste passava e o sed NUNCA rodava, e o fundo adaptativo
+# ficava branco. Agora o teste procura especificamente por @color.
 for xml in "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"; do
   [ -f "$xml" ] || continue
-  if grep -q 'ic_launcher_background' "$xml"; then
-    : # já aponta para @mipmap/ic_launcher_background
-  else
-    sed -i 's|android:drawable="@color/ic_launcher_background"|android:drawable="@mipmap/ic_launcher_background"|' "$xml"
-  fi
+  sed -i 's|android:drawable="@color/ic_launcher_background"|android:drawable="@mipmap/ic_launcher_background"|g' "$xml"
+  grep -q 'android:drawable="@mipmap/ic_launcher_background"' "$xml" \
+    || { echo "ERRO: $xml continua sem apontar para @mipmap/ic_launcher_background" >&2; exit 1; }
 done
 
-echo "Ícones do Daniel aplicados em $RES (fonte: $SRC — arquivo exato, arredondado com respiro; foreground: 240px na área segura de 66dp)."
+# Cinto e suspensórios: se qualquer referência à cor de fundo do launcher
+# restar (template do Capacitor traz #FFFFFF), força o preto #0E0E11.
+for cxml in "$RES/values/ic_launcher_background.xml"; do
+  [ -f "$cxml" ] || continue
+  sed -i 's|#FFFFFF|#0E0E11|g; s|#ffffff|#0E0E11|g' "$cxml"
+  grep -qi '0E0E11' "$cxml" \
+    || { echo "ERRO: $cxml não ficou com a cor #0E0E11" >&2; exit 1; }
+done
+
+echo "Ícones do Daniel aplicados em $RES (fonte: $SRC — arquivo exato, sobre fundo preto opaco #0E0E11, sem nenhuma transparência; foreground: 240px na área segura de 66dp)."

@@ -78,16 +78,36 @@ arquivo `.apk` anexado. Não é Play Store.
   400 estiver resolvido.
 
 ### Bugs corrigidos
+- A parte redonda do ícone do launcher ficou BRANCA no celular do
+  Daniel: o arredondamento anterior deixava os cantos do ícone
+  transparentes, e o launcher preenche transparência com branco; além
+  disso, o template do Capacitor traz `values/ic_launcher_background.xml`
+  com `#FFFFFF` e o `ic_launcher.xml` apontando para
+  `@color/ic_launcher_background`, e o teste do script
+  (`grep -q 'ic_launcher_background'`) casava com `@color` e com
+  `@mipmap`, então a correção do XML nunca rodava no CI e o fundo
+  adaptativo continuava branco. Agora NENHUM ícone tem transparência:
+  todos nascem num canvas preto opaco #0E0E11 (o arredondamento é feito
+  pela máscara do próprio launcher sobre o quadrado preto), o foreground
+  adaptativo é um canvas opaco preto de 432x432 com o símbolo no meio, o
+  XML é corrigido procurando especificamente por `@color/...` (e o script
+  falha se não apontar para `@mipmap/...`) e a cor de fundo é forçada
+  para #0E0E11. Verificado: 0 pixels transparentes em todos os ícones
+  gerados, cantos pretos (14,14,17), e simulações com máscara de círculo
+  e de squircle sobre fundo branco e escuro mostram um círculo PRETO,
+  sem anel branco. Os poucos pixels quase-brancos restantes são só a
+  porta/luz branca do próprio desenho, no centro do símbolo.
 - O ícone do launcher ficava com as arestas esbranquiçadas no contorno
   no celular do Daniel, onde o launcher mostra o ícone redondo: a linha
   fina e clara que contorna o quadrado original era cortada pela máscara
   redonda e virava um halo branco. Agora o ícone é gerado arredondado:
-  corta-se 3% da borda do arquivo exato (removendo a linha clara),
-  aplica-se máscara squircle bem arredondada (raio 30%) com antialiasing
-  e fora dela fica transparente, sem halo. O símbolo do meio foi
-  encolhido um pouquinho para ter respiro dentro do ícone redondo
-  (legado 92% do tamanho; foreground 240px em vez de 264px em 432px) —
-  não fica grande demais nem cortado. Verificado com as máscaras de
+  corta-se 3% da borda do arquivo exato (removendo a linha clara) e o
+  símbolo do meio foi encolhido um pouquinho para ter respiro dentro do
+  ícone redondo (legado 92% do tamanho; foreground 240px em vez de 264px
+  em 432px) — não fica grande demais nem cortado. (Atenção: a primeira
+  versão desta correção deixava os cantos transparentes fora da máscara
+  squircle, e isso virou o fundo branco corrigido no item acima — agora
+  não há transparência nenhuma.) Verificado com as máscaras de
   círculo e de squircle, sobre fundo claro para expor qualquer halo.
 - O APK instalado mostrava o ícone branco da tela de boas-vindas (o
   recorte) em vez do primeiro ícone do Daniel: o foreground era composto
