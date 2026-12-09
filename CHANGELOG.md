@@ -46,6 +46,13 @@ arquivo `.apk` anexado. Não é Play Store.
   "Lumiere Backup", no horário escolhido.
 
 ### Alterações
+- O botão voltar do sistema Android (a setinha da barra do sistema)
+  agora funciona dentro do app, igual ao "← Voltar" do próprio app:
+  fecha o aviso do backup, depois a tela no topo (ficha, mini bio,
+  roleta, pôster em tela cheia, câmera...), e só sai do app quando
+  não há mais nada para voltar. Antes ele não fazia nada, como se
+  estivesse desabilitado, porque o app é uma página só sem histórico
+  do navegador.
 - O local do backup offline agora pode ser trocado em Ajustes, no
   cartão "Local do backup offline (APK)": o padrão continua
   Documentos/Lumiere Backup (catalogo.txt, backup-completo.json,

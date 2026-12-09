@@ -213,7 +213,8 @@ src = cut(src,
 });
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
   "identifyFromFrames", "extractTitlesFromFile", "syncDriveBackup", "unlinkDrive",
-  "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition"].forEach(function (good) {
+  "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition",
+  "lxHandleSystemBack", "__lxInstallBackButton"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");

@@ -293,6 +293,72 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     toggleStopCalled === true && firstEnded === true, { toggleStopCalled, firstEnded });
   global.Capacitor = undefined;
 
+  // Botão voltar do sistema Android (2026-12-09): o app é uma página
+  // só sem histórico do navegador, então a setinha do Android não
+  // fazia nada dentro do app, como se estivesse desabilitada. A camada
+  // registra o "backButton" do plugin @capacitor/app e reproduz o
+  // "← Voltar" do app (ou o "Fechar" do overlay no topo); só sai do
+  // app quando não há mais nada para voltar.
+  check("botão voltar do sistema está na camada gerada",
+    layerSrc.includes("backButton") && layerSrc.includes("lxHandleSystemBack")
+    && layerSrc.includes("__lxInstallBackButton"), null);
+  let backHandler = null, backExited = false;
+  global.Capacitor = { Plugins: { App: {
+    addListener: async (ev, fn) => { if (ev === "backButton") backHandler = fn; return { remove: async () => {} }; },
+    exitApp: async () => { backExited = true; },
+  } } };
+  check("botão voltar do sistema registra o backButton do App",
+    global.__lxInstallBackButton() === true && typeof backHandler === "function", null);
+  check("segunda instalação do backButton não registra de novo",
+    global.__lxInstallBackButton() === true && typeof backHandler === "function", null);
+  function fakeBtn(label, text) {
+    const b = { tagName: "BUTTON", style: {}, textContent: text || "",
+      getAttribute: (n) => (n === "aria-label" ? label : null),
+      getClientRects: () => [{ width: 10, height: 10 }],
+      clicked: false, click: function () { this.clicked = true; } };
+    return b;
+  }
+  function fakeDlg(btns) {
+    return { getClientRects: () => [{ width: 10, height: 10 }],
+      querySelectorAll: (sel) => (sel === "button" ? btns : []) };
+  }
+  const docQuerySelector = global.document.querySelector;
+  const docQuerySelectorAll = global.document.querySelectorAll;
+  const backDetail = fakeBtn("Voltar", "← Voltar");
+  const detailDlg = fakeDlg([backDetail]);
+  global.document.querySelector = () => null;
+  global.document.querySelectorAll = (sel) => (sel === '[role="dialog"]' ? [detailDlg] : []);
+  backHandler();
+  check("botão voltar do sistema clica o Voltar da ficha",
+    backDetail.clicked === true && backExited === false, { clicked: backDetail.clicked, backExited });
+  // Pôster em tela cheia por cima da ficha: fecha o pôster, não a ficha.
+  const backDetail2 = fakeBtn("Voltar", "← Voltar");
+  const closePoster = fakeBtn("Fechar pôster em tela cheia", "");
+  const detailDlg2 = fakeDlg([backDetail2]);
+  const posterDlg = fakeDlg([closePoster]);
+  global.document.querySelectorAll = (sel) => (sel === '[role="dialog"]' ? [detailDlg2, posterDlg] : []);
+  backHandler();
+  check("botão voltar do sistema fecha o overlay no topo (pôster), não a ficha",
+    closePoster.clicked === true && backDetail2.clicked === false && backExited === false,
+    { closePoster: closePoster.clicked, backDetail2: backDetail2.clicked, backExited });
+  // Sem diálogo aberto: sai do app.
+  global.document.querySelectorAll = () => [];
+  backHandler();
+  check("botão voltar do sistema sai do app só quando não há nada para voltar",
+    backExited === true, { backExited });
+  // Aviso fixo do backup offline: "Entendi" dispensa antes de voltar.
+  backExited = false;
+  const okBtn = fakeBtn("", "Entendi");
+  const doneNotice = { getClientRects: () => [{ width: 10, height: 10 }],
+    querySelector: () => okBtn };
+  global.document.querySelector = (sel) => (sel === ".lx-offline-done" ? doneNotice : null);
+  backHandler();
+  check("botão voltar do sistema dispensa o aviso fixo do backup",
+    okBtn.clicked === true && backExited === false, { ok: okBtn.clicked, backExited });
+  global.document.querySelector = docQuerySelector;
+  global.document.querySelectorAll = docQuerySelectorAll;
+  global.Capacitor = undefined;
+
   // Backup offline nativo: o WebView aborta o showDirectoryPicker
   // sozinho e o app entendia como "você cancelou". No APK o seletor
   // é nativo (Filesystem -> Documentos/Lumiere Backup), com a mesma

@@ -27,6 +27,11 @@
        por cima do reconhecimento de voz nativo do Android (plugin
        @capacitor-community/speech-recognition), sem chave e sem
        servidor — busca por voz e ditado das notas.
+     - Botão voltar do sistema Android: o app é uma página só sem
+       histórico do navegador, então a setinha do Android não fazia
+       nada; o APK registra o "backButton" do plugin @capacitor/app
+       e reproduz o "← Voltar" do app (ou o "Fechar" do overlay no
+       topo), e só sai do app quando não há mais nada para voltar.
      - Mídia do detalhe sem chave: quando a coleta original volta
        vazia (sem chave do TMDB, filmes não têm backdrops nem vídeos
        e as abas Imagens/Vídeo nem aparecem), o APK tenta o trailer
@@ -862,6 +867,110 @@
     var lxCapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (lxCapApp && lxCapApp.addListener) lxCapApp.addListener("appUrlOpen", function (ev) { if (ev && ev.url) lxDriveHandleRedirect(ev.url); });
   } catch (e) { /* sem o plugin, o retorno do navegador não é capturado */ }
+
+  /* ---- Botão voltar do sistema Android (2026-12-09) ----
+     O botão "← Voltar" do próprio app (lá em cima, na ficha) funciona,
+     mas a setinha do Android (barra do sistema, junto do quadradinho
+     e da bolinha) não fazia nada dentro do app, como se estivesse
+     desabilitada. Causa: o app é uma página só (SPA) sem histórico
+     do navegador — sem listener, o WebView não tem para onde voltar
+     e o toque morre. Correção: registrar o "backButton" do plugin
+     @capacitor/app (já dependência do APK) e reproduzir o voltar do
+     app: fecha primeiro o aviso fixo da camada, depois a tela no topo
+     (a última [role="dialog"] visível — ficha, mini bio, roleta,
+     pôster em tela cheia, câmera...), clicando no botão "← Voltar"
+     dela, ou no "Fechar" quando ela só tem esse; sem diálogo aberto,
+     vale o último "Voltar"/"Fechar" visível da página. Só sai do app
+     (App.exitApp) quando não há mais nada para voltar — nunca no
+     primeiro toque com tela aberta. O clique é no MESMO botão do app,
+     então o comportamento é idêntico ao do voltar nativo dele.
+     Diagnóstico: window.__lxHandleSystemBack() e
+     window.__lxInstallBackButton() ficam expostos para conferir no
+     aparelho. */
+  var LX_BACK_REGISTERED = false;
+  function lxBackAppPlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; } catch (e) { return null; } }
+  function lxBackVisible(el) {
+    if (!el || typeof el !== "object") return false;
+    try {
+      if (el.style && (el.style.display === "none" || el.style.visibility === "hidden")) return false;
+      if (typeof el.getClientRects === "function") {
+        var r = el.getClientRects();
+        if (r && typeof r.length === "number") return r.length > 0;
+      }
+      if (typeof el.getBoundingClientRect === "function") {
+        var b = el.getBoundingClientRect();
+        if (b && typeof b.width === "number") return b.width > 0 || b.height > 0;
+      }
+      return true; // sem geometria (harness): visível se o estilo não esconde
+    } catch (e) { return false; }
+  }
+  function lxBackButtonsIn(scope) {
+    var out = [];
+    try {
+      var list = scope && scope.querySelectorAll ? scope.querySelectorAll("button") : [];
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i];
+        if (!lxBackVisible(b)) continue;
+        var label = "";
+        try { label = (b.getAttribute && b.getAttribute("aria-label")) || ""; } catch (e) { label = ""; }
+        var text = (b.textContent || "").trim();
+        if (/^Voltar/.test(label) || /^Back/.test(label) || /^←\s*Voltar/.test(text) || /^←\s*Back/.test(text)) out.push({ kind: "back", el: b });
+        else if (/^Fechar/.test(label) || /^Close/.test(label)) out.push({ kind: "close", el: b });
+      }
+    } catch (e) { /* sem botões, segue */ }
+    return out;
+  }
+  function lxHandleSystemBack() {
+    try {
+      if (typeof document === "undefined" || !document) return false;
+      // 1) Aviso fixo do backup offline da camada: "Entendi" dispensa.
+      if (document.querySelector) {
+        var done = document.querySelector(".lx-offline-done");
+        if (done && lxBackVisible(done)) {
+          var ok = done.querySelector ? done.querySelector("button") : null;
+          if (ok) { ok.click(); return true; }
+        }
+      }
+      // 2) Diálogo no topo: a última [role="dialog"] visível da página
+      //    (a ordem do DOM é a ordem de empilhamento do app).
+      var dialogs = [];
+      if (document.querySelectorAll) {
+        var all = document.querySelectorAll('[role="dialog"]');
+        for (var i = 0; i < all.length; i++) if (lxBackVisible(all[i])) dialogs.push(all[i]);
+      }
+      if (dialogs.length) {
+        var cands = lxBackButtonsIn(dialogs[dialogs.length - 1]);
+        var back = null, close = null;
+        cands.forEach(function (c) { if (c.kind === "back") back = c.el; else if (!close) close = c.el; });
+        if (back) { back.click(); return true; }
+        if (close) { close.click(); return true; }
+        return true; // diálogo aberto sem voltar/fechar: não sai do app
+      }
+      // 3) Sem diálogo: último "Voltar" visível da página, senão "Fechar".
+      var page = lxBackButtonsIn(document);
+      var pback = null, pclose = null;
+      page.forEach(function (c) { if (c.kind === "back") pback = c.el; else if (!pclose) pclose = c.el; });
+      if (pback) { pback.click(); return true; }
+      if (pclose) { pclose.click(); return true; }
+      // 4) Nada para voltar: sai do app.
+      var App = lxBackAppPlugin();
+      if (App && App.exitApp) { try { App.exitApp(); } catch (e) { /* o app segue aberto */ } }
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxInstallBackButton() {
+    if (LX_BACK_REGISTERED) return true;
+    var App = lxBackAppPlugin();
+    if (!App || !App.addListener) return false;
+    try {
+      App.addListener("backButton", function () { lxHandleSystemBack(); });
+      LX_BACK_REGISTERED = true;
+      return true;
+    } catch (e) { return false; }
+  }
+  window.__lxHandleSystemBack = lxHandleSystemBack;
+  window.__lxInstallBackButton = lxInstallBackButton;
+  try { lxInstallBackButton(); } catch (e) { /* sem o plugin, o botão do sistema segue sem efeito */ }
   /* Login do Drive no navegador do sistema (Custom Tab), nunca dentro
      do WebView do app: o Google bloqueia OAuth em WebView embutida
      (erro 403 disallowed_useragent — a tela "Access blocked"). O botão
