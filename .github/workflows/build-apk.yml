@@ -151,7 +151,39 @@ jobs:
           ALIGNED="android/app/build/outputs/apk/release/app-release-aligned.apk"
           SIGNED="android/app/build/outputs/apk/release/app-release-signed.apk"
           BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/lumiere-release.keystore
+          # Decodificação robusta do keystore (build #5 falhou aqui com
+          # "base64: invalid input"): o valor colado no segredo pode
+          # chegar com quebras de linha, espaços separadores ou '+'
+          # virado espaço (form-encoding). Espaço separador e '+' perdido
+          # são indistinguíveis no texto, então tentamos as três leituras
+          # e ficamos com a primeira que produzir um PKCS12 válido
+          # (validado com openssl + senha). Só o tamanho é impresso,
+          # nunca o conteúdo do segredo.
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "ERRO: segredo ANDROID_KEYSTORE_BASE64 vazio" >&2
+            exit 1
+          fi
+          echo "keystore base64: $(printf '%s' "$ANDROID_KEYSTORE_BASE64" | wc -c) caracteres"
+          try_decode() {
+            case "$1" in
+              strip)  printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > /tmp/lumiere-release.keystore 2>/dev/null ;;
+              plus)   printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr ' ' '+' | tr -d '\t\r\n' | base64 -d > /tmp/lumiere-release.keystore 2>/dev/null ;;
+              ignore) printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr ' ' '+' | tr -d '\t\r\n' | base64 -di > /tmp/lumiere-release.keystore 2>/dev/null ;;
+            esac
+          }
+          decoded=""
+          for mode in strip plus ignore; do
+            if try_decode "$mode" && test -s /tmp/lumiere-release.keystore && openssl pkcs12 -info -noout -in /tmp/lumiere-release.keystore -passin "pass:$KEYSTORE_PASSWORD" 2>/dev/null; then
+              decoded="$mode"
+              break
+            fi
+            rm -f /tmp/lumiere-release.keystore
+          done
+          if [ -z "$decoded" ]; then
+            echo "ERRO: nenhum modo decodificou um keystore PKCS12 válido (verifique o segredo ANDROID_KEYSTORE_BASE64)" >&2
+            exit 1
+          fi
+          echo "keystore decodificado (modo $decoded): $(wc -c < /tmp/lumiere-release.keystore) bytes"
           "$BT/zipalign" -f -v 4 "$UNSIGNED" "$ALIGNED"
           "$BT/apksigner" sign \
             --ks /tmp/lumiere-release.keystore \
