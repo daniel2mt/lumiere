@@ -71,6 +71,17 @@ arquivo `.apk` anexado. Não é Play Store.
   navegador do sistema) e os ícones corrigidos foram mantidos.
 
 ### Bugs corrigidos
+- O ícone do launcher ficava com as arestas esbranquiçadas no contorno
+  no celular do Daniel, onde o launcher mostra o ícone redondo: a linha
+  fina e clara que contorna o quadrado original era cortada pela máscara
+  redonda e virava um halo branco. Agora o ícone é gerado arredondado:
+  corta-se 3% da borda do arquivo exato (removendo a linha clara),
+  aplica-se máscara squircle bem arredondada (raio 30%) com antialiasing
+  e fora dela fica transparente, sem halo. O símbolo do meio foi
+  encolhido um pouquinho para ter respiro dentro do ícone redondo
+  (legado 92% do tamanho; foreground 240px em vez de 264px em 432px) —
+  não fica grande demais nem cortado. Verificado com as máscaras de
+  círculo e de squircle, sobre fundo claro para expor qualquer halo.
 - O APK instalado mostrava o ícone branco da tela de boas-vindas (o
   recorte) em vez do primeiro ícone do Daniel: o foreground era composto
   do símbolo recortado, e o Daniel pediu o quadrado preto inteiro, só

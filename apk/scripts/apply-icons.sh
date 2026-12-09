@@ -11,13 +11,25 @@
 # símbolo branco sozinho, NADA de recompor. Todos os ícones abaixo são
 # redimensionamento direto desse arquivo exato.
 #
+# ARREDONDAMENTO (2026-12-09, pedido do Daniel): no celular dele o
+# launcher mostra o ícone redondo, e o quadrado preto ficava com as
+# arestas esbranquiçadas no contorno. Por isso o script, ao gerar os
+# ícones, faz três coisas: (1) corta 3% da borda do original, removendo
+# a linha fina e clara que contorna o quadrado — era ela que, cortada
+# pela máscara redonda, virava o halo esbranquiçado; (2) aplica máscara
+# squircle bem arredondada (raio 30%), com antialiasing supersampled,
+# e fora da máscara fica transparente, sem halo branco; (3) encolhe um
+# pouquinho o símbolo do meio (legado 92% do tamanho; foreground 240px
+# em vez de 264px em 432px) para ter respiro dentro do ícone redondo —
+# o símbolo não fica grande demais nem cortado.
+#
 # Regra do Android adaptativo: o launcher corta o foreground para a
 # máscara (círculo, squircle) e só garante visível o centro de 66dp dos
 # 108dp. Por isso o foreground é o arquivo exato reduzido para caber na
-# área segura (264px a 432px), centralizado num canvas transparente,
+# área segura (240px a 432px), centralizado num canvas transparente,
 # sobre o fundo preto #0E0E11: o quadrado preto inteiro aparece, sem
 # corte, dentro da máscara. O ícone legado/redondo é o arquivo exato
-# redimensionado direto (48/72/96/144/192).
+# redimensionado direto (48/72/96/144/192), arredondado como acima.
 #
 # Fontes, nesta ordem:
 #   1. apk/assets/icons/lumiere-icon-1024.png — o arquivo exato (fonte).
@@ -33,7 +45,8 @@
 # Uso: bash scripts/apply-icons.sh   (a partir de apk/, após `cap add android`)
 # Usa ImageMagick (`convert`) quando disponível; sem ele, instala o
 # Pillow via pip na hora e usa Python+PIL como alternativa. Nunca
-# assume que Pillow já está instalado no runner.
+# assume que Pillow já está instalado no runner. O arredondamento usa
+# sempre Python+PIL (ensure_pil garante a instalação).
 set -euo pipefail
 
 APK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,6 +79,41 @@ ensure_pil() {
 if ! have_convert; then
   ensure_pil
 fi
+# O arredondamento usa sempre Python+PIL.
+ensure_pil
+
+# round_icon <origem> <tamanho-canvas> <tamanho-símbolo> <destino> —
+# gera o ícone arredondado: corta 3% da borda do original (remove a
+# linha fina e clara do contorno), reduz o símbolo, centraliza num
+# canvas transparente e aplica máscara squircle (raio 30% do símbolo)
+# com antialiasing supersampled. Fora da máscara: transparente, sem
+# halo branco. Espelha /tmp/make-rounded.py (gerador dos PNGs vendados).
+round_icon() {
+  python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
+import sys
+from PIL import Image, ImageDraw
+src, out_size, symbol_px, dst = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+SS = 4
+im = Image.open(src).convert('RGBA')
+w, h = im.size
+crop = int(w * 0.03)
+im = im.crop((crop, crop, w - crop, h - crop))
+im = im.resize((symbol_px, symbol_px), Image.LANCZOS)
+canvas = Image.new('RGBA', (out_size, out_size), (0, 0, 0, 0))
+off = (out_size - symbol_px) // 2
+canvas.paste(im, (off, off), im)
+m = Image.new('L', (out_size * SS, out_size * SS), 0)
+d = ImageDraw.Draw(m)
+r = int(0.30 * symbol_px * SS)
+d.rounded_rectangle([off * SS, off * SS, (off + symbol_px) * SS - 1,
+                     (off + symbol_px) * SS - 1], radius=r, fill=255)
+m = m.resize((out_size, out_size), Image.LANCZOS)
+rr, gg, bb, aa = canvas.split()
+aa = Image.composite(aa, Image.new('L', canvas.size, 0), m)
+canvas.putalpha(aa)
+canvas.save(dst)
+PYEOF
+}
 
 # resize_exact <origem> <tamanho> <destino> — quadrado exato (origem já é quadrada).
 resize_exact() {
@@ -98,27 +146,14 @@ PYEOF
 }
 
 # make_foreground <arquivo-exato> <destino-432> — foreground adaptativo:
-# o arquivo exato do Daniel, reduzido para 264x264 (a área segura de
-# 66dp), centralizado num canvas transparente de 432x432. O quadrado
-# preto inteiro aparece dentro da máscara do launcher, sem corte.
-# Nunca usa o recorte da tela de boas-vindas nem o símbolo sozinho.
+# o arquivo exato do Daniel, arredondado e reduzido para 240px (era
+# 264px: símbolo um pouquinho menor, com respiro dentro do ícone
+# redondo), centralizado num canvas transparente de 432x432. O quadrado
+# preto inteiro aparece dentro da máscara do launcher, sem corte e sem
+# arestas esbranquiçadas. Nunca usa o recorte da tela de boas-vindas
+# nem o símbolo sozinho.
 make_foreground() {
-  local src="$1" out="$2"
-  if have_convert; then
-    convert "$src" -resize 264x264 -background none -gravity center -extent 432x432 "$out"
-  else
-    ensure_pil
-    python3 - "$src" "$out" <<'PYEOF'
-import sys
-from PIL import Image
-src, dst = sys.argv[1], sys.argv[2]
-im = Image.open(src).convert('RGBA')
-im = im.resize((264, 264), Image.LANCZOS)
-canvas = Image.new('RGBA', (432, 432), (0, 0, 0, 0))
-canvas.paste(im, ((432 - 264) // 2, (432 - 264) // 2), im)
-canvas.save(dst)
-PYEOF
-  fi
+  round_icon "$1" 432 240 "$2"
 }
 
 # --- escolhe a fonte (só o arquivo exato; nunca o recorte) ---
@@ -143,11 +178,12 @@ if [ -f "$APK_DIR/assets/icons/lumiere-icon-adaptive-background-432.png" ]; then
 fi
 
 # Densidades: tamanho do ícone / tamanho do adaptive (foreground/background).
+# Legado/redondo: ícone arredondado, símbolo a 92% do tamanho (respiro).
 for spec in "mdpi 48 108" "hdpi 72 162" "xhdpi 96 216" "xxhdpi 144 324" "xxxhdpi 192 432"; do
   set -- $spec
   d="$1"; icon="$2"; adapt="$3"
-  resize_exact "$SRC" "$icon" "$RES/mipmap-$d/ic_launcher.png"
-  resize_exact "$SRC" "$icon" "$RES/mipmap-$d/ic_launcher_round.png"
+  round_icon "$SRC" "$icon" $(( icon * 92 / 100 )) "$RES/mipmap-$d/ic_launcher.png"
+  round_icon "$SRC" "$icon" $(( icon * 92 / 100 )) "$RES/mipmap-$d/ic_launcher_round.png"
   resize_exact "$FG432" "$adapt" "$RES/mipmap-$d/ic_launcher_foreground.png"
   if [ -n "$BG" ]; then
     resize_exact "$BG" "$adapt" "$RES/mipmap-$d/ic_launcher_background.png"
@@ -166,4 +202,4 @@ for xml in "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_l
   fi
 done
 
-echo "Ícones do Daniel aplicados em $RES (fonte: $SRC — arquivo exato, só redimensionado; foreground: arquivo exato na área segura de 66dp)."
+echo "Ícones do Daniel aplicados em $RES (fonte: $SRC — arquivo exato, arredondado com respiro; foreground: 240px na área segura de 66dp)."
