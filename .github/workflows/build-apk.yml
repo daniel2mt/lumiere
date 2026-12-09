@@ -109,11 +109,18 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
+        # O setup-android@v3 instala por padrão os pacotes
+        # "tools platform-tools" — mas o Google removeu o pacote
+        # legado "tools" do repositório do SDK (cmdline-tools 16.0),
+        # então o sdkmanager falha com "Failed to find package
+        # 'tools'" e exit 1. Passar a lista explícita desliga esse
+        # padrão e instala só o que o build precisa.
         uses: android-actions/setup-android@v3
         with:
           api-level: 36
           build-tools: 36.0.0
           cmdline-tools-version: 12266719
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Setup Gradle 8.14.3
         # O android/ é gerado aqui pelo `cap add` e NÃO é versionado
