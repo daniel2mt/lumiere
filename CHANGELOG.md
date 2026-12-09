@@ -63,6 +63,12 @@ arquivo `.apk` anexado. Não é Play Store.
   já está instalado.
 - O dist original vai versionado em `apk/www/` (não pode ser refeito no
   GitHub Actions); a camada local e as bibliotecas são geradas no CI.
+- Rebase 1:1 na Lumière original atualizada: o `apk/www/` agora é o dist
+  novo (`index-hsyp3hfm.js`), com a barrinha "Busca pronta" sumindo
+  sozinha em 6 segundos e a classificação brasileira vindo primeiro do
+  TMDB (release_dates/content_ratings, linha BR), sem mudar a versão
+  (continua 1.0). A camada local do APK (Drive embutido, login no
+  navegador do sistema) e os ícones corrigidos foram mantidos.
 
 ### Bugs corrigidos
 - O APK instalado mostrava o ícone da tela de boas-vindas (o recorte)
