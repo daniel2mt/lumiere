@@ -8869,6 +8869,13 @@ export function App() {
     );
     if (a.status === "done") setBgSearchSeen(false);
   }, []);
+  // Switching tabs is leaving the search behind: the "search
+  // ready" bar goes with it instead of following the person
+  // around the app. (The auto-dismiss timer above is the other
+  // half — the bar never outlives a few seconds either way.)
+  useEffect(() => {
+    setBgSearchSeen(true);
+  }, [tab]);
   const openAddSheet = (k: Kind) => {
     setSheetSession((s) => s + 1);
     setSearchRestore(null);
@@ -9147,7 +9154,7 @@ export function App() {
     const found = snap.lines.filter((l) => l.state === "found" || l.state === "added").length;
     return { total, resolved, added, found };
   };
-  type TopNotice = { text: string; busy: boolean; progress?: number | null; onTap?: () => void; onDismiss?: () => void };
+  type TopNotice = { text: string; busy: boolean; progress?: number | null; onTap?: () => void; onDismiss?: () => void; autoDismissMs?: number; onAutoDismiss?: () => void };
   const topNotice: TopNotice | null = (() => {
     if (sheetVisible || !data) return null;
     if (savedJob && !savedJobDismissed) {
@@ -9204,6 +9211,17 @@ export function App() {
       if (bulkJob.phase === "detected") {
         return {
           busy: false,
+          autoDismissMs: 6000,
+          onAutoDismiss: () => {
+            // The bar leaves on its own, but the found titles are
+            // NOT thrown away: the job is parked as a saved job, so
+            // the review is still offered back on the next opening.
+            setSavedJob(bulkJob);
+            setSavedJobDismissed(true);
+            setBulkJob(null);
+            setAddKind(null);
+            setSheetHidden(false);
+          },
           text:
             lang === "en"
               ? `Search ready: ${c.found} titles found — tap to review`
@@ -9222,6 +9240,7 @@ export function App() {
       }
       return {
         busy: false,
+        autoDismissMs: 6000,
         text:
           lang === "en"
             ? `Import finished: ${c.added} added${c.total - c.added > 0 ? `, ${c.total - c.added} did not come in` : ""} — tap to review`
@@ -9257,6 +9276,7 @@ export function App() {
     if (bgSearch && bgSearch.status === "done" && !bgSearchSeen) {
       return {
         busy: false,
+        autoDismissMs: 6000,
         text:
           lang === "en"
             ? `Search ready: ${bgSearch.count} results for “${bgSearch.query}” — tap to see`
@@ -9287,6 +9307,23 @@ export function App() {
     }
     return null;
   })();
+
+  // Completion notices are announcements, not fixtures: a finished
+  // search or import says its piece and leaves on its own after a
+  // few seconds (the X, or a tap, still dismisses it sooner).
+  // Notices that wait for a decision — an import left for review,
+  // a backup to send — carry no autoDismissMs and never leave
+  // on their own. The timer keys off the notice text so it is not
+  // reset by every render (topNotice is rebuilt each render).
+  const topNoticeKey = topNotice?.autoDismissMs ? topNotice.text : null;
+  useEffect(() => {
+    if (!topNotice || !topNotice.autoDismissMs || !topNoticeKey) return;
+    const dismiss = topNotice.onAutoDismiss ?? topNotice.onDismiss;
+    if (!dismiss) return;
+    const id = window.setTimeout(dismiss, topNotice.autoDismissMs);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topNoticeKey]);
 
   // Onboarding gate + interest tabs: until the profile question is
   // answered (settings.interests empty) the app shows the welcome

@@ -2514,10 +2514,86 @@ async function extractBrCandidates(
   }
 }
 
+// TMDB carries the Brazilian certification itself — release_dates
+// for films, content_ratings for series — a deterministic first
+// source for the Classificação Indicativa, before any web-search
+// guessing. "L" = Livre (0); anything else must be one of
+// 10/12/14/16/18. For films the most recent Brazilian release
+// wins (a re-release supersedes the original run — the same rule
+// the deep search already applies to conflicting sources).
+// Needs the user's synced TMDB key; without one it answers null
+// and the deep search runs as before.
+function parseBrCert(raw: unknown): number | null {
+  const s = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (s === "L" || s === "LIVRE") return 0;
+  if (s === "10" || s === "12" || s === "14" || s === "16" || s === "18") return Number(s);
+  return null;
+}
+
+async function tmdbBrRating(
+  ctx: Ctx,
+  item: { kind: string; imdbId: string | null; title: string; originalTitle: string | null; year: number | null },
+): Promise<number | null> {
+  const { tmdb: key } = await artworkKeys(ctx);
+  if (!key) return null;
+  const ref = await tmdbResolveRef(
+    ctx,
+    item.kind as "film" | "series" | "anime",
+    item.imdbId,
+    item.originalTitle ?? item.title,
+    item.year,
+  );
+  if (!ref) return null;
+  try {
+    if (ref.media === "movie") {
+      const d = await fetchJson(
+        `https://api.themoviedb.org/3/movie/${ref.id}/release_dates?api_key=${key}`,
+        9000,
+      );
+      if (!isRecord(d) || !Array.isArray(d["results"])) return null;
+      const br = d["results"].find(
+        (r): r is Record<string, unknown> => isRecord(r) && r["iso_3166_1"] === "BR",
+      );
+      if (!br || !Array.isArray(br["release_dates"])) return null;
+      const dated = br["release_dates"]
+        .filter((r): r is Record<string, unknown> => isRecord(r))
+        .map((r) => ({
+          date: typeof r["release_date"] === "string" ? r["release_date"] : "",
+          cert: parseBrCert(r["certification"]),
+        }))
+        .filter((r): r is { date: string; cert: number } => r.cert !== null)
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      return dated[0]?.cert ?? null;
+    }
+    const d = await fetchJson(
+      `https://api.themoviedb.org/3/tv/${ref.id}/content_ratings?api_key=${key}`,
+      9000,
+    );
+    if (!isRecord(d) || !Array.isArray(d["results"])) return null;
+    const br = d["results"].find(
+      (r): r is Record<string, unknown> => isRecord(r) && r["iso_3166_1"] === "BR",
+    );
+    return br ? parseBrCert(br["rating"]) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupBrRatingDeep(
   ctx: Ctx,
-  item: { title: string; originalTitle: string | null; year: number | null },
+  item: { title: string; originalTitle: string | null; year: number | null; kind: string; imdbId: string | null },
+  skipTmdb = false,
 ): Promise<{ rating: number | null; state: BrRatingState }> {
+  // TMDB first: the Brazilian certification straight from the
+  // source (release_dates for films, content_ratings for series),
+  // no guessing — this is what fixes famous titles the web search
+  // kept missing and stamping N/C (O Senhor dos Anéis and friends).
+  // skipTmdb is only for callers that already tried TMDB for this
+  // title in the same pass.
+  if (!skipTmdb) {
+    const tmdb = await tmdbBrRating(ctx, item);
+    if (tmdb !== null) return { rating: tmdb, state: "ok" };
+  }
   const names = [...new Set([item.title, item.originalTitle].filter((x): x is string => !!x))];
   const queries: string[] = [];
   for (const n of names) {
@@ -5946,16 +6022,36 @@ export const Actions = {
   }),
 
   fillMissingBrRatings: defineAction({
-    description: "Deep-searches the real Brazilian age rating for every catalog title that still has none (skipping titles already confirmed as never released in Brazil), storing the rating and its confidence state so N/C only remains where it is earned.",
+    description: "Deep-searches the real Brazilian age rating for every catalog title that still has none, storing the rating and its confidence state so N/C only remains where it is earned. Runs a cheap deterministic TMDB pass first (which also re-checks titles wrongly stamped as never released in Brazil), then the deep web search for the rest.",
     request: z.object({}),
     response: z.object({ filled: z.number(), tried: z.number() }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items);
-      const missing = rows.filter((r) => r.ageRatingBr === null && r.ageRatingState !== "unreleased").slice(0, 15);
+      const missing = rows.filter((r) => r.ageRatingBr === null);
+      // TMDB-first quick pass (cheap, deterministic, no guessing):
+      // it also re-checks titles wrongly stamped "unreleased" /
+      // "notfound", which the deep search alone would never revisit.
+      const tmdbTried = new Set<number>();
+      const tmdbFixed = new Set<number>();
       let filled = 0;
-      for (const item of missing) {
-        const result = await lookupBrRatingDeep(ctx, item);
+      for (const item of missing.slice(0, 30)) {
+        tmdbTried.add(item.id);
+        const t = await tmdbBrRating(ctx, item);
+        if (t !== null) {
+          filled++;
+          tmdbFixed.add(item.id);
+          await db
+            .update(schema.items)
+            .set({ ageRatingBr: t, ageRatingState: "ok", updatedAt: new Date() })
+            .where(eq(schema.items.id, item.id));
+        }
+      }
+      const deep = rows
+        .filter((r) => r.ageRatingBr === null && r.ageRatingState !== "unreleased" && !tmdbFixed.has(r.id))
+        .slice(0, 15);
+      for (const item of deep) {
+        const result = await lookupBrRatingDeep(ctx, item, tmdbTried.has(item.id));
         if (result.rating !== null) filled++;
         await db
           .update(schema.items)
