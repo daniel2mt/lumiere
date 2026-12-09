@@ -1141,6 +1141,9 @@
   } catch (e) { /* sem o fallback, a mídia segue como antes */ }
 
   /* ---- Cartão só do APK nos Ajustes (chave do Gemini) ----
+     O campo da chave some quando ela já está salva (só uma linha de
+     status + "Trocar chave", 2026-12-09): a chave é pessoal, NUNCA
+     embutida no APK — sem chave salva, o campo aparece para configurar.
      O Drive não tem cartão aqui (e está desativado temporariamente,
      ver LX_DRIVE_DISABLED): o ID de cliente OAuth já vem embutido
      na camada e o código do Drive fica guardado, sem apagar nada. */
@@ -1150,6 +1153,8 @@
         geminiTitle: "Identificação por foto e vídeo (APK)",
         geminiText: "A identificação de uma cena por foto ou vídeo usa a sua chave gratuita do Google Gemini (Google AI Studio), direto do aparelho — igual à chave do TMDB. Sem ela, a câmera tira a foto, mas não identifica o título.",
         geminiPh: "Chave do Google Gemini",
+        geminiConfigured: "Identificação por foto e vídeo configurada.",
+        geminiChange: "Trocar chave",
         save: "Salvar", saved: "Salvo.",
         folderTitle: "Local do backup offline (APK)",
         folderText: "O backup offline salva em Documentos/Lumiere Backup. Escolha outro lugar se quiser deixar mais organizado — o próximo backup já usa a pasta escolhida.",
@@ -1167,6 +1172,8 @@
         geminiTitle: "Photo & video identification (APK)",
         geminiText: "Identifying a scene from a photo or video uses your free Google Gemini key (Google AI Studio), straight from the device — like the TMDB key. Without it, the camera takes the photo but cannot identify the title.",
         geminiPh: "Google Gemini key",
+        geminiConfigured: "Photo & video identification is set up.",
+        geminiChange: "Change key",
         save: "Save", saved: "Saved.",
         folderTitle: "Offline backup location (APK)",
         folderText: "Offline backup saves to Documents/Lumiere Backup. Pick another place if you want it more organized — the next backup already uses the chosen folder.",
@@ -1285,10 +1292,34 @@
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
       wrap.className = "lx-apk-cards";
-      wrap.appendChild(lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); }));
+      var geminiCard = lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); });
+      if (lxGeminiKey()) {
+        // Chave já salva: o campo da API some dos Ajustes (pedido do
+        // Daniel, 2026-12-09) e fica só uma linha de status — a chave
+        // continua guardada no aparelho e a identificação segue
+        // funcionando. "Trocar chave" mostra o campo de novo. A chave
+        // NÃO é embutida no APK: sem chave salva, o campo aparece
+        // para poder configurar (novo aparelho, outro usuário).
+        geminiCard.style.display = "none";
+        var st = document.createElement("div");
+        st.className = "lx-gemini-status";
+        var hp = document.createElement("p");
+        hp.className = "mb-2 text-sm leading-relaxed text-[var(--text)]";
+        hp.textContent = T.geminiConfigured;
+        st.appendChild(hp);
+        var chBtn = document.createElement("button");
+        chBtn.type = "button";
+        chBtn.className = "rounded-full bg-[var(--surface)] px-4 py-2 text-sm font-bold text-[var(--text)]";
+        chBtn.textContent = T.geminiChange;
+        chBtn.addEventListener("click", function () { geminiCard.style.display = ""; });
+        st.appendChild(chBtn);
+        wrap.appendChild(st);
+      }
+      wrap.appendChild(geminiCard);
       wrap.appendChild(lxApkFolderCard());
       return wrap;
     }
+    window.__lxApkBuildCards = lxApkBuildCards;
     function lxApkScanSettings() {
       var heads = document.querySelectorAll("h3");
       var aboutCard = null;

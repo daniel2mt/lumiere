@@ -90,6 +90,8 @@ console.log("== camada lumiere-local-apk.js ==");
 const layerSrc = fs.readFileSync(path.join(root, "www", "assets", "lumiere-local-apk.js"), "utf8");
 check("sem resíduo .lx-ext", !layerSrc.includes("lx-ext"));
 check("sem resíduo lu-updates", !layerSrc.includes("lu-updates"));
+check("sem envoltório de microfone da Web", !layerSrc.includes("VoiceSession"));
+check("polyfill nativo do microfone presente", layerSrc.includes("LxSpeechRecognition"));
 check("sem esconder a câmera", !layerSrc.includes('Identificar pela câmera"]{display:none'));
 check("banco próprio do APK", layerSrc.includes("lumiere-apk-db-v1"));
 check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
@@ -109,6 +111,26 @@ store.set("lumiere-apk-db-v1", JSON.stringify({
   collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [],
   kv: { "synoff:3": { at: Date.now(), data: JSON.stringify({ ok: true, at: Date.now() }) } }, settings: { backupLocation: "drive" },
 }));
+// Cenário do aparelho do Daniel (regressão 2026-12-09): o WebView
+// EXPÕE webkitSpeechRecognition, mas ele é quebrado — o pedido de
+// microfone é negado pelo host e o start() morre com "not-allowed".
+// Antes da correção, o envoltório da Web embrulhava essa API e o
+// polyfill nativo nunca instalava: o microfone só piscava, mesmo com
+// o plugin instalado. A API quebrada tem que existir ANTES do eval.
+let brokenNativeStarted = false;
+function BrokenWebkitSpeechRecognition() {
+  this.lang = ""; this.interimResults = false; this.continuous = false;
+  this.onresult = null; this.onend = null; this.onerror = null; this.onstart = null;
+}
+BrokenWebkitSpeechRecognition.prototype.start = function () {
+  brokenNativeStarted = true;
+  const self = this;
+  setTimeout(function () { if (typeof self.onerror === "function") self.onerror({ error: "not-allowed" }); if (typeof self.onend === "function") self.onend(); }, 0);
+};
+BrokenWebkitSpeechRecognition.prototype.stop = function () {};
+BrokenWebkitSpeechRecognition.prototype.abort = function () {};
+global.webkitSpeechRecognition = BrokenWebkitSpeechRecognition;
+global.SpeechRecognition = undefined;
 eval(layerSrc); // carrega a camada (IIFE) com o stub acima
 
 (async () => {
@@ -174,11 +196,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("login do Drive sem o plugin volta falso", global.__lxOpenDriveAuth(driveAuthUrl) === false);
   global.Capacitor = undefined;
 
-  // Microfone nativo: o WebView do Android não tem SpeechRecognition —
-  // o botão só piscava (a correção resistente da Web só embrulha a API
-  // quando ela existe). O APK entrega a mesma superfície por cima do
-  // reconhecimento de voz nativo do Android; sem o plugin, o microfone
-  // devolve erro em vez de piscar sem fazer nada.
+  // Microfone nativo: o WebView do Android EXPÕE webkitSpeechRecognition,
+  // mas ele é quebrado (o pedido de microfone é negado pelo host) — por
+  // isso o envoltório da Web foi removido no build e o polyfill nativo
+  // é instalado sempre, por cima das duas propriedades. Sem o plugin,
+  // o microfone devolve erro em vez de piscar sem fazer nada.
   check("microfone nativo existe mesmo sem a API do navegador",
     typeof global.SpeechRecognition === "function" && typeof global.webkitSpeechRecognition === "function", typeof global.SpeechRecognition);
   let micStartOpts = null, micHeard = null, micEnded = false, micErr = null;
@@ -208,6 +230,68 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   await new Promise((res) => setTimeout(res, 100));
   check("microfone sem o plugin dá erro em vez de piscar",
     micErr2 === "not-allowed" && micEnded2 === true, { micErr2, micEnded2 });
+
+  // Regressão do aparelho (2026-12-09): mesmo com o
+  // webkitSpeechRecognition quebrado do WebView presente, quem atende
+  // é o polyfill nativo — a API quebrada nunca é chamada.
+  check("microfone no aparelho usa o polyfill nativo, não a API quebrada",
+    global.SpeechRecognition === global.__lxSpeechRecognition
+    && global.webkitSpeechRecognition === global.__lxSpeechRecognition, null);
+  let deviceHeard = null, deviceEnded = false, deviceErr = null;
+  global.Capacitor = { Plugins: { SpeechRecognition: {
+    available: async () => ({ available: true }),
+    requestPermissions: async () => ({ speechRecognition: "granted" }),
+    start: async (o) => { return { matches: ["Clube da Luta"] }; },
+    stop: async () => {},
+  } } };
+  const devMic = new global.SpeechRecognition();
+  devMic.lang = "pt-BR";
+  devMic.onresult = (ev) => { deviceHeard = ev.results[0][0].transcript; };
+  devMic.onend = () => { deviceEnded = true; };
+  devMic.onerror = (ev) => { deviceErr = ev.error; };
+  devMic.start();
+  await new Promise((res) => setTimeout(res, 100));
+  check("microfone no aparelho ouve pelo plugin e a API quebrada nunca é chamada",
+    deviceHeard === "Clube da Luta" && deviceEnded === true && deviceErr === null && brokenNativeStarted === false,
+    { deviceHeard, deviceEnded, deviceErr, brokenNativeStarted });
+
+  // Erro nativo mapeado pela mensagem: "Insufficient permissions"
+  // vira not-allowed (antes virava "network" e o app retentava à toa).
+  global.Capacitor = { Plugins: { SpeechRecognition: {
+    available: async () => ({ available: true }),
+    requestPermissions: async () => ({ speechRecognition: "granted" }),
+    start: async () => { throw new Error("Insufficient permissions"); },
+    stop: async () => {},
+  } } };
+  let permErr = null, permEnded = false;
+  const permMic = new global.SpeechRecognition();
+  permMic.onerror = (ev) => { permErr = ev.error; };
+  permMic.onend = () => { permEnded = true; };
+  permMic.start();
+  await new Promise((res) => setTimeout(res, 100));
+  check("microfone mapeia 'Insufficient permissions' para not-allowed",
+    permErr === "not-allowed" && permEnded === true, { permErr, permEnded });
+
+  // Segundo toque desliga a sessão ativa em vez de abrir outra por cima.
+  let toggleStopCalled = false;
+  let toggleStartResolve = null;
+  global.Capacitor = { Plugins: { SpeechRecognition: {
+    available: async () => ({ available: true }),
+    requestPermissions: async () => ({ speechRecognition: "granted" }),
+    start: async () => new Promise((res) => { toggleStartResolve = res; }),
+    stop: async () => { toggleStopCalled = true; if (toggleStartResolve) { const r = toggleStartResolve; toggleStartResolve = null; r({ matches: [] }); } },
+  } } };
+  let firstEnded = false;
+  const firstMic = new global.SpeechRecognition();
+  firstMic.onend = () => { firstEnded = true; };
+  firstMic.start();
+  await new Promise((res) => setTimeout(res, 50));
+  const secondMic = new global.SpeechRecognition();
+  secondMic.start();
+  await new Promise((res) => setTimeout(res, 100));
+  check("segundo toque desliga a sessão ativa",
+    toggleStopCalled === true && firstEnded === true, { toggleStopCalled, firstEnded });
+  global.Capacitor = undefined;
 
   // Backup offline nativo: o WebView aborta o showDirectoryPicker
   // sozinho e o app entendia como "você cancelou". No APK o seletor
@@ -435,6 +519,36 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("getTitleMedia sem chave usa o cache do fallback",
     media1b.data && media1b.data.trailers && media1b.data.trailers[0].videoId === "SUXWAEX2jlg", media1b.data);
   wikiMock = null;
+
+  // Cartão da chave do Gemini some dos Ajustes quando a chave já está
+  // salva (pedido do Daniel, 2026-12-09). A chave NÃO é embutida no
+  // APK — ela é a chave pessoal do usuário, guardada só no aparelho
+  // (localStorage lumiere-apk-v1). Sem chave salva, o campo continua
+  // aparecendo para poder configurar (novo aparelho, outro usuário).
+  function walkTexts(el, out) {
+    if (!el) return;
+    if (typeof el.textContent === "string" && el.textContent) out.push(el.textContent);
+    (el.children || []).forEach(function (c) { walkTexts(c, out); });
+  }
+  check("nenhuma chave do Gemini embutida no APK", !/AIza[0-9A-Za-z_-]{10,}/.test(layerSrc), null);
+  store.set("lumiere-apk-v1", JSON.stringify({ geminiApiKey: "chave-de-teste" }));
+  const cardsWithKey = global.__lxApkBuildCards();
+  const textsWithKey = []; walkTexts(cardsWithKey, textsWithKey);
+  check("com chave salva, Ajustes mostra só o status e esconde o campo da API",
+    cardsWithKey.children[0].className === "lx-gemini-status"
+    && textsWithKey.join(" ").indexOf("configurada") >= 0
+    && textsWithKey.join(" ").indexOf("Trocar chave") >= 0
+    && cardsWithKey.children[1].style.display === "none", textsWithKey);
+  const photoWithKey = await callAction("identifyFromPhoto", { mimeType: "image/jpeg", dataBase64: Buffer.from("x").toString("base64") });
+  check("com chave salva, a identificação usa a chave guardada (não pede outra)",
+    !!photoWithKey.error && /respondeu com erro/.test(photoWithKey.error) && !/adicione sua chave/.test(photoWithKey.error), photoWithKey);
+  store.set("lumiere-apk-v1", JSON.stringify({}));
+  const cardsNoKey = global.__lxApkBuildCards();
+  const textsNoKey = []; walkTexts(cardsNoKey, textsNoKey);
+  check("sem chave salva, o campo da API continua aparecendo nos Ajustes",
+    cardsNoKey.children[0].className !== "lx-gemini-status"
+    && cardsNoKey.children[0].style.display !== "none"
+    && textsNoKey.join(" ").indexOf("Identificação por foto e vídeo") >= 0, textsNoKey);
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */
   console.log("== vendor/unrar.js (test.rar real) ==");

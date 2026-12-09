@@ -57,6 +57,13 @@ arquivo `.apk` anexado. Não é Play Store.
   Capacitor não tem seletor de pasta do sistema (o do WebView aborta
   sozinho), então não dá para apontar uma pasta qualquer do app
   Arquivos — só estes lugares que o plugin alcança de verdade.
+- O campo da chave do Google Gemini sumiu dos Ajustes quando a chave
+  já está salva: fica só uma linha "Identificação por foto e vídeo
+  configurada." com "Trocar chave". A chave NÃO é embutida no APK —
+  é a chave pessoal do usuário, guardada só no aparelho — então sem
+  chave salva o campo continua aparecendo para poder configurar
+  (novo aparelho, outro usuário). A identificação por foto/vídeo
+  continua usando a chave guardada.
   sugestões fora da lista são as da original — prévia clicável,
   diretor/ator/atriz clicáveis e bios — e não a versão injetada da Web,
   que foi removida.
@@ -243,17 +250,27 @@ arquivo `.apk` anexado. Não é Play Store.
   compartilhada com ele; depois de instalar este build, confira em
   Ajustes se o TMDB aparece como sincronizado e, se não, cole a chave
   lá e toque em sincronizar.
-- O microfone do APK só piscava e não funcionava (busca por voz e
-  ditado das notas): a correção resistente da Web só embrulha a API
-  `SpeechRecognition` quando ela existe, e o WebView do Android NÃO
-  TEM essa API — o app recebia `null` e o botão acendia sem ouvir
-  nada. Agora o APK entrega a mesma superfície (`lang`,
-  `onresult` com `results[0][0].transcript`, `onend`/`onerror`,
-  `start`/`stop`) por cima do reconhecimento de voz nativo do
-  Android (plugin `@capacitor-community/speech-recognition` 8.0.0,
+- O microfone do APK continuava só piscando e não funcionava, mesmo
+  depois da correção com o plugin nativo: a causa real era outra. O
+  WebView do Android EXPÕE `webkitSpeechRecognition` (uma função),
+  mas ela é quebrada na prática — o pedido de microfone vai para o
+  host do WebView e é negado, então o start() morre com
+  "not-allowed". A camada da Web embrulhava essa API quebrada antes
+  do polyfill do APK existir, e o polyfill só instalava quando
+  NENHUMA das duas existia — ou seja, no aparelho de verdade o
+  plugin nativo nunca era usado. Os testes passavam porque em Node
+  não existe `webkitSpeechRecognition` nenhum. Agora o envoltório da
+  Web é removido no build e o polyfill é instalado SEMPRE no APK, por
+  cima das duas propriedades, usando o reconhecimento de voz nativo
+  do Android (plugin `@capacitor-community/speech-recognition` 8.0.0,
   sem chave e sem servidor), com a permissão de microfone
-  (`RECORD_AUDIO`) no manifesto. Sem o plugin, o microfone devolve
-  erro em vez de piscar sem fazer nada.
+  (`RECORD_AUDIO`) no manifesto. O erro nativo também passou a ser
+  mapeado pela mensagem ("Insufficient permissions" vira
+  "not-allowed", "No match" vira "no-speech") em vez de tudo virar
+  "network", e o segundo toque desliga a sessão ativa em vez de
+  abrir outra por cima. Sem o plugin, o microfone devolve erro em vez
+  de piscar sem fazer nada. Na primeira vez, o Android pede a
+  permissão de microfone — é preciso permitir para ouvir.
 - O detalhe no APK não mostrava trailer nem as abas Imagens e
   Vídeo: o bundle da original já tem as duas abas e o trailer com
   checagem dupla, mas elas só aparecem quando `getTitleMedia`
