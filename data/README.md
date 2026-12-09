@@ -1,0 +1,48 @@
+# Lumière DB — banco de títulos e pessoas
+
+Banco de dados do app Lumière, construído aos poucos, em lotes, a partir de
+fontes oficiais públicas — **sem chave de API e sem nomes traduzidos por IA**.
+
+**Regra do Daniel (2026-12-09): o banco só é aplicado no app depois que
+estiver pronto.** Até lá, ele vive aqui, crescendo lote a lote. Nada deste
+banco é consumido pelo app ou pelo APK enquanto estiver incompleto.
+
+## Meta
+
+- **100.000 títulos** — filmes, séries, anime, novelas, doramas, todas as categorias.
+- **Pessoas/bios** — guardar **só a bio** da pessoa. As sugestões de filmes de
+  uma pessoa são consultadas **ao vivo, em tempo real**, nunca guardadas, para
+  ficarem sempre atualizadas.
+
+## Por título, guardamos
+
+| Campo | Regra |
+|---|---|
+| `original` | Obrigatório. Nome original da obra. |
+| `pt_br` | Obrigatório **quando existir** o nome oficial em português do Brasil. |
+| `en_us` | Nome em inglês dos EUA, **mesmo quando o original não for inglês** (ex.: "O Lagosta" / "The Lobster"; se a obra tinha nome original em francês, esse nome francês também tem que estar presente). |
+| `ja` | Anime: nome em japonês, ao lado do inglês. Anime também inclui o nome oficial em português do Brasil quando existir (muitos têm nome oficial brasileiro que virou padrão). |
+| `year` | Ano de lançamento/estreia, quando a fonte informa. |
+| `source` / id da fonte | De onde veio o registro (wikidata, tvmaze, kitsu...). |
+
+Todos os nomes são oficiais, nunca traduzidos por IA. Quando uma fonte não
+traz o nome em português, o campo fica `null` — é preenchido depois por
+outra fonte oficial, nunca inventado.
+
+## Fontes (sem chave)
+
+| Fonte | O que traz | Estado |
+|---|---|---|
+| Wikidata (SPARQL + `wbgetentities`) | Filmes: rótulos pt/en, título original (P1476), ano (P577) | Em uso |
+| TVMaze | Séries: nome original, ano, idioma, gêneros | Em uso |
+| Kitsu | Anime: romaji, inglês, japonês, ano | Em uso |
+| AniList | Anime | **Bloqueado a partir desta máquina (403)** — tentar de novo depois ou trocar por Jikan/Kitsu |
+| Jikan (MyAnimeList) | Anime | Sem resposta nesta máquina — tentar de novo depois |
+| TMDB | Filmes/séries populares, nomes oficiais pt-BR | **Precisa de chave pessoal** — não usada aqui; a chave do Daniel nunca é embutida nem registrada |
+
+## Formato
+
+- Um arquivo JSONL por lote e categoria: `data/titles/NNNN-films.jsonl`,
+  `NNNN-series.jsonl`, `NNNN-anime.jsonl` (um título por linha).
+- Ver `SCHEMA.md` para o esquema exato e `PROGRESS.md` para o progresso.
+- Script de coleta: `data/scripts/fetch_batch.py` (lote = 500 filmes + 500 séries + 100 animes, aproximadamente).

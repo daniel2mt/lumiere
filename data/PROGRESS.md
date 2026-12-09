@@ -1,0 +1,51 @@
+# Lumière DB — progresso
+
+**Meta: 100.000 títulos.** O banco só vai para o app depois que estiver
+pronto (decisão do Daniel, 2026-12-09). Até lá, cresce lote a lote aqui.
+
+## Marcos de 20% (avisar o Daniel quando cada um for atingido)
+
+| Marco | Títulos | Estado |
+|---|---|---|
+| 20% | 20.000 | ⏳ não atingido |
+| 40% | 40.000 | ⏳ não atingido |
+| 60% | 60.000 | ⏳ não atingido |
+| 80% | 80.000 | ⏳ não atingido |
+| 100% | 100.000 | ⏳ não atingido |
+
+## Estado atual
+
+- **Total: 1.085 títulos (1,1% da meta)** — lote 1, 2026-12-09.
+  - Filmes: 500 (Wikidata)
+  - Séries: 485 (TVMaze, páginas 0–1; 15 registros sem nome descartados)
+  - Anime: 100 (Kitsu, 100 mais populares por contagem de usuários)
+- **Pessoas/bios: 0** — ainda não iniciado (só a bio será guardada; sugestões
+  de filmes ficam para consulta ao vivo, não entram no banco).
+
+## Última posição (para retomar — ver também `data/scripts/state.json`)
+
+- Filmes (Wikidata): offset 500 (ordem arbitrária do SPARQL — ver limitação abaixo)
+- Séries (TVMaze): página 2
+- Anime (Kitsu): offset 100
+
+## Limitações conhecidas (não esconder)
+
+1. **Filmes sem ordem de popularidade:** o SPARQL com `ORDER BY sitelinks`
+   estoura o tempo limite do Wikidata, então os lotes de filmes vêm em ordem
+   arbitrária do índice. Ordenar por popularidade é um trabalho futuro
+   (ex.: buscar `sitelinks` por lote de QIDs, ou TMDB com chave pessoal
+   colada localmente pelo Daniel — a chave nunca é registrada aqui).
+2. **AniList e Jikan bloqueados/sem resposta a partir desta máquina**
+   (AniList: 403; Jikan: vazio). Anime está vindo do Kitsu por enquanto.
+3. **pt-BR ausente em séries e animes deste lote** (`pt_br: null`): TVMaze e
+   Kitsu não trazem o nome brasileiro. O preenchimento de `pt_br` por fonte
+   oficial (Wikidata, por título+ano) é um passo de enriquecimento futuro —
+   nunca por tradução automática.
+4. **Novelas e doramas ainda não têm lote próprio** — entram nos próximos
+   lotes (TVMaze cobre parte; Wikidata, o resto).
+
+## Próximos lotes
+
+Lote 2 em diante: repetir `data/scripts/fetch_batch.py <n>` (500 filmes + 500
+séries + 100 animes por lote) e atualizar esta tabela. A cada 20.000 títulos,
+avisar o Daniel.
