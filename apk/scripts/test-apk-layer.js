@@ -28,11 +28,13 @@ class El {
   querySelectorAll() { return []; }
 }
 global.window = global;
+const docListeners = {};
 global.document = {
   head: new El("head"), documentElement: new El("html"), body: new El("body"),
   createElement: (t) => new El(t),
   querySelector: () => null, querySelectorAll: () => [],
-  addEventListener: () => {},
+  addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
+  removeEventListener: (type, fn) => { const a = docListeners[type] || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
 };
 global.localStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -455,6 +457,40 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   lxS.playIntro();
   await new Promise((res) => setTimeout(res, 20));
   check("intro não toca de novo", audioPlays2.length === introBefore + 1, { plays: audioPlays2.length });
+  // BUG da intro (2026-12-09): marcador antigo gasto (APK da V6, em
+  // que a intro vinha ligada junto com todos os sons) não pode calar
+  // a intro — ela toca de novo uma única vez depois da correção,
+  // mesmo para quem já abriu o app antes, sem apagar nada.
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true }));
+  const legacyBefore = audioPlays2.length;
+  lxS.playIntro();
+  await new Promise((res) => setTimeout(res, 20));
+  check("intro com marcador antigo toca de novo uma vez (replay v7)",
+    audioPlays2.length === legacyBefore + 1 && String(audioPlays2[audioPlays2.length - 1].src).indexOf("intro-projetor.mp3") >= 0 && lxS.introPlayed() === true, { plays: audioPlays2.length });
+  lxS.playIntro();
+  await new Promise((res) => setTimeout(res, 20));
+  check("depois do replay, a intro não toca de novo",
+    audioPlays2.length === legacyBefore + 1, { plays: audioPlays2.length });
+  // Com a intro desligada, o replay não é gasto: fica para a
+  // primeira abertura com a intro ligada.
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true, introPlayed: true, soundOn: { intro: false } }));
+  check("intro desligada não toca nem gasta o replay",
+    lxS.playIntro() === false && lxS.introPlayed() === false, { played: lxS.introPlayed() });
+  // Autoplay bloqueado: play recusado não marca como tocada e o
+  // retry no primeiro toque toca a intro (e rearma se recusar de novo).
+  store.set("lumiere-apk-v1", JSON.stringify({ soundsEnabled: true }));
+  let audioReject = true;
+  global.Audio = class { constructor(src) { this.src = src; this.volume = 1; audioPlays2.push(this); } play() { return audioReject ? Promise.reject(new Error("NotAllowedError")) : Promise.resolve(); } };
+  const blockedBefore = audioPlays2.length;
+  lxS.playIntro();
+  await new Promise((res) => setTimeout(res, 20));
+  check("intro recusada pelo autoplay não marca como tocada",
+    lxS.introPlayed() === false && audioPlays2.length === blockedBefore + 1, { plays: audioPlays2.length });
+  audioReject = false;
+  (docListeners.pointerdown || []).slice().forEach((fn) => fn());
+  await new Promise((res) => setTimeout(res, 20));
+  check("retry no primeiro toque toca a intro",
+    lxS.introPlayed() === true && audioPlays2.length === blockedBefore + 2, { plays: audioPlays2.length });
   delete global.Audio;
   delete global.navigator.vibrate;
 

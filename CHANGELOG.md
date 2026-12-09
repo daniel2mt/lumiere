@@ -99,6 +99,17 @@ arquivo `.apk` anexado. Não é Play Store.
   ouvinte), então o som nunca era disparado — agora "Girando…"
   também vale como girar, e há uma rede de segurança que toca o som
   se vir a roleta girando na tela sem o som do giro.
+- Bug da intro corrigido (2026-12-09): com "só a intro ligada", a
+  musiquinha de introdução não tocava no aparelho do Daniel. Causa:
+  o marcador introPlayed já estava gasto desde o APK da V6 (em que
+  a intro vinha ligada junto com todos os sons), então a v7 nem
+  chegava a dar play. Agora o marcador antigo é ignorado uma única
+  vez (introReplayV7): na primeira abertura depois desta correção a
+  intro toca de novo, mesmo para quem já abriu o app antes, sem
+  apagar o catálogo — e só aí os dois marcadores são gravados. Se o
+  WebView recusar o áudio sem gesto do usuário, o retry no primeiro
+  toque agora se rearma a cada recusa, até tocar (antes, armava uma
+  única vez). Com a intro desligada, o replay não é gasto.
 - Transições do onboarding no APK: as páginas da introdução
   (bem-vindo → categorias → extras) agora entram com deslize
   direcional — para a frente, da direita; voltando, da esquerda —

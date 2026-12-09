@@ -447,7 +447,11 @@
        abertura passa em silêncio e a intro fica para a primeira
        abertura depois de ligar os sons. Sem autoplay enganado: o
        WebView bloqueia áudio sem gesto do usuário, então se o play
-       inicial for recusado, tenta de novo no primeiro toque na tela.
+       inicial for recusado, tenta de novo no primeiro toque na tela
+       (e rearma a cada recusa, até tocar). Correção 2026-12-09: o
+       marcador antigo é ignorado uma única vez (introReplayV7), para
+       a intro tocar de novo na primeira abertura depois da correção
+       mesmo para quem já abriu o app antes — sem apagar o catálogo.
      - V7 (2026-12-09): tirando a intro (intocada, pico 0,45), os
        outros 5 sons ficaram bem mais sutis — arquivo com pico 0,15
        (v6 era 0,38) e volume de reprodução 0,6 (roleta 0,7), quase
@@ -558,27 +562,51 @@
   /* A intro toca uma vez só, na primeira abertura com os sons
      ligados. O marcador só é gravado quando o play é aceito: se o
      WebView recusar o áudio sem gesto do usuário, tenta de novo no
-     primeiro toque na tela (uma vez). */
+     primeiro toque na tela (e rearma a cada recusa, até tocar).
+     BUG da intro (2026-12-09): no aparelho do Daniel o marcador
+     introPlayed já estava gasto — ele veio do APK da V6, em que a
+     intro vinha ligada junto com todos os sons — então a v7, com
+     "só a intro ligada", nunca tocava a intro de novo: o primeiro
+     `if` devolvia false antes de qualquer play. Correção: o
+     marcador antigo é ignorado uma única vez (introReplayV7): na
+     primeira abertura depois desta correção a intro toca de novo,
+     mesmo para quem já abriu o app antes, e só aí os dois
+     marcadores são gravados — sem apagar o catálogo nem mexer em
+     nada guardado. Com os sons ou a intro desligados, o replay
+     não é gasto: fica para a primeira abertura com a intro ligada. */
+  var LX_INTRO_REPLAY_KEY = "introReplayV7";
   var lxIntroRetryArmed = false;
+  function lxIntroAlreadyPlayed() {
+    if (!lxApkGet(LX_INTRO_REPLAY_KEY)) return false;
+    return !!lxApkGet("introPlayed");
+  }
+  function lxMarkIntroPlayed() {
+    lxApkSet("introPlayed", true);
+    lxApkSet(LX_INTRO_REPLAY_KEY, true);
+  }
+  function lxArmIntroRetry() {
+    if (lxIntroRetryArmed) return;
+    lxIntroRetryArmed = true;
+    var retry = function () {
+      lxIntroRetryArmed = false;
+      try { document.removeEventListener("pointerdown", retry); } catch (e) {}
+      try { document.removeEventListener("touchstart", retry); } catch (e) {}
+      lxMaybePlayIntro();
+    };
+    try { document.addEventListener("pointerdown", retry); } catch (e) { /* sem o retry, a intro fica para a próxima abertura */ }
+    try { document.addEventListener("touchstart", retry); } catch (e) { /* idem */ }
+  }
   function lxMaybePlayIntro() {
-    if (lxApkGet("introPlayed")) return false;
+    if (lxIntroAlreadyPlayed()) return false;
     if (!lxSoundOn("intro")) return false;
     var p = lxPlaySoundFile("intro", 1);
     if (p && typeof p.then === "function") {
-      p.then(function () { lxApkSet("introPlayed", true); }).catch(function () {
-        if (!lxIntroRetryArmed) {
-          lxIntroRetryArmed = true;
-          try {
-            var retry = function () { try { document.removeEventListener("pointerdown", retry); } catch (e) {} lxMaybePlayIntro(); };
-            document.addEventListener("pointerdown", retry);
-          } catch (e) { /* sem o retry, a intro fica para a próxima abertura */ }
-        }
-      });
+      p.then(function () { lxMarkIntroPlayed(); }).catch(function () { lxArmIntroRetry(); });
       return true;
     }
     /* Sem Audio (nada para tocar) não marca como tocada — tenta de
        novo depois. Com play() sem Promise, o toque foi feito. */
-    if (p) { lxApkSet("introPlayed", true); return true; }
+    if (p) { lxMarkIntroPlayed(); return true; }
     return false;
   }
   /* Classifica um botão no momento do toque (estado ANTES da
@@ -776,7 +804,7 @@
   try { lxMaybePlayIntro(); } catch (e) { /* sem a intro, o app segue */ }
   window.__lxSounds = {
     play: lxPlaySound, haptic: lxHaptic, classify: lxClassifyActionBtn,
-    playIntro: lxMaybePlayIntro, sounds: LX_SOUND_DEFS,
+    playIntro: lxMaybePlayIntro, introPlayed: lxIntroAlreadyPlayed, sounds: LX_SOUND_DEFS,
     soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn,
     soundSetting: lxSoundSetting, rouletteSpinCheck: lxRouletteSpinCheck
   };
