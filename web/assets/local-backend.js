@@ -40,6 +40,13 @@
       settings: defaultSettings()
     };
   }
+  /* Bancos salvos antes de um ajuste existir ganham o valor padrão dele —
+     é assim que o limite do cache fica marcado em 100 MB (a barrinha vai de
+     20 a 300) para quem nunca mexeu nesse ajuste. */
+  function fillDefaultSettings() {
+    var d = defaultSettings();
+    Object.keys(d).forEach(function (k) { if (db.settings[k] === undefined) db.settings[k] = d[k]; });
+  }
   var db = null;
   function saveDb() {
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { /* quota: keep running in memory */ }
@@ -48,7 +55,7 @@
     if (db) return db;
     try {
       var raw = localStorage.getItem(DB_KEY);
-      if (raw) { db = JSON.parse(raw); if (db && db.v === 1 && db.settings) return db; }
+      if (raw) { db = JSON.parse(raw); if (db && db.v === 1 && db.settings) { fillDefaultSettings(); return db; } }
     } catch (e) { /* fall through to fresh db */ }
     db = defaultDb();
     migrateOldWeb();
