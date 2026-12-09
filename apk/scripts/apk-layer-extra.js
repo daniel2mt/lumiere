@@ -37,7 +37,11 @@
        e as abas Imagens/Vídeo nem aparecem), o APK tenta o trailer
        oficial pelo título no Wikidata (P1651) com a mesma checagem
        dupla da original (oEmbed + título casa com a obra) e imagens
-       da Wikipédia — nada inventado, nada sem verificação.
+       da Wikipédia — nada inventado, nada sem verificação. A arte
+       (pôster, fundo, backdrops, screenshots) tem três fontes em
+       ordem: TMDB (chave do usuário), OMDb (chave pública
+       compartilhada) e Wikipédia (artigo pt/en: arquivo "poster" e
+       stills com o título da obra) — ver o bloco "Arte sem chave".
      - Google Drive: OAuth PKCE + API REST do Drive direto do
        aparelho, com o ID do cliente OAuth do próprio app, embutido
        na camada (Google Cloud, projeto lumiere-517209, tipo Android,
@@ -1211,11 +1215,7 @@
       });
       return chain;
     }).catch(function () { return null; });
-    var shotsP = wikiPosters(workTitles, lang).then(function (byTitle) {
-      var out = [];
-      Object.keys(byTitle).forEach(function (k) { var u = byTitle[k]; if (u && out.indexOf(u) < 0) out.push(u); });
-      return out.slice(0, 2);
-    }).catch(function () { return []; });
+    var shotsP = lxKeylessShots(item, lang).catch(function () { return []; });
     return Promise.all([trailerP, shotsP]).then(function (r) {
       return { shots: r[1] || [], trs: r[0] ? [r[0]] : [] };
     });
@@ -1248,6 +1248,185 @@
       ACTIONS.getTitleMedia = lxWrappedGetTitleMedia;
     }
   } catch (e) { /* sem o fallback, a mídia segue como antes */ }
+
+  /* ---- Arte sem chave: pôster, fundo, backdrops e screenshots ----
+     Três fontes, em ordem de prioridade, para quem não sincroniza a
+     chave do TMDB (2026-12-09, pedido do Daniel):
+       1) TMDB (chave do usuário) — a coleta original, intocada
+          (artSources / getTitleMedia): pôsteres, backdrops e
+          screenshots. Quando ela devolve alguma coisa, nada aqui roda.
+       2) OMDb (sem chave do usuário — usa a chave pública
+          compartilhada "thewdb", a mesma que a camada já usa nas
+          buscas): o pôster real da obra, por imdbId ou por título+ano.
+          Testado ao vivo: Clube da Luta devolve o pôster oficial. A
+          identidade é conferida (título ou ano tem que casar) e "N/A"
+          é descartado; se o limite diário compartilhado estourar, só
+          esta fonte falha e a próxima assume.
+       3) Wikipédia (sem chave): o artigo pt/en da obra. O pôster vem
+          do arquivo "poster" do artigo — a miniatura da página NÃO
+          traz o pôster (ele é non-free e o pageimages o exclui,
+          testado ao vivo com Clube da Luta) — e os stills vêm dos
+          outros arquivos do artigo cujo nome traz o título da obra
+          (ex.: "Fight Club fear center.jpg"). Fotos de atores, logos
+          e SVGs são descartados.
+     Fontes descartadas ao vivo: iTunes Search API (devolve 0
+     resultados daqui) e Fanart.tv (exige chave); o JustWatch GraphQL
+     não expõe pôster/backdrop na consulta usada. Nada é inventado:
+     sem pôster verificado numa fonte, não há pôster; sem still, não
+     há backdrop — e, sem still nenhum, o fundo usa o próprio pôster,
+     que é o último recurso que o app já usa. Cache de 7 dias
+     (lx-art-fb). */
+  function lxOmdbPoster(item) {
+    var workTitles = [item.title, item.originalTitle, item.titleEn, item.titleJp, item.trueOriginalTitle].filter(Boolean);
+    function check(d) {
+      if (!d || !d.poster || !/^https?:\/\//.test(d.poster)) return null;
+      var ok = false;
+      if (item.year && d.year && d.year === item.year) ok = true;
+      workTitles.forEach(function (t) { if (d.title && normTitle(d.title) === normTitle(t)) ok = true; });
+      return ok ? d.poster : null;
+    }
+    var p = null;
+    if (item.imdbId) p = omdbById(item.imdbId).then(check).catch(function () { return null; });
+    else p = Promise.resolve(null);
+    return p.then(function (u) {
+      if (u) return u;
+      var t = item.originalTitle || item.title;
+      return omdbByTitle(t, item.year).then(check).catch(function () { return null; });
+    });
+  }
+  function lxWikiArticleImages(titles, lang) {
+    var out = { poster: null, stills: [] };
+    var words = {};
+    (titles || []).forEach(function (t) {
+      String(t || "").toLowerCase().split(/[^a-z0-9à-ú]+/).forEach(function (w) { if (w && w.length >= 4) words[w] = true; });
+    });
+    function oneHost(host) {
+      var list = (titles || []).filter(Boolean).slice(0, 3);
+      if (!list.length) return Promise.resolve(out);
+      var q = "https://" + host + "/w/api.php?action=query&format=json&origin=*&prop=images&redirects=1&imlimit=50&titles=" + encodeURIComponent(list.join("|"));
+      return fetchJsonRetry(q, 9000, 2).then(function (d) {
+        var pages = isRecord(d) && isRecord(d["query"]) ? d["query"]["pages"] : {};
+        var files = [];
+        Object.keys(pages).forEach(function (k) {
+          var imgs = isRecord(pages[k]) && Array.isArray(pages[k]["images"]) ? pages[k]["images"] : [];
+          imgs.forEach(function (im) { if (im && typeof im["title"] === "string" && files.indexOf(im["title"]) < 0) files.push(im["title"]); });
+        });
+        if (!files.length) return out;
+        var q2 = "https://" + host + "/w/api.php?action=query&format=json&origin=*&prop=imageinfo&iiprop=url&iiurlwidth=800&titles=" + encodeURIComponent(files.slice(0, 20).join("|"));
+        return fetchJsonRetry(q2, 9000, 2).then(function (d2) {
+          var p2 = isRecord(d2) && isRecord(d2["query"]) ? d2["query"]["pages"] : {};
+          Object.keys(p2).forEach(function (k) {
+            var pg = p2[k]; if (!isRecord(pg)) return;
+            var ii = Array.isArray(pg["imageinfo"]) ? pg["imageinfo"][0] : null;
+            var u = ii && (ii["thumburl"] || ii["url"]);
+            var name = String(pg["title"] || "").toLowerCase();
+            if (!u || !/\.(jpg|jpeg|png)$/.test(name)) return;
+            if (/(poster|pôster|cartaz)/.test(name)) { if (!out.poster) out.poster = u; return; }
+            if (/logo|svg|banner|icon/.test(name)) return;
+            var hit = false;
+            Object.keys(words).forEach(function (w) { if (name.indexOf(w) >= 0) hit = true; });
+            if (hit && out.stills.indexOf(u) < 0 && out.stills.length < 4) out.stills.push(u);
+          });
+          return out;
+        }).catch(function () { return out; });
+      }).catch(function () { return out; });
+    }
+    var host = (lang === "en" ? "en" : "pt") + ".wikipedia.org";
+    var other = (lang === "en" ? "pt" : "en") + ".wikipedia.org";
+    return oneHost(host).then(function (r) {
+      if (r.poster || r.stills.length) return r;
+      return oneHost(other);
+    });
+  }
+  function lxKeylessShots(item, lang) {
+    var workTitles = [item.title, item.originalTitle, item.titleEn, item.titleJp, item.trueOriginalTitle].filter(Boolean);
+    return lxWikiArticleImages(workTitles, lang).then(function (art) {
+      var out = (art.stills || []).slice(0, 4);
+      return wikiPosters(workTitles, lang).then(function (byTitle) {
+        Object.keys(byTitle).forEach(function (k) { var u = byTitle[k]; if (u && out.indexOf(u) < 0) out.push(u); });
+        if (art.poster && out.indexOf(art.poster) < 0) out.push(art.poster);
+        if (out.length) return out.slice(0, 4);
+        return lxOmdbPoster(item).then(function (u) { return u ? [u] : []; });
+      }).catch(function () { return out; });
+    }).catch(function () { return []; });
+  }
+  function lxKeylessArt(item, lang) {
+    var ck = "lx-art-fb:" + item.id + ":" + (lang === "en" ? "en" : "pt");
+    try {
+      var cached = kvGet(ck, 7 * 24 * 60 * 60 * 1000);
+      if (cached) { var p = JSON.parse(cached); if (p && Array.isArray(p.posters) && Array.isArray(p.backdrops)) return Promise.resolve(p); }
+    } catch (e) { /* sem cache, coleta de novo */ }
+    var workTitles = [item.title, item.originalTitle, item.titleEn, item.titleJp, item.trueOriginalTitle].filter(Boolean);
+    return Promise.all([
+      lxOmdbPoster(item).catch(function () { return null; }),
+      lxWikiArticleImages(workTitles, lang).catch(function () { return { poster: null, stills: [] }; }),
+      wikiPosters(workTitles, lang).catch(function () { return {}; })
+    ]).then(function (r) {
+      var posters = [], backdrops = [];
+      function pushP(u) { if (u && posters.indexOf(u) < 0) posters.push(u); }
+      function pushB(u) { if (u && backdrops.indexOf(u) < 0) backdrops.push(u); }
+      pushP(r[0]);
+      pushP(r[1] && r[1].poster);
+      Object.keys(r[2] || {}).forEach(function (k) { pushP(r[2][k]); });
+      (r[1] && r[1].stills || []).forEach(pushB);
+      if (!backdrops.length && posters.length) pushB(posters[0]);
+      var out = { posters: posters, backdrops: backdrops };
+      try { kvPut(ck, JSON.stringify(out)); } catch (e) { /* sem cache, a arte segue */ }
+      return out;
+    });
+  }
+  try {
+    var lxOrigGetArtOptions = ACTIONS.getArtOptions;
+    if (typeof lxOrigGetArtOptions === "function" && !ACTIONS.getArtOptions.__lxKeylessArt) {
+      var lxWrappedGetArtOptions = function (args) {
+        var item = null;
+        try { item = findItem(args.itemId); } catch (e) { item = null; }
+        return Promise.resolve().then(function () { return lxOrigGetArtOptions(args); }).catch(function () { return null; }).then(function (res) {
+          var base = res && isRecord(res) ? res : { posters: [], backdrops: [], localOnly: true };
+          var posters = Array.isArray(base.posters) ? base.posters.slice() : [];
+          var backdrops = Array.isArray(base.backdrops) ? base.backdrops.slice() : [];
+          if ((posters.length && backdrops.length) || !item) return base;
+          var lang = "pt";
+          try { lang = (loadDb().settings.language === "en") ? "en" : "pt"; } catch (e) { /* pt */ }
+          return lxKeylessArt(item, lang).then(function (fb) {
+            var found = false;
+            fb.posters.forEach(function (u) {
+              if (!posters.some(function (o) { return o && o.url === u; })) { posters.push({ key: "url:" + u, url: u }); found = true; }
+            });
+            fb.backdrops.forEach(function (u) {
+              if (!backdrops.some(function (o) { return o && o.url === u; })) { backdrops.push({ key: "url:" + u, url: u }); found = true; }
+            });
+            if (!found) return base;
+            try { kvPut("artopts:" + item.id, JSON.stringify({ posters: posters.map(function (o) { return o.url; }), backdrops: backdrops.map(function (o) { return o.url; }) })); } catch (e) { /* sem cache, a ficha segue */ }
+            return { posters: posters, backdrops: backdrops, localOnly: false,
+              tmdbKeySet: base.tmdbKeySet, tmdbSyncedAt: base.tmdbSyncedAt || 0 };
+          }).catch(function () { return base; });
+        });
+      };
+      lxWrappedGetArtOptions.__lxKeylessArt = true;
+      ACTIONS.getArtOptions = lxWrappedGetArtOptions;
+    }
+    var lxOrigGetBackdrop = ACTIONS.getBackdrop;
+    if (typeof lxOrigGetBackdrop === "function" && !ACTIONS.getBackdrop.__lxKeylessArt) {
+      var lxWrappedGetBackdrop = function (args) {
+        var item = null;
+        try { item = findItem(args.itemId); } catch (e) { item = null; }
+        return Promise.resolve().then(function () { return lxOrigGetBackdrop(args); }).catch(function () { return null; }).then(function (res) {
+          var url = res && isRecord(res) ? res.url : null;
+          if (url || !item) return { url: url || null };
+          var lang = "pt";
+          try { lang = (loadDb().settings.language === "en") ? "en" : "pt"; } catch (e) { /* pt */ }
+          return lxKeylessArt(item, lang).then(function (fb) {
+            var u = (fb.backdrops && fb.backdrops[0]) || null;
+            if (u) { try { item.backdropUrl = u; saveDb(); } catch (e) { /* sem salvar, o fundo segue */ } }
+            return { url: u };
+          }).catch(function () { return { url: null }; });
+        });
+      };
+      lxWrappedGetBackdrop.__lxKeylessArt = true;
+      ACTIONS.getBackdrop = lxWrappedGetBackdrop;
+    }
+  } catch (e) { /* sem o fallback, a arte segue como antes */ }
 
   /* ---- Cartão só do APK nos Ajustes (chave do Gemini) ----
      O campo da chave some quando ela já está salva (só uma linha de

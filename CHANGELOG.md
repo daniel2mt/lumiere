@@ -102,6 +102,25 @@ arquivo `.apk` anexado. Não é Play Store.
   400 estiver resolvido.
 
 ### Bugs corrigidos
+- Arte sem chave do TMDB: no APK, quem não sincroniza a chave do TMDB
+  ficava sem pôster, fundo, backdrops nem screenshots nos filmes (a
+  coleta original só tem TMDB com chave, TVMaze para séries e
+  AniList/Jikan para animes). Agora a arte tem três fontes, em ordem de
+  prioridade: 1) TMDB (chave do usuário, coleta original, intocada);
+  2) OMDb (sem chave do usuário — chave pública compartilhada, o
+  pôster real da obra, com a identidade conferida por título ou ano);
+  3) Wikipédia (sem chave — o artigo pt/en: o arquivo "poster" como
+  pôster e os arquivos com o título da obra como stills/backdrops;
+  fotos de atores, logos e SVGs são descartados). Nada é inventado:
+  sem pôster verificado, não há pôster; sem still, o fundo usa o
+  próprio pôster, que é o último recurso que o app já usa. Vale para
+  o seletor de pôster/fundo, para o fundo do detalhe e para a aba
+  Imagens; resultado em cache por 7 dias. Fontes testadas e
+  descartadas ao vivo: iTunes Search API (devolve 0 resultados) e
+  Fanart.tv (exige chave); o JustWatch GraphQL não expõe
+  pôster/backdrop. A miniatura da página da Wikipédia não serve para
+  o pôster (o pôster é non-free e o pageimages o exclui — testado com
+  Clube da Luta), por isso o pôster vem dos arquivos do artigo.
 - A classificação indicativa brasileira no APK continuava errada: o
   APK só consultava o TMDB (e só com a chave sincronizada no próprio
   APK), e selos carimbados por passes antigos nunca eram re-checados
@@ -309,6 +328,27 @@ arquivo `.apk` anexado. Não é Play Store.
   Amazon Prime Video e aluguel na Apple TV Store; O Senhor dos Anéis
   volta assinatura, aluguel e compra. O resultado fica em cache por
   7 dias, como na original.
+- O trailer do YouTube não aparecia no APK mesmo com as imagens do
+  TMDB chegando: duas causas. 1) O envoltório do APK só tentava o
+  trailer sem chave quando imagens E trailer vinham vazios juntos —
+  com as imagens do TMDB presentes, o trailer vazio voltava direto,
+  sem segunda chance. Agora o caminho sem chave roda sempre que não
+  há trailer, mesmo com imagens. 2) O único candidato sem chave, o
+  P1651 do Wikidata, é muitas vezes o filme inteiro no YouTube
+  Movies (ex.: Clube da Luta, O Senhor dos Anéis), e o título dele
+  nem tem a palavra "trailer" — a verificação antiga descartava o
+  candidato e não sobrava nada. Agora o trailer passa por verificação
+  TRIPLA antes de aparecer: oEmbed (o vídeo existe, é público e
+  incorporável), título desta obra (palavra trailer/teaser/prévia/PV
+  ou fonte atestada — vídeo do TMDB com type Trailer/Teaser, trailer
+  do Jikan/AniList) e nunca o filme inteiro (YouTube Movies), e
+  miniatura viva no CDN do YouTube; o escolhido é reverificado a
+  cada abertura e trocado quando morre. Também só entram no pool os
+  vídeos do TMDB com type Trailer/Teaser — Clip, Featurette e Behind
+  the Scenes nunca viram trailer. Sem trailer verificado, não há
+  trailer — nada inventado. (Proxies de busca do YouTube — Invidious,
+  Piped, yt.lemnoslife — foram testados ao vivo e estão fora do ar
+  ou instáveis, por isso não são usados como fonte.)
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 

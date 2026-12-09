@@ -49,6 +49,7 @@ let githubReleases = [];
 let tmdbMock = null;
 let wikiMock = null;
 let jwMock = null;
+let omdbMock = null;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
   if (url.indexOf("apis.justwatch.com/graphql") >= 0 && jwMock) {
@@ -61,6 +62,15 @@ global.fetch = async (input, init) => {
   }
   if (url.indexOf("api.github.com/repos/daniel2mt/lumiere/releases") >= 0) {
     return new Response(JSON.stringify(githubReleases), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (url.indexOf("omdbapi.com") >= 0 && omdbMock) {
+    const r = omdbMock(url);
+    if (r !== null && r !== undefined) return new Response(JSON.stringify(r), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  // Checagem 3 do trailer (verificação tripla): a miniatura tem que
+  // existir no CDN do YouTube — o mock a trata como viva.
+  if (url.indexOf("i.ytimg.com/vi/") >= 0) {
+    return new Response("", { status: 200 });
   }
   if (wikiMock) {
     const r = wikiMock(url);
@@ -585,6 +595,59 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("getTitleMedia sem chave usa o cache do fallback",
     media1b.data && media1b.data.trailers && media1b.data.trailers[0].videoId === "SUXWAEX2jlg", media1b.data);
   wikiMock = null;
+
+  // Arte sem chave (pôster, fundo, backdrops, screenshots) — três
+  // fontes em ordem: 1) TMDB (chave do usuário, coleta original);
+  // 2) OMDb (chave pública compartilhada, pôster real com identidade
+  // conferida); 3) Wikipédia (arquivo "poster" do artigo + stills
+  // com o título da obra). Sem chave do TMDB, filmes ficavam sem
+  // arte nenhuma no seletor e no fundo do detalhe.
+  let omdbCalls = 0;
+  omdbMock = (url) => {
+    omdbCalls++;
+    if (url.indexOf("tt0137523") >= 0 || url.indexOf("Fight%20Club") >= 0)
+      return { Title: "Fight Club", Year: "1999", Poster: "https://m.media-amazon.com/images/fight-club-poster.jpg", imdbID: "tt0137523", Response: "True" };
+    return { Response: "False", Error: "Movie not found!" };
+  };
+  wikiMock = (url) => {
+    if (url.indexOf("prop=images") >= 0) {
+      if (url.indexOf("Clube") >= 0 || url.indexOf("Fight") >= 0)
+        return { query: { pages: { 1: { title: "Clube da Luta", images: [
+          { title: "File:Fight Club poster.jpg" }, { title: "File:Fight Club fear center.jpg" },
+          { title: "File:Brad Pitt at Incirlik2.jpg" }, { title: "File:Flag of the United States.svg" } ] } } } };
+      return { query: { pages: { 2: { title: "O Senhor dos Anéis: A Sociedade do Anel", images: [] } } } };
+    }
+    if (url.indexOf("prop=imageinfo") >= 0)
+      return { query: { pages: {
+        10: { title: "File:Fight Club poster.jpg", imageinfo: [{ thumburl: "https://upload.wikimedia.org/fight-club-poster-wiki.jpg", url: "https://upload.wikimedia.org/fight-club-poster-wiki.jpg" }] },
+        11: { title: "File:Fight Club fear center.jpg", imageinfo: [{ thumburl: "https://upload.wikimedia.org/fight-club-still.jpg" }] },
+        12: { title: "File:Brad Pitt at Incirlik2.jpg", imageinfo: [{ thumburl: "https://upload.wikimedia.org/brad-pitt.jpg" }] },
+        13: { title: "File:Flag of the United States.svg", imageinfo: [{ thumburl: "https://upload.wikimedia.org/flag.svg" }] } } } };
+    if (url.indexOf("prop=pageimages") >= 0) return { query: { pages: { 1: { title: "Clube da Luta" } } } };
+    return null;
+  };
+  const art1 = await callAction("getArtOptions", { itemId: 1 });
+  check("getArtOptions sem TMDB traz pôster do OMDb (fonte 2) e still da Wikipédia (fonte 3)",
+    art1.data && art1.data.posters && art1.data.posters.length >= 2
+    && art1.data.posters[0].url === "https://m.media-amazon.com/images/fight-club-poster.jpg"
+    && art1.data.posters.some((p) => p.url === "https://upload.wikimedia.org/fight-club-poster-wiki.jpg")
+    && art1.data.backdrops && art1.data.backdrops.length >= 1
+    && art1.data.backdrops[0].url === "https://upload.wikimedia.org/fight-club-still.jpg"
+    && art1.data.backdrops.every((b) => b.url.indexOf("brad-pitt") < 0 && b.url.indexOf("flag.svg") < 0), art1.data);
+  const callsAfterArt = omdbCalls;
+  const art1b = await callAction("getArtOptions", { itemId: 1 });
+  check("getArtOptions sem chave usa o cache de arte de 7 dias (sem nova chamada ao OMDb)",
+    art1b.data && art1b.data.posters && art1b.data.posters.length >= 2 && omdbCalls === callsAfterArt, { omdbCalls, callsAfterArt });
+  const bd1 = await callAction("getBackdrop", { itemId: 1 });
+  check("getBackdrop sem TMDB usa o still da Wikipédia como fundo",
+    bd1.data && bd1.data.url === "https://upload.wikimedia.org/fight-club-still.jpg", bd1.data);
+  const art2 = await callAction("getArtOptions", { itemId: 2 });
+  check("getArtOptions sem fonte verificada não inventa arte",
+    art2.data && art2.data.posters && art2.data.posters.length === 0
+    && art2.data.backdrops && art2.data.backdrops.length === 0, art2.data);
+  omdbMock = null;
+  wikiMock = null;
+
 
   // Cartão da chave do Gemini some dos Ajustes quando a chave já está
   // salva (pedido do Daniel, 2026-12-09). A chave NÃO é embutida no
