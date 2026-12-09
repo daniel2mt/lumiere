@@ -170,6 +170,28 @@ arquivo `.apk` anexado. Não é Play Store.
   caminho que só existe na máquina de desenvolvimento e nunca no
   runner. A camada v19 agora vai vendada em `apk/scripts/` e o script
   só procura dentro do repositório.
+- O APK mostrava **tudo N/C** na classificação brasileira, enquanto a
+  versão original mostrava os selos normais: a camada local vendada no
+  APK estava desatualizada e o preenchimento automático carimbava
+  `notfound` em todo título que o TMDB não resolvia — inclusive sem
+  nenhuma chave TMDB sincronizada no APK (o APK usa um banco próprio,
+  separado do da original, então a chave sincronizada na original não
+  vai junto) — e o selo N/C aparecia em tudo, sem que nenhuma fonte
+  tivesse dito que a obra não tem classificação no Brasil. Agora a
+  camada do APK foi atualizada com o porte atual da Web v19: o
+  preenchimento só marca quando o TMDB responde de verdade (até 30
+  títulos por abertura, incluindo os já carimbados `notfound` /
+  `unreleased`, que são re-checados), sem a chave não carimba nada
+  falso (o título fica sem selo, como manda a regra do N/C merecido) e
+  vale a edição brasileira mais recente do TMDB (ex.: O Senhor dos
+  Anéis: 12 em 2002, 14 no relançamento de 2026). Além disso, ao
+  sincronizar a chave do TMDB em Ajustes, o APK já preenche as
+  classificações na mesma hora, sem precisar fechar e reabrir o app.
+  Atenção: no APK a chave do TMDB precisa estar sincronizada no
+  próprio APK (Ajustes → TMDB) — a chave da versão original não é
+  compartilhada com ele; depois de instalar este build, confira em
+  Ajustes se o TMDB aparece como sincronizado e, se não, cole a chave
+  lá e toque em sincronizar.
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 

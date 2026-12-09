@@ -46,8 +46,12 @@ global.Capacitor = undefined;
 
 /* ---------- fetch real (stub) ---------- */
 let githubReleases = [];
+let tmdbMock = null;
 global.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  if (url.indexOf("api.themoviedb.org/3") >= 0 && tmdbMock) {
+    return new Response(JSON.stringify(tmdbMock(url)), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   if (url.indexOf("api.github.com/repos/daniel2mt/lumiere/releases") >= 0) {
     return new Response(JSON.stringify(githubReleases), { status: 200, headers: { "Content-Type": "application/json" } });
   }
@@ -82,8 +86,11 @@ check("sem marca da Web", !layerSrc.includes("lumiere-web-db-v1"));
 // loadDb() do fim do arquivo lê o banco do store e o guarda em memória,
 // então semear depois não apareceria para as ações.
 store.set("lumiere-apk-db-v1", JSON.stringify({
-  v: 1, nextItemId: 2, nextCollId: 1,
-  items: [{ id: 1, kind: "film", title: "Clube da Luta", originalTitle: "Fight Club", year: 1999, imdbId: "tt0137523", synopsisPt: null, synopsisEn: "An insomniac office worker..." }],
+  v: 1, nextItemId: 3, nextCollId: 1,
+  items: [{ id: 1, kind: "film", title: "Clube da Luta", originalTitle: "Fight Club", year: 1999, imdbId: "tt0137523", synopsisPt: null, synopsisEn: "An insomniac office worker...", ageRatingBr: null, ageRatingState: null },
+    // Item 2 simula o estrago da versão anterior: carimbado "notfound"
+    // sem que nenhuma fonte tivesse respondido de verdade.
+    { id: 2, kind: "film", title: "O Senhor dos Anéis: A Sociedade do Anel", originalTitle: "The Lord of the Rings: The Fellowship of the Ring", year: 2001, imdbId: "tt0120737", ageRatingBr: null, ageRatingState: "notfound" }],
   collections: [], links: [], dismissed: [], episodes: [], seasonRatings: [], jobs: [], kv: {}, settings: { backupLocation: "drive" },
 }));
 eval(layerSrc); // carrega a camada (IIFE) com o stub acima
@@ -106,9 +113,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   const upd2 = await callAction("checkApkUpdate", {});
   check("checkApkUpdate sem novidade", upd2.data && upd2.data.updateAvailable === false && upd2.data.latestVersion === "1.0.0", upd2);
 
-  // fillMissingSynopses portado: o título semeado não tem sinopse PT.
+  // fillMissingSynopses portado: os títulos semeados não têm sinopse PT.
   const fill1 = await callAction("fillMissingSynopses", {});
-  check("fillMissingSynopses tenta 1 título", fill1.data && fill1.data.tried === 1, fill1);
+  check("fillMissingSynopses tenta 2 títulos", fill1.data && fill1.data.tried === 2, fill1);
   const fill2 = await callAction("fillMissingSynopses", {});
   check("fillMissingSynopses não repete em 30 dias", fill2.data && fill2.data.tried === 0, fill2);
 
@@ -195,6 +202,39 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   // Ação de sugestões da original continua existindo (nativa, não injetada).
   const ext = await callAction("getExternalSuggestions", { itemId: 1, lang: "pt" });
   check("getExternalSuggestions responde", !!ext.data && Array.isArray(ext.data.suggestions), ext);
+
+  // Classificação BR (tudo N/C no APK): a camada vendada estava
+  // desatualizada e o preenchimento carimbava "notfound" em todo
+  // título que o TMDB não resolvia — inclusive sem chave nenhuma —
+  // e o selo N/C aparecia em tudo. Agora o preenchimento só marca
+  // quando o TMDB responde, re-checa os já carimbados e vale a
+  // edição brasileira mais recente.
+  const fillNoKey = await callAction("fillMissingBrRatings", {});
+  const stNoKey = await callAction("getState", {});
+  const it1a = stNoKey.data.items.find((i) => i.id === 1);
+  check("fillMissingBrRatings sem chave não carimba N/C falso",
+    fillNoKey.data && fillNoKey.data.filled === 0 && fillNoKey.data.tried === 2
+    && it1a && it1a.ageRatingBr === null && it1a.ageRatingState !== "notfound", fillNoKey);
+  // O item 2 já vinha carimbado "notfound" da versão anterior; sem
+  // chave não há como re-checá-lo, então o carimbo antigo fica até
+  // a chave existir — e é re-checado assim que ela existe.
+  tmdbMock = (url) => {
+    if (url.indexOf("/configuration") >= 0) return {};
+    const m = url.match(/\/find\/(tt\d+)/);
+    if (m) return { movie_results: [{ id: m[1] === "tt0137523" ? 550 : 120 }], tv_results: [] };
+    if (url.indexOf("/movie/550") >= 0) return { release_dates: { results: [{ iso_3166_1: "BR", release_dates: [{ certification: "18", release_date: "1999-10-15" }, { certification: "16", release_date: "2020-06-01" }] }] } };
+    if (url.indexOf("/movie/120") >= 0) return { release_dates: { results: [{ iso_3166_1: "BR", release_dates: [{ certification: "12", release_date: "2002-01-01" }, { certification: "14", release_date: "2026-01-15" }] }] } };
+    return {};
+  };
+  const sync = await callAction("syncTmdb", { apiKey: "TESTKEY" });
+  check("syncTmdb aceita a chave", sync.data && sync.data.status === "synced", sync);
+  const stRated = await callAction("getState", {});
+  const it1b = stRated.data.items.find((i) => i.id === 1);
+  const it2b = stRated.data.items.find((i) => i.id === 2);
+  check("syncTmdb já preenche a classificação BR (edição mais recente)",
+    it1b && it1b.ageRatingBr === 16 && it1b.ageRatingState === "ok"
+    && it2b && it2b.ageRatingBr === 14 && it2b.ageRatingState === "ok", stRated.data.items);
+  tmdbMock = null;
 
   /* ---------- 2) unrar enrolado, com o test.rar real ---------- */
   console.log("== vendor/unrar.js (test.rar real) ==");
