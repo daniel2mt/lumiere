@@ -3663,31 +3663,118 @@
     var parts = lxFold(name).split(" ").filter(Boolean);
     return parts.length ? parts[parts.length - 1] : "";
   }
-  function lxRankByPopularity(cands) {
+  var LX_RANK_SIGNAL = false; /* a última ordenação achou fama de verdade? */
+  function lxPersonRankCache() { var o = lxApkGet("personRank"); return isRecord(o) ? o : {}; }
+  function lxPersonRankSave(fold, names) {
+    try { var o = lxPersonRankCache(); o[fold] = { names: names.slice(), at: Date.now() }; lxApkSet("personRank", o); } catch (e) {}
+  }
+  function lxPersonRankApply(fold, cands) {
+    /* Ordem guardada de uma ordenação que deu certo antes: aplica aos
+       candidatos frescos, pelo nome — sem rede. */
+    try {
+      var rec = lxPersonRankCache()[fold];
+      if (!rec || !Array.isArray(rec.names) || !rec.names.length) return null;
+      var pos = {};
+      rec.names.forEach(function (n, i) { pos[lxFold(n)] = i; });
+      var ranked = cands.slice();
+      ranked.sort(function (a, b) {
+        var pa = (pos[lxFold(a.name)] === undefined ? 1e6 : pos[lxFold(a.name)]);
+        var pb = (pos[lxFold(b.name)] === undefined ? 1e6 : pos[lxFold(b.name)]);
+        return pa - pb;
+      });
+      var hit = ranked.some(function (c) { return pos[lxFold(c.name)] !== undefined; });
+      return hit ? ranked : null;
+    } catch (e) { return null; }
+  }
+  function lxRankByPopularity(cands, query) {
     /* Popularidade (2026-12-09, 3ª rodada): vários "Tarantino" e o
        mais famoso, Quentin Tarantino, não aparecia primeiro. O nº de
        sitelinks no Wikidata é o termômetro de fama que dá para medir
        no aparelho: ordena os candidatos por ele, sem inventar nada.
-       Se a fonte falhar, vale a ordem do TVMaze, como antes. */
+       Se a fonte falhar, vale a ordem do TVMaze, como antes.
+       7ª rodada (2026-12-10) — por que o Quentin CONTINUAVA sem
+       ficar em primeiro na build #49, mesmo com o corte corrigido
+       na 6ª: o ranking dependia de UMA única chamada ao SPARQL, sem
+       reserva e sem memória. Provado ao vivo (repro com a camada
+       real e rede de verdade): o SPARQL devolve 403 "Please
+       identify your user agent" quando o fetch não manda um
+       User-Agent de navegador — e, no aparelho, a chamada pode
+       estourar o tempo ou ser limitada; sem contagem, o retorno era
+       a ordem alfabética do TVMaze e o corte deixava o Quentin
+       (5º) de fora. E o registro guardado ("personAmbiguity") de
+       uma importação antiga nunca era reordenado: o app guarda o
+       trabalho de detecção e NÃO chama expandConcept de novo para
+       linhas já detectadas (estado "ask"/"found"), então o balão
+       mostrava para sempre os candidatos velhos, do tempo do bug.
+       Agora a fama tem três camadas: (1) sitelinks do SPARQL, com
+       uma tentativa de novo; (2) se falhar, a busca de entidades do
+       Wikidata (wbsearchentities — a mesma API que o app já usa
+       para pôsteres), que devolve os nomes por relevância e põe o
+       Quentin em 2º para "Tarantino"; (3) a ordem guardada da
+       última ordenação que deu certo, aplicada sem rede. Sem sinal
+       nenhum de fama, não corta mais para 4 em ordem alfabética —
+       devolve até 8, para o famoso (5º) ao menos aparecer. */
+    LX_RANK_SIGNAL = false;
     if (!cands || cands.length < 2) return Promise.resolve(cands || []);
-    var values = cands.map(function (c) { return "\"" + String(c.name).replace(/"/g, "") + "\"@en"; }).join(" ");
-    var sparql = "SELECT ?person ?personLabel (COUNT(?sl) AS ?n) WHERE { VALUES ?lab { " + values + " } "
-      + "?person rdfs:label ?lab; wdt:P31 wd:Q5. OPTIONAL { ?sl schema:about ?person. } "
-      + "SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } } GROUP BY ?person ?personLabel ORDER BY DESC(?n)";
-    return fetchJson("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(sparql), 8000)
-      .then(function (res) {
-        var counts = {};
-        var bindings = isRecord(res) && isRecord(res["results"]) && Array.isArray(res["results"]["bindings"]) ? res["results"]["bindings"] : [];
-        bindings.forEach(function (b) {
-          var nm = isRecord(b["personLabel"]) ? b["personLabel"]["value"] : null;
-          var n = isRecord(b["n"]) ? Number(b["n"]["value"]) || 0 : 0;
-          if (nm) counts[lxFold(nm)] = n;
-        });
-        if (!Object.keys(counts).length) return cands;
-        var ranked = cands.slice();
-        ranked.sort(function (a, b) { return (counts[lxFold(b.name)] || 0) - (counts[lxFold(a.name)] || 0); });
-        return ranked;
-      }).catch(function () { return cands; });
+    var fold = lxFold(query || "");
+    var cached = lxPersonRankApply(fold, cands);
+    function sparqlRank() {
+      var values = cands.map(function (c) { return "\"" + String(c.name).replace(/"/g, "") + "\"@en"; }).join(" ");
+      var sparql = "SELECT ?person ?personLabel (COUNT(?sl) AS ?n) WHERE { VALUES ?lab { " + values + " } "
+        + "?person rdfs:label ?lab; wdt:P31 wd:Q5. OPTIONAL { ?sl schema:about ?person. } "
+        + "SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } } GROUP BY ?person ?personLabel ORDER BY DESC(?n)";
+      var fn = (typeof fetchJsonRetry === "function") ? fetchJsonRetry : fetchJson;
+      return fn("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(sparql), 9000, 2)
+        .then(function (res) {
+          var counts = {};
+          var bindings = isRecord(res) && isRecord(res["results"]) && Array.isArray(res["results"]["bindings"]) ? res["results"]["bindings"] : [];
+          bindings.forEach(function (b) {
+            var nm = isRecord(b["personLabel"]) ? b["personLabel"]["value"] : null;
+            var n = isRecord(b["n"]) ? Number(b["n"]["value"]) || 0 : 0;
+            if (nm) counts[lxFold(nm)] = n;
+          });
+          if (!Object.keys(counts).length) return null;
+          var ranked = cands.slice();
+          ranked.sort(function (a, b) { return (counts[lxFold(b.name)] || 0) - (counts[lxFold(a.name)] || 0); });
+          var top = counts[lxFold(ranked[0].name)] || 0;
+          if (top <= 0) return null;
+          return ranked;
+        }).catch(function () { return null; });
+    }
+    function wbRank() {
+      /* Busca de entidades: um sobrenome, uma chamada — os
+         resultados vêm por relevância. O candidato cujo nome exato
+         aparece mais cedo vence; quem não aparece fica por último,
+         na ordem do TVMaze. */
+      var fn = (typeof fetchJsonRetry === "function") ? fetchJsonRetry : fetchJson;
+      return fn("https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&type=item&limit=10&language=en&search=" + encodeURIComponent(query || ""), 9000, 2)
+        .then(function (res) {
+          var list = isRecord(res) && Array.isArray(res["search"]) ? res["search"] : [];
+          if (!list.length) return null;
+          var pos = {};
+          list.forEach(function (s, i) {
+            var lab = isRecord(s) ? String(s["label"] || "") : "";
+            if (lab && pos[lxFold(lab)] === undefined) pos[lxFold(lab)] = i;
+          });
+          var hit = cands.some(function (c) { return pos[lxFold(c.name)] !== undefined; });
+          if (!hit) return null;
+          var ranked = cands.slice();
+          ranked.sort(function (a, b) {
+            var pa = (pos[lxFold(a.name)] === undefined ? 1e6 : pos[lxFold(a.name)]);
+            var pb = (pos[lxFold(b.name)] === undefined ? 1e6 : pos[lxFold(b.name)]);
+            return pa - pb;
+          });
+          return ranked;
+        }).catch(function () { return null; });
+    }
+    return sparqlRank().then(function (ranked) {
+      if (ranked) { LX_RANK_SIGNAL = true; lxPersonRankSave(fold, ranked.map(function (c) { return c.name; })); return ranked; }
+      return wbRank();
+    }).then(function (ranked) {
+      if (ranked) { LX_RANK_SIGNAL = true; lxPersonRankSave(fold, ranked.map(function (c) { return c.name; })); return ranked; }
+      if (cached) { LX_RANK_SIGNAL = true; return cached; }
+      return cands;
+    });
   }
   function lxResolvePersonSurname(query) {
     return fetchJson("https://api.tvmaze.com/search/people?q=" + encodeURIComponent(query))
@@ -3709,8 +3796,11 @@
            alfabética e o Quentin é o 5º, então o slice(0, 4) o
            deixava de fora e ele nunca podia ficar em primeiro, por
            mais famoso que fosse. Agora os 10 primeiros vão para o
-           ranking por sitelinks e só depois ficam os 4 primeiros. */
-        return lxRankByPopularity(out.slice(0, 10)).then(function (ranked) { return (ranked || []).slice(0, 4); });
+           ranking por sitelinks e só depois ficam os 4 primeiros.
+           7ª rodada: com fama de verdade, ficam os 4 primeiros;
+           sem nenhum sinal de fama, ficam até 8 — cortar para 4
+           em ordem alfabética era o que sumia com o Quentin. */
+        return lxRankByPopularity(out.slice(0, 10), query).then(function (ranked) { return (ranked || []).slice(0, LX_RANK_SIGNAL ? 4 : 8); });
       }).catch(function () { return []; });
   }
   function lxAmbiguityStore(key) { var o = lxApkGet(key); return isRecord(o) ? o : {}; }
@@ -3821,6 +3911,7 @@
       function (e) { LX_BULK_ACTIVE = prevBulk; throw e; });
   }
   window.__lxConcepts = { fold: lxFold, surname: lxSurnameOf, resolveSurname: lxResolvePersonSurname, rankByPopularity: lxRankByPopularity,
+    rankSignal: function () { return LX_RANK_SIGNAL; }, rankCacheApply: lxPersonRankApply,
     ambiguity: lxAmbiguityGet, disambiguatedName: lxSagaDisambiguatedName, addFilmography: lxAddFilmography };
 
   /* ---- Tela de importar: não detectados, dúvidas de tipo e coleção (2026-12-09)
@@ -3900,7 +3991,7 @@
   function lxNormTitleLoose(t) {
     return normTitle(String(t || "").replace(/\s*\(\d{4}\)\s*$/, "").trim());
   }
-  var LX_ND_SIG = null, LX_KD_SIG = null, LX_AMB_SIG = null;
+  var LX_ND_SIG = null, LX_KD_SIG = null, LX_AMB_SIG = null, LX_AMB_RERANKED = {};
   var LX_ND_ITEMS_SIG = null, LX_ND_OPEN = false;
   function lxImportCss() {
     try {
@@ -4120,6 +4211,39 @@
     while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
     relevant.forEach(function (k) {
       var rec = store[k];
+      /* 7ª rodada — registro velho: o balão mostrava os candidatos
+         guardados numa importação antiga, do tempo em que o ranking
+         cortava antes de ordenar, e o app nunca chama expandConcept
+         de novo para linhas já detectadas (o trabalho de detecção
+         fica guardado e as linhas "ask"/"found" são puladas). Por
+         isso o Quentin continuava sem aparecer em primeiro mesmo
+         com o ranking corrigido. Na hora de mostrar, reordena pelo
+         ranking guardado; sem ranking guardado, resolve em segundo
+         plano uma vez por sessão e, se a ordem mudar, grava o
+         registro novo e pede outro desenho no próximo escaneamento. */
+      try {
+        var cachedOrder = lxPersonRankApply(lxFold(rec.subject), rec.candidates.map(function (n) { return { name: n }; }));
+        if (cachedOrder) {
+          var newNames = cachedOrder.map(function (c) { return c.name; });
+          if (newNames.join("|") !== rec.candidates.join("|")) {
+            rec.candidates = newNames;
+            var o2 = lxAmbiguityStore("personAmbiguity"); o2[k] = rec; lxApkSet("personAmbiguity", o2);
+            LX_AMB_SIG = null;
+          }
+        } else if (!LX_AMB_RERANKED[lxFold(rec.subject)]) {
+          LX_AMB_RERANKED[lxFold(rec.subject)] = true;
+          lxResolvePersonSurname(rec.subject).then(function (cands) {
+            if (cands && cands.length) {
+              var names = cands.map(function (c) { return c.name; });
+              var o3 = lxAmbiguityStore("personAmbiguity");
+              if (o3[k] && o3[k].candidates.join("|") !== names.join("|")) {
+                o3[k].candidates = names; lxApkSet("personAmbiguity", o3);
+                LX_AMB_SIG = null;
+              }
+            }
+          }).catch(function () {});
+        }
+      } catch (e) {}
       var bal = lxEl("div", "lx-balloon");
       bal.appendChild(lxEl("h4", null, "“" + rec.subject + "” pode ser mais de uma pessoa — de quem é a filmografia?"));
       rec.candidates.forEach(function (name) {
@@ -5096,27 +5220,57 @@
       LX_TOAST_HIDE_TIMER = setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
     } catch (e) {}
   }
-  var LX_TOAST_BAR_H = null, LX_TOAST_BAR_H_AT = 0;
   function lxToastBarHeight() {
     /* Altura da barra inferior do app (a tab bar): o aviso fica
-       ancorado acima dela, sem nunca cobri-la. Mede as fixas no
-       rodapé e guarda por 10 s; sem nada medido, vale 64 px. */
+       ancorado acima dela, sem nunca cobri-la.
+       7ª rodada (2026-12-10) — por que o aviso às vezes ficava no
+       meio e às vezes um pouco acima dos botões: a medida antiga
+       pegava a MAIOR altura entre TODOS os elementos fixos no
+       rodapé (a navegação e a barra da ficha, "Adicionar ao
+       catálogo", têm alturas diferentes) e ainda guardava o valor
+       por 10 s — então a âncora mudava com a tela e ficava velha
+       ao trocar de tela, sem limite nenhum: qualquer elemento fixo
+       mais alto empurrava o aviso para cima. Agora a âncora é
+       determinística: o elemento que o usuário vê no ponto mais
+       baixo da tela (elementFromPoint), subindo até a barra fixa;
+       sem ele, a navegação principal pelo aria-label; sem ela, a
+       barra da ficha; sem nenhuma, 64 px. Sem cache (mede de novo
+       a cada aviso) e com trava entre 56 e 100 px — o aviso nunca
+       mais flutua no meio da tela. */
+    function clampBar(h) { return Math.max(56, Math.min(100, h)); }
+    function fixedBottomBar(el) {
+      var guard = 0;
+      while (el && guard < 8) {
+        var r = null, cs = null;
+        try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) {}
+        try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) {}
+        if (r && cs && cs.position === "fixed") {
+          var vh = window.innerHeight || 0;
+          if (r.bottom >= vh - 2 && r.height >= 30 && r.height <= 140) return r.height;
+          return null;
+        }
+        el = el.parentElement; guard++;
+      }
+      return null;
+    }
     try {
-      if (LX_TOAST_BAR_H !== null && Date.now() - LX_TOAST_BAR_H_AT < 10000) return LX_TOAST_BAR_H;
-      var best = 0;
+      var vh = window.innerHeight || 0, vw = window.innerWidth || 360;
+      var top = null;
+      try { top = (document.elementFromPoint && vh > 0) ? document.elementFromPoint(Math.floor(vw / 2), vh - 4) : null; } catch (e) { top = null; }
+      if (top) { var h0 = fixedBottomBar(top); if (h0 !== null && h0 !== undefined) return clampBar(h0); }
+      var nav = null;
+      try { nav = document.querySelector ? document.querySelector('nav[aria-label="Navegação principal"]') : null; } catch (e) {}
+      if (nav) { var h1 = fixedBottomBar(nav); if (h1 !== null && h1 !== undefined) return clampBar(h1); }
       var els = document.querySelectorAll ? document.querySelectorAll("body *") : [];
       for (var i = 0; i < els.length; i++) {
         var el = els[i], cs = null;
         try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) {}
         if (!cs || cs.position !== "fixed") continue;
-        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-        if (!r) continue;
-        if (r.bottom < (window.innerHeight || 0) - 2) continue;
-        if (r.height > 30 && r.height < 140 && r.height > best) best = r.height;
+        if (String(el.className || "").indexOf("bottom-0") < 0) continue;
+        var h2 = fixedBottomBar(el);
+        if (h2 !== null && h2 !== undefined) return clampBar(h2);
       }
-      LX_TOAST_BAR_H = best > 0 ? best : 64;
-      LX_TOAST_BAR_H_AT = Date.now();
-      return LX_TOAST_BAR_H;
+      return 64;
     } catch (e) { return 64; }
   }
   function lxToastSwipe(banner) {
@@ -5226,6 +5380,7 @@
   try { setInterval(function () { lxLongPressInstall(); lxDetailRemoveScan(); }, 700); } catch (e) {}
   try { lxToastScan(); } catch (e) {}
   window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
+    barHeight: lxToastBarHeight,
     hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan,
     text: function () { return LX_TOAST_TEXT; }, el: function () { return LX_TOAST_EL; } };
 
@@ -5509,6 +5664,25 @@
         + ".lx-coll-menu-btn[aria-expanded=true]{background:#D4A94E;color:#171205;font-weight:700}"
         + ".lx-coll-menu{border:1px solid var(--border);background:var(--surface);border-radius:16px;padding:10px;margin:2px 0 10px}"
         + ".lx-coll-menu .lx-coll-ctrl{margin:0}"
+        /* Nomes longos não esticam a barrinha (2026-12-10, 7ª rodada):
+           provado no código do app — o nome da coleção
+           (.collection-name) só tem transição de cor, sem
+           truncamento e sem limite, e o botão do cartão é flex sem
+           min-width:0; como flex não encolhe abaixo do conteúdo,
+           "Trilogia O Senhor dos Anéis" / "Filmografia de Peter
+           Jackson" empurravam a linha para fora da tela e o app
+           ganhava rolagem para o lado, tudo torto. O mesmo valia
+           para o seletor de "Montar a coleção": um <select> nativo
+           mede a largura pela opção mais comprida. Agora o nome
+           corta com reticências (engole um pouco as palavras, como
+           o Daniel pediu), o seletor encolhe até a largura da tela
+           e a seção nunca rola para o lado. */
+        + ".lx-coll-card .collection-toggle{min-width:0 !important}"
+        + ".lx-coll-card .collection-toggle>span{min-width:0 !important;overflow:hidden !important}"
+        + ".lx-coll-card .collection-name{display:block !important;overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;max-width:100% !important}"
+        + "section[aria-label=\"Coleções\"] select[aria-label=\"Escolher coleção para montar\"]{max-width:100% !important;min-width:0 !important;flex:1 1 auto !important;overflow:hidden;text-overflow:ellipsis}"
+        + "section[aria-label=\"Coleções\"] form input[aria-label=\"Nome da nova coleção\"]{min-width:0 !important;flex:1 1 auto !important}"
+        + "section[aria-label=\"Coleções\"]{overflow-x:clip}"
         + "@media (prefers-reduced-motion:reduce){.lx-coll-open,.lx-coll-layout-anim{animation:none}}";
       document.head.appendChild(st);
       LX_COLL_CSS_DONE = true;

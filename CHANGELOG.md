@@ -284,6 +284,46 @@ arquivo `.apk` anexado. Não é Play Store.
   do polegar. A duração é 2,5 s porque, com esse desenho, ela não
   atrapalha nada; a entrada vem de baixo e a saída desce.
 
+### Correções do teste do Daniel na build #49 (2026-12-10, 7ª rodada)
+
+- Importar — popularidade: escrevendo "Tarantino", o Quentin Tarantino
+  continuava sem aparecer em primeiro, mesmo com o corte corrigido na
+  6ª rodada. A causa, provada ao vivo: o ranking dependia de uma única
+  chamada ao SPARQL do Wikidata, sem reserva e sem memória — ela
+  devolve 403 quando o fetch não manda um User-Agent de navegador, e
+  no aparelho pode estourar o tempo ou ser limitada; sem contagem, o
+  retorno era a ordem alfabética do TVMaze e o Quentin (5º) sumia no
+  corte. E o registro guardado de uma importação antiga nunca era
+  reordenado, porque o app guarda o trabalho de detecção e não chama a
+  detecção de novo para linhas já detectadas. Agora a fama tem três
+  camadas: sitelinks do SPARQL (com uma tentativa de novo), a busca de
+  entidades do Wikidata por relevância (o Quentin é o 2º resultado para
+  "Tarantino"), e a ordem guardada da última ordenação que deu certo,
+  aplicada sem rede. Sem sinal nenhum de fama, não corta mais para 4 —
+  mostra até 8, para o famoso ao menos aparecer. E o balão de
+  ambiguidade reordena o registro velho na hora de mostrar, sem
+  precisar reimportar.
+- Coleções — criar coleção: quando o nome era muito grande (ex.:
+  "Trilogia O Senhor dos Anéis", "Filmografia de Peter Jackson"), a
+  barrinha esticava e quebrava o design do app, com rolagem para o
+  lado. A causa, provada no código do app: o nome da coleção não tinha
+  nenhum truncamento nem limite, e o botão do cartão é flex sem
+  min-width:0 — como flex não encolhe abaixo do conteúdo, o nome
+  comprido empurrava a linha para fora da tela. O mesmo valia para o
+  seletor de "Montar a coleção", que mede a largura pela opção mais
+  comprida. Agora o nome corta com reticências (engole um pouco as
+  palavras), o seletor encolhe até a largura da tela e a aba Coleções
+  nunca mais rola para o lado.
+- Notificação: às vezes ficava no meio, às vezes um pouco acima dos
+  botões da aba de baixo. A causa: a medida antiga pegava a maior
+  altura entre todos os elementos fixos no rodapé (a navegação e a
+  barra da ficha têm alturas diferentes) e ainda guardava o valor por
+  10 segundos — a âncora mudava com a tela e ficava velha ao trocar
+  de tela, sem limite nenhum. Agora a âncora é determinística: mede
+  a barra que o usuário vê no rodapé na hora do aviso (a navegação,
+  ou a barra da ficha), sem guardar valor velho, com trava entre 56
+  e 100 px — o aviso sempre fica logo acima da barra, nunca no meio.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,
