@@ -1493,9 +1493,22 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   // 5ª rodada — pré-aquecimento da primeira abertura do detalhe:
   // decodifica os pôsteres visíveis e monta as camadas do herói fora
   // da tela, para a primeira abertura não dar a mini travadinha.
+  // 10ª rodada: sem nenhum pôster na grade ainda, o aquecimento
+  // retorna false (não marca como feito) para as tentativas de 2 em
+  // 2 s tentarem de novo — por isso o teste entrega um pôster ao
+  // querySelectorAll (o harness aqui o deixa sempre vazio).
+  const warmTile = global.document.createElement("button");
+  warmTile.className = "tile-press";
+  const warmImg = global.document.createElement("img");
+  warmImg.src = "https://example.com/poster-aquecimento.jpg";
+  warmTile.appendChild(warmImg);
+  global.document.body.appendChild(warmTile);
+  const docQSAWarm = global.document.querySelectorAll;
+  global.document.querySelectorAll = (sel) => (sel === ".tile-press img" ? [warmImg] : []);
   check("pré-aquecimento: existe e roda sem travar (sem detalhe aberto)",
     typeof global.__lxWarmup === "object" && typeof global.__lxWarmup.run === "function"
     && global.__lxWarmup.run() === true && global.__lxWarmup.done() === true, null);
+  global.document.querySelectorAll = docQSAWarm;
   // Não detectados: barra em 100% não é mais "ocupado" — as linhas da
   // caixa passam a contar quando a detecção termina.
   const docQSA4 = global.document.querySelectorAll;

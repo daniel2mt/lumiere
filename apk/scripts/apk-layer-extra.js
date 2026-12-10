@@ -1055,22 +1055,33 @@
   try { setInterval(function () { lxHeroScan(); }, 350); } catch (e) { /* sem o intervalo, vale o escaneador */ }
   try { lxHeroScan(); } catch (e) { /* sem o escaneador, o detalhe abre como antes */ }
 
-  /* ---- Pré-aquecimento da primeira abertura do detalhe (2026-12-09, 5ª rodada)
+  /* ---- Pré-aquecimento da primeira abertura do detalhe (2026-12-09, 5ª rodada;
+     reforçado na 10ª rodada, 2026-12-10)
      Daniel: ao tocar no pôster, a transição é bonita, mas SÓ na
      primeira vez dá uma mini travadinha; na segunda e terceira já não
      trava. É o custo da primeira vez: o pôster do detalhe é maior que
      o da grade (decodificação nova, em tamanho maior), e é a primeira
      vez que o compositor monta as camadas da animação do herói. Não
      dá para pré-compilar shader por JavaScript — mas dá para tirar o
-     trabalho pesado do caminho do toque: 2,5 s depois de o app abrir
-     (parado, sem detalhe aberto), decodifica em segundo plano os
-     pôsteres visíveis em tamanho real e força um quadro do clone do
-     herói fora da tela, para o compositor já ter montado as camadas.
-     Discreto: no máximo 4 imagens, só uma vez, só com o app visível,
-     sem rede nova (as URLs já estão em cache) e sem tocar na
-     transição — que continua exatamente como aprovada. Se o aparelho
-     estiver com movimento reduzido ou transições desligadas, não há
-     nada para aquecer. Diagnóstico: window.__lxWarmup {run, done}. */
+     trabalho pesado do caminho do toque.
+     Por que o aquecimento da 5ª rodada não bastava (causa raiz,
+     provada no código): (1) ele só decodificava até 4 pôsteres
+     visíveis, no tamanho da grade — o pôster do detalhe é OUTRO
+     <img> (.detail-poster-in), maior, e a primeira rasterização dele
+     em tamanho grande caía no toque; (2) o quadro forçado do clone
+     tinha 2×3 px — aquece o transform, mas não a rasterização em
+     tamanho real nem a animação de opacidade do detalhe; (3) ele só
+     rodava 2,5 s depois de abrir — quem tocava num pôster antes
+     disso não tinha aquecimento nenhum. Agora: roda mais cedo
+     (1 s), decodifica até 8 pôsteres visíveis, força um quadro do
+     clone EM TAMANHO REAL com a transição verdadeira do herói
+     (320 ms, mesmo easing, translate+scale+border-radius) e roda de
+     novo no primeiro toque se ainda não tiver rodado. Discreto: só
+     uma vez, só com o app visível, sem rede nova (as URLs já estão
+     em cache) e sem tocar na transição — que continua exatamente
+     como aprovada. Se o aparelho estiver com movimento reduzido ou
+     transições desligadas, não há nada para aquecer. Diagnóstico:
+     window.__lxWarmup {run, done}. */
   var LX_WARMUP_DONE = false;
   function lxWarmup() {
     if (LX_WARMUP_DONE) return true;
@@ -1080,10 +1091,28 @@
       if (lxHeroReduced() || lxHeroOff()) { LX_WARMUP_DONE = true; return true; }
       if (document.querySelector && document.querySelector(".detail-open")) return false;
       var imgs = [];
+      var orderedTiles = [];
       try {
         var nodes = document.querySelectorAll ? document.querySelectorAll(".tile-press img") : [];
-        for (var i = 0; i < nodes.length && imgs.length < 4; i++) {
-          var src = nodes[i] && (nodes[i].currentSrc || nodes[i].src);
+        /* Primeiro os visíveis: as imagens da grade são loading="lazy"
+           e as abaixo da dobra nem foram buscadas — aquecer as 8
+           primeiras do DOM quase nunca inclui o pôster tocado quando
+           o Daniel rolou a grade. Visível = retângulo dentro da
+           janela; o resto completa por ordem do DOM. */
+        var vw = (typeof window !== "undefined" && window.innerWidth) || 0;
+        var vh = (typeof window !== "undefined" && window.innerHeight) || 0;
+        var vis = [], rest = [];
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          var r = null;
+          try { r = n.getBoundingClientRect ? n.getBoundingClientRect() : null; } catch (e) { r = null; }
+          var isVis = false;
+          try { isVis = !!(r && r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw); } catch (e) {}
+          (isVis ? vis : rest).push(n);
+        }
+        orderedTiles = vis.concat(rest);
+        for (var j = 0; j < orderedTiles.length && imgs.length < 8; j++) {
+          var src = orderedTiles[j] && (orderedTiles[j].currentSrc || orderedTiles[j].src);
           if (src && imgs.indexOf(src) < 0) imgs.push(src);
         }
       } catch (e) { /* sem os pôsteres, só o compositor aquece */ }
@@ -1094,29 +1123,86 @@
           im.src = src;
           if (im.decode) im.decode().catch(function () {});
         } catch (e) { /* sem a decodificação, vale o voo normal */ }
+        /* Decodifica também no tamanho do detalhe: o <img> do
+           detalhe é outro elemento, maior — sem isto, a primeira
+           rasterização em tamanho grande caía no toque. */
+        try {
+          var imBig = new Image();
+          imBig.decoding = "async";
+          imBig.width = 360;
+          imBig.src = src;
+          if (imBig.decode) imBig.decode().catch(function () {});
+        } catch (e) {}
       });
       try {
+        /* Quadro do clone EM TAMANHO REAL, com a transição
+           verdadeira do herói (320 ms, mesmo easing): o quadro de
+           2×3 px da 5ª rodada não aquecia a rasterização em tamanho
+           real. O clone nasce fora da tela (esquerda, -1000 px) e
+           invisível (opacity 0), voa 24 px e some — nada aparece. */
         var warm = document.createElement("div");
         warm.className = "lx-hero-clone";
-        warm.style.cssText = "position:fixed;left:-100px;top:-100px;width:2px;height:3px;opacity:0;pointer-events:none";
+        /* Tamanho do primeiro pôster VISÍVEL (não o primeiro do DOM,
+           que pode estar abaixo da dobra): o quadro aquece a
+           rasterização no tamanho que o Daniel vai tocar. */
+        var firstTile = orderedTiles.length ? orderedTiles[0] : null;
+        if (!firstTile) {
+          try {
+            var tiles = document.querySelectorAll ? document.querySelectorAll(".tile-press img") : [];
+            firstTile = tiles && tiles.length ? tiles[0] : null;
+          } catch (e) {}
+        }
+        var wRect = firstTile ? lxHeroRectOf(firstTile) : null;
+        var wW = (wRect && wRect.width) || 120, wH = (wRect && wRect.height) || 180;
+        warm.style.cssText = "position:fixed;left:-1000px;top:-1000px;width:" + wW + "px;height:" + wH + "px;opacity:0;pointer-events:none";
         var wimg = document.createElement("img");
         if (imgs[0]) wimg.src = imgs[0];
         warm.appendChild(wimg);
         document.body.appendChild(warm);
         try { if (warm.getBoundingClientRect) warm.getBoundingClientRect(); } catch (e) {}
-        warm.style.transform = "translate3d(10px,10px,0) scale(1.02)";
+        warm.style.transition = "transform " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", border-radius " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", opacity 120ms ease-out";
+        warm.style.transform = "translate3d(24px,0,0) scale(1.05)";
+        warm.style.borderRadius = LX_HERO_DETAIL_RADIUS + "px";
         var remove = function () { try { if (warm.parentElement) warm.parentElement.removeChild(warm); } catch (e) {} };
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(function () { requestAnimationFrame(remove); });
-        else setTimeout(remove, 50);
+        setTimeout(remove, LX_HERO_FWD_MS + 120);
       } catch (e) { /* sem o quadro, vale o voo normal */ }
+      /* Sem nenhum pôster na grade ainda (o React não montou, ou o
+         catálogo está vazio): não marca como feito — as tentativas
+         de 2 em 2 s tentam de novo. Com o catálogo vazio, as 6
+         tentativas se esgotam sozinhas e nada quebra. */
+      if (!imgs.length) return false;
       LX_WARMUP_DONE = true;
       return true;
     } catch (e) { return false; }
   }
   window.__lxWarmup = { run: lxWarmup, done: function () { return LX_WARMUP_DONE; } };
+  /* Disparo com tentativas: o aquecimento de tiro único se perdia
+     para a sessão inteira se aos 2,5 s o app estivesse oculto ou um
+     detalhe aberto (lxWarmup retorna false e nada tentava de novo).
+     Agora tenta 1 s depois de abrir e, se não conseguir, de 2 em 2 s
+     até 6 vezes — e o primeiro toque no app também roda na hora. */
   try {
-    setTimeout(function () { try { lxWarmup(); } catch (e) {} }, 2500);
+    var LX_WARMUP_TRIES = 0;
+    (function lxWarmupTry() {
+      LX_WARMUP_TRIES++;
+      var ok = false;
+      try { ok = lxWarmup(); } catch (e) { ok = false; }
+      if (!ok && LX_WARMUP_TRIES < 6) {
+        try { setTimeout(lxWarmupTry, 2000); } catch (e) {}
+      }
+    });
+    setTimeout(lxWarmupTry, 1000);
   } catch (e) { /* sem o aquecimento, a primeira abertura custa o normal */ }
+  /* Quem toca num pôster antes do aquecimento de 1 s não tinha
+     aquecimento nenhum (5ª rodada). O primeiro toque no app roda o
+     aquecimento na hora — não a tempo do voo desse toque (que já
+     começou), mas a tempo do segundo, e o voo do primeiro já tem o
+     clone encenado no toque. */
+  try {
+    if (typeof document !== "undefined" && document && document.addEventListener) {
+      document.addEventListener("pointerdown", function () { try { lxWarmup(); } catch (e) {} }, true);
+    }
+  } catch (e) {}
 
   /* ---- Sombra maior nas letras do detalhe com o degradê desligado
      (2026-12-09, pedido do Daniel) ----
@@ -4096,6 +4182,191 @@
     } catch (e) {}
     return out;
   }
+  /* ---- Importar: "Não encontrado" marcável + Remover (10ª rodada, 2026-12-10)
+     Daniel: na tela de importar, o título não encontrado fica embaixo
+     com uma caixinha de marcar que NÃO dá para marcar. Causa, provada
+     no bundle da original (App.tsx, linhas da lista de importação em
+     massa): o checkbox da linha é `checked={line.include &&
+     line.state === "found"}` e `disabled={line.state !== "found"}` —
+     ou seja, para "notfound" ele nasce desabilitado POR DESENHO, e
+     mesmo o onChange não marcaria nada (o checked é controlado pelo
+     estado "found"). Não há botão de remover para essas linhas (só o
+     × do balão "Não detectados", que não esconde a linha da lista).
+     A camada NÃO toca no checkbox do React (ele alimenta o "Adicionar
+     todos os marcados", que só leva "found"): ela esconde o checkbox
+     desabilitado da linha "notfound" e põe no lugar um checkbox
+     próprio, marcável, guardado no store da camada; ao marcar,
+     aparece embaixo da linha um botão "Remover". Remover esconde a
+     linha, guarda a remoção (não volta no redesenho nem na varredura
+     seguinte) e tira o título também do balão "Não detectados".
+     Só volta ao clicar "Detectar títulos" de novo — o mesmo
+     combinado dos outros dispensados. Diagnóstico: window.__lxImport
+     {notfoundMarked, notfoundRemoved}. */
+  function lxNotFoundMarked() { var o = lxApkGet("notfoundMarked"); return Array.isArray(o) ? o : []; }
+  function lxNotFoundMarkedSave(list) { try { lxApkSet("notfoundMarked", list); } catch (e) {} }
+  function lxNotFoundRemoved() { var o = lxApkGet("notfoundRemoved"); return Array.isArray(o) ? o : []; }
+  function lxNotFoundRemovedSave(list) { try { lxApkSet("notfoundRemoved", list); } catch (e) {} }
+  function lxNotFoundRender() {
+    var rows = lxImportRows();
+    var marked = lxNotFoundMarked();
+    var removed = lxNotFoundRemoved();
+    rows.forEach(function (r) {
+      if (!r.raw || !r.li) return;
+      var li = r.li;
+      var parent = li.parentElement;
+      var removeRow = null;
+      try { removeRow = parent ? parent.querySelector('.lx-nf-remove-row[data-lx-raw="' + r.raw + '"]') : null; } catch (e) { removeRow = null; }
+      if (removed.indexOf(r.raw) >= 0) {
+        try { li.style.display = "none"; } catch (e) {}
+        try { if (removeRow && removeRow.parentElement) removeRow.parentElement.removeChild(removeRow); } catch (e) {}
+        return;
+      }
+      try { if (li.style && li.style.display === "none") li.style.display = ""; } catch (e) {}
+      var reactCb = null;
+      try {
+        var boxes = li.querySelectorAll ? li.querySelectorAll('input[type="checkbox"]') : [];
+        for (var j = 0; j < boxes.length; j++) {
+          var al = boxes[j].getAttribute ? boxes[j].getAttribute("aria-label") || "" : "";
+          if (al.indexOf("Incluir ") === 0) { reactCb = boxes[j]; break; }
+        }
+      } catch (e) {}
+      if (reactCb) { try { reactCb.style.display = "none"; } catch (e) {} }
+      var isMarked = marked.indexOf(r.raw) >= 0;
+      var cb = null;
+      try { cb = li.querySelector ? li.querySelector(".lx-nf-check") : null; } catch (e) {}
+      if (!cb) {
+        cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "lx-nf-check";
+        cb.setAttribute("aria-label", "Marcar " + r.raw + " para remover");
+        cb.addEventListener("change", function () {
+          var list = lxNotFoundMarked();
+          var at = list.indexOf(r.raw);
+          if (cb.checked && at < 0) list.push(r.raw);
+          if (!cb.checked && at >= 0) list.splice(at, 1);
+          lxNotFoundMarkedSave(list);
+          LX_ND_SIG = null;
+          try { lxImportScan(); } catch (e) {}
+        });
+        try { li.insertBefore(cb, li.firstChild); } catch (e) { try { li.appendChild(cb); } catch (e2) {} }
+      }
+      try { cb.checked = isMarked; } catch (e) {}
+      if (isMarked) {
+        if (!removeRow && parent) {
+          removeRow = lxEl("div", "lx-nf-remove-row");
+          try { removeRow.setAttribute("data-lx-raw", r.raw); } catch (e) {}
+          var rm = lxEl("button", "lx-ghost-btn lx-nf-remove-btn", "Remover");
+          rm.type = "button";
+          rm.setAttribute("aria-label", "Remover " + r.raw + " da importação");
+          rm.addEventListener("click", function () {
+            var rem = lxNotFoundRemoved();
+            if (rem.indexOf(r.raw) < 0) rem.push(r.raw);
+            lxNotFoundRemovedSave(rem);
+            var mk = lxNotFoundMarked();
+            var mi = mk.indexOf(r.raw);
+            if (mi >= 0) { mk.splice(mi, 1); lxNotFoundMarkedSave(mk); }
+            /* Tira também do balão "Não detectados": a linha
+               continua "Não encontrado" na lista e o merge a traria
+               de volta ao balão (6ª rodada). */
+            var s2 = lxNdState();
+            if ((s2.dismissed || []).indexOf(r.raw) < 0) s2.dismissed = (s2.dismissed || []).concat([r.raw]);
+            lxNdSave(s2);
+            try { li.style.display = "none"; } catch (e) {}
+            LX_ND_SIG = null;
+            try { lxImportScan(); } catch (e) {}
+          });
+          removeRow.appendChild(rm);
+          try { parent.insertBefore(removeRow, li.nextSibling); } catch (e) { try { parent.appendChild(removeRow); } catch (e2) {} }
+        }
+      } else if (removeRow) {
+        try { if (removeRow.parentElement) removeRow.parentElement.removeChild(removeRow); } catch (e) {}
+      }
+    });
+  }
+  /* ---- Seletor de pôster/fundo: TMDB discreto (10ª rodada, 2026-12-10)
+     Daniel: o balão para colar a API do TMDB no seletor ("Escolher
+     imagem") é grande demais e incomoda quem não vai colar a chave.
+     Causa, provada no bundle da original (App.tsx:5226-5236): o
+     seletor renderiza o TmdbLinkPanel INTEIRO (campo + botão
+     "Sincronizar com o TMDB" em largura total) sempre que não há
+     sync — só o tutorial de 6 passos é recolhível. O mesmo
+     componente é usado em Ajustes (App.tsx:8270), sem condição de
+     esconder — por isso a correção NÃO mexe no componente: a camada
+     só esconde o painel DENTRO do seletor (o portal com
+     aria-label "Escolher imagem") e põe no lugar um botãozinho
+     discreto "Conectar TMDB" no cantinho. Quem quiser, toca e o
+     painel completo abre ali mesmo; quem não quiser, nem percebe.
+     Depois de sincronizado, o React desmonta o painel sozinho
+     (a condição lê settings.tmdbKeySet && tmdbSyncedAt) e a varredura
+     tira o botãozinho junto — o seletor continua aberto com as
+     novas opções do TMDB. Ajustes fica do jeito que está: o painel
+     de lá não está dentro do portal do seletor e não é tocado.
+     Diagnóstico: window.__lxTmdb {scan}. */
+  function lxTmdbPickerRoot() {
+    try {
+      if (!document.querySelectorAll) return null;
+      var dialogs = document.querySelectorAll('div[role="dialog"]');
+      for (var i = 0; i < dialogs.length; i++) {
+        var al = dialogs[i].getAttribute ? dialogs[i].getAttribute("aria-label") || "" : "";
+        if (al === "Escolher imagem" || al === "Choose image") return dialogs[i];
+      }
+    } catch (e) {}
+    return null;
+  }
+  function lxTmdbPanelRoot(picker) {
+    try {
+      if (!picker || !picker.querySelectorAll) return null;
+      var inputs = picker.querySelectorAll('input[type="password"]');
+      for (var i = 0; i < inputs.length; i++) {
+        var el = inputs[i], guard = 0;
+        while (el && guard < 6) {
+          guard++;
+          var txt = String(el.textContent || "");
+          if (txt.indexOf("Sincronizar com o TMDB") >= 0 || txt.indexOf("Sync with TMDB") >= 0) return el;
+          el = el.parentElement;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function lxTmdbPickerScan() {
+    try {
+      lxImportCss();
+      var picker = lxTmdbPickerRoot();
+      var pill = null;
+      try { pill = document.querySelector ? document.querySelector(".lx-tmdb-pill") : null; } catch (e) {}
+      if (!picker) { try { if (pill && pill.parentElement) pill.parentElement.removeChild(pill); } catch (e) {} return; }
+      var panel = lxTmdbPanelRoot(picker);
+      if (!panel) { try { if (pill && pill.parentElement) pill.parentElement.removeChild(pill); } catch (e) {} return; }
+      var en = false;
+      try { en = (picker.getAttribute && picker.getAttribute("aria-label") || "") === "Choose image"; } catch (e) {}
+      if (!pill) {
+        pill = lxEl("button", "lx-tmdb-pill", "");
+        pill.type = "button";
+        pill.setAttribute("aria-label", en ? "Connect TMDB" : "Conectar TMDB");
+        pill.setAttribute("aria-expanded", "false");
+        var dot = lxEl("span", "lx-tmdb-dot", "");
+        pill.appendChild(dot);
+        pill.appendChild(lxEl("span", null, en ? "Connect TMDB" : "Conectar TMDB"));
+        pill.addEventListener("click", function () {
+          try {
+            var p2 = lxTmdbPanelRoot(lxTmdbPickerRoot());
+            if (!p2) return;
+            var open = p2.style && p2.style.display === "none";
+            p2.style.display = open ? "" : "none";
+            pill.setAttribute("aria-expanded", open ? "true" : "false");
+          } catch (e) {}
+        });
+        try {
+          var wrap = panel.parentElement;
+          if (wrap && wrap.parentElement) wrap.parentElement.insertBefore(pill, wrap);
+          else if (panel.parentElement) panel.parentElement.insertBefore(pill, panel);
+        } catch (e) {}
+        try { panel.style.display = "none"; } catch (e) {}
+      }
+    } catch (e) { /* o seletor segue com o painel como antes */ }
+  }
+  window.__lxTmdb = { scan: lxTmdbPickerScan, picker: lxTmdbPickerRoot, panel: lxTmdbPanelRoot };
   function lxImportDismissRender() {
     var rows = lxImportFoundRows();
     if (!rows.length) return;
@@ -4145,7 +4416,12 @@
         + ".lx-kind-btns{display:flex;gap:6px;flex-shrink:0}"
         + ".lx-kind-btns button{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 10px;font-size:12px;font-weight:600}"
         + ".lx-kind-btns button[disabled]{background:#D4A94E;color:#171205;opacity:.85}"
-        + ".lx-dismiss-import{flex-shrink:0;border-radius:999px;background:var(--surface2);color:var(--dim);width:30px;height:30px;font-size:15px;line-height:1}";
+        + ".lx-dismiss-import{flex-shrink:0;border-radius:999px;background:var(--surface2);color:var(--dim);width:30px;height:30px;font-size:15px;line-height:1}"
+        + ".lx-nf-check{width:20px;height:20px;accent-color:#D4A94E;flex-shrink:0}"
+        + ".lx-nf-remove-row{padding:2px 0 8px 44px}"
+        + ".lx-nf-remove-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 14px;font-size:12px;font-weight:600}"
+        + ".lx-tmdb-pill{margin:4px 0 0 auto;display:flex;width:fit-content;align-items:center;gap:6px;border-radius:999px;background:var(--surface2);color:var(--dim);padding:6px 12px;font-size:12px;font-weight:600}"
+        + ".lx-tmdb-dot{width:8px;height:8px;border-radius:999px;background:#D4A94E;flex-shrink:0}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -4241,8 +4517,13 @@
         /* Sem pôr o raw em `dismissed`, a varredura seguinte o
            recolocava: a linha continua "Não encontrado" na lista e o
            merge a traz de volta — o × parecia não fazer nada (6ª
-           rodada). Dispensado só volta ao clicar "Detectar títulos". */
+           rodada). Dispensado só volta ao clicar "Detectar títulos".
+           10ª rodada: o × do balão também esconde a linha "Não
+           encontrado" da lista (o mesmo combinado do Remover). */
         if ((s2.dismissed || []).indexOf(it.raw) < 0) s2.dismissed = (s2.dismissed || []).concat([it.raw]);
+        var rem0 = lxNotFoundRemoved();
+        if (rem0.indexOf(it.raw) < 0) rem0.push(it.raw);
+        lxNotFoundRemovedSave(rem0);
         lxNdSave(s2); LX_ND_SIG = null; lxImportScan();
       });
       row.appendChild(x);
@@ -5043,6 +5324,8 @@
               /* Detectar de novo traz os dispensados de volta — o
                  mesmo combinado do "Não detectados" (6ª rodada). */
               lxDismissImportSave([]);
+              lxNotFoundRemovedSave([]);
+              lxNotFoundMarkedSave([]);
             });
           }
         }
@@ -5071,6 +5354,8 @@
       var anchor = lxFindAfterListAnchor();
       lxNdRender(anchor);
       lxImportDismissRender();
+      lxNotFoundRender();
+      lxTmdbPickerScan();
       var visible = lxVisibleLineTitles();
       var doubts = lxKindDoubts().filter(function (d) {
         if (!visible.length) return true;
@@ -5116,7 +5401,8 @@
     } catch (e) {}
   }
   window.__lxImport = { scan: lxImportScan, scanSoon: lxImportScanSoon, watchdog: lxImportWatchdog, merge: lxNdMerge, ndState: lxNdState,
-    dismissed: lxDismissedImport, dismissRender: lxImportDismissRender,
+    dismissed: lxDismissedImport, dismissRender: lxImportDismissRender, notfoundRender: lxNotFoundRender,
+    notfoundMarked: lxNotFoundMarked, notfoundRemoved: lxNotFoundRemoved,
     doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; }, isBusy: lxImportBusy,
     reviewGroups: lxReviewGroups, refresh: lxRefreshApp };
   try {
@@ -5145,15 +5431,54 @@
   var LX_SUPPRESS_CLOSED = false;
   var LX_SUPPRESS_SEEN = false;
   var LX_SEARCH_QUERY = "";
+  var LX_SEARCH_KIND = "";
   var LX_SEARCH_LAST_TRY = 0;
   var LX_SEARCH_RESTORED = false;
+  function lxSearchRetypeQuery() {
+    /* Devolve a pesquisa no campo da busca, pelo setter nativo
+       (o React só lê o valor se ele passar pelo setter do
+       prototype) + evento input, para a busca refazer com o
+       cache (10 min) e os resultados voltarem na hora. */
+    try {
+      var inp = lxSearchInputEl();
+      if (!inp || !LX_SEARCH_QUERY) return false;
+      /* O setter nativo do prototype: sem ele, o React ignora a
+         atribuição direta. A consulta do descritor pode lançar se
+         HTMLInputElement não existir (ex.: mini-DOM dos testes):
+         nesse caso cai para a atribuição direta, em vez de a
+         redigitação falhar em silêncio. */
+      var setter = null;
+      try {
+        var proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+        if (proto) setter = Object.getOwnPropertyDescriptor(proto, "value");
+      } catch (e) { setter = null; }
+      if (setter && setter.set) setter.set.call(inp, LX_SEARCH_QUERY);
+      else inp.value = LX_SEARCH_QUERY;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    } catch (e) { return false; }
+  }
   function lxSearchInputEl() {
+    /* O campo de busca DO ADDSHEET — não o filtro do catálogo.
+       Provado na original (App.tsx:3106-3113, igual nas duas cópias):
+       o input da busca tem placeholder "Ex.: Senhor dos Anéis, 2002"
+       e aria-label "Nome do título". O placeholder "Buscar" NÃO
+       existe nele: o único input com placeholder "Buscar ..." é o
+       filtro do catálogo no menu ("Buscar no catálogo…", App.tsx
+       1465-1468), que fica atrás da folha e quase sempre vazio. A
+       versão anterior da camada procurava "Buscar" e por isso
+       (a) lia a pesquisa errada (vazia) no clique em Adicionar e
+       (b) achava que a busca "ainda estava lá" com a folha fechada
+       — falso-positivo permanente. O aria-label não serve sozinho:
+       o cadastro manual tem outro input com o mesmo "Nome do
+       título" (App.tsx:3504), sem placeholder — só o placeholder
+       "Ex.:" é único da busca. */
     try {
       if (!document.querySelectorAll) return null;
       var ins = document.querySelectorAll("input");
       for (var i = 0; i < ins.length; i++) {
         var ph = String((ins[i].getAttribute && ins[i].getAttribute("placeholder")) || "");
-        if (ph.indexOf("Buscar") >= 0) return ins[i];
+        if (ph.indexOf("Ex.:") === 0) return ins[i];
       }
     } catch (e) {}
     return null;
@@ -5201,27 +5526,39 @@
   }
   function lxSearchRestore() {
     /* Depois de fechar a telinha, a busca tem que continuar lá: se a
-       tela de busca sumiu junto, reabre a busca e devolve a pesquisa. */
+       tela de busca sumiu junto, reabre a busca e devolve a pesquisa.
+       10ª rodada (2026-12-10) — a restauração das rodadas 43/44
+       NUNCA funcionou, e essa é a causa raiz do "a busca some ao
+       adicionar" pela terceira vez: ela clicava num botão com o
+       texto "Buscar" — mas esse botão só existe DENTRO da folha de
+       adicionar (a aba "Buscar" do AddSheet, App.tsx:3075); com a
+       folha fechada (a raiz desmonta o AddSheet no onAdded, App.tsx:
+       9653-9675, setAddKind(null) + openItem), não há botão nenhum
+       com esse texto na tela do menu, o clique caía no vazio e o
+       LX_SEARCH_RESTORED era marcado como feito mesmo sem reabrir
+       nada. Agora a restauração reabre a folha pelo botão de
+       adicionar da aba (lxOpenAddSheetForKind, o mesmo caminho que
+       já funciona nos avisos da camada) e só marca como restaurado
+       depois de o campo de busca existir e a pesquisa ter sido
+       redigitada — com tentativas, porque a folha monta de forma
+       assíncrona. */
     try {
       if (LX_SEARCH_RESTORED || !LX_SEARCH_QUERY) return;
-      if (lxSearchInputEl()) { LX_SEARCH_RESTORED = true; return; }
-      var btns = document.querySelectorAll ? document.querySelectorAll("button") : [];
-      for (var i = 0; i < btns.length; i++) {
-        var t = String(btns[i].textContent || "").trim();
-        if (t === "Buscar" || t.indexOf("Buscar no catálogo") === 0) { btns[i].click(); break; }
-      }
-      LX_SEARCH_RESTORED = true;
-      setTimeout(function () {
+      if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) LX_SEARCH_RESTORED = true; return; }
+      var kind = LX_SEARCH_KIND || lxCurrentTabKind() || "film";
+      if (kind === "collections" || kind === "settings") kind = "film";
+      var opened = false;
+      try { opened = lxOpenAddSheetForKind(kind); } catch (e) { opened = false; }
+      if (!opened) { LX_SEARCH_RESTORED = true; return; }
+      var tries = 0;
+      (function waitInput() {
+        tries++;
         try {
-          var inp = lxSearchInputEl();
-          if (inp) {
-            var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement && window.HTMLInputElement.prototype, "value");
-            if (setter && setter.set) setter.set.call(inp, LX_SEARCH_QUERY);
-            else inp.value = LX_SEARCH_QUERY;
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-          }
+          if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) { LX_SEARCH_RESTORED = true; return; } }
         } catch (e) {}
-      }, 600);
+        if (tries < 14) { try { setTimeout(waitInput, 250); } catch (e) { LX_SEARCH_RESTORED = true; } }
+        else LX_SEARCH_RESTORED = true;
+      })();
     } catch (e) {}
   }
   function lxSearchSuppressCheck() {
@@ -5240,21 +5577,68 @@
     LX_SEARCH_LAST_TRY = Date.now();
     lxCloseCatalogDetail();
   }
+  function lxSearchArm() {
+    /* Guarda a pesquisa e o tipo ANTES de a folha fechar, e arma a
+       supressão do detalhe por 30 s. Chamado no clique em Adicionar
+       — depois que a folha fecha, não há mais de onde ler. */
+    try { var inp = lxSearchInputEl(); LX_SEARCH_QUERY = inp ? String(inp.value || "") : ""; } catch (e) { LX_SEARCH_QUERY = ""; }
+    try {
+      /* O tipo da folha: a aba ativa na navegação — cai para o
+         título da folha ("Adicionar filme/série/anime") se a
+         navegação não responder. */
+      LX_SEARCH_KIND = lxCurrentTabKind() || "";
+      if (!LX_SEARCH_KIND) {
+        var heads = document.querySelectorAll ? document.querySelectorAll("h2") : [];
+        for (var hi = 0; hi < heads.length; hi++) {
+          var ht = String(heads[hi].textContent || "");
+          if (ht.indexOf("Adicionar filme") >= 0) { LX_SEARCH_KIND = "film"; break; }
+          if (ht.indexOf("Adicionar série") >= 0) { LX_SEARCH_KIND = "series"; break; }
+          if (ht.indexOf("Adicionar anime") >= 0) { LX_SEARCH_KIND = "anime"; break; }
+        }
+      }
+    } catch (e) { LX_SEARCH_KIND = ""; }
+    LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000;
+    LX_SUPPRESS_CLOSED = false;
+    LX_SUPPRESS_SEEN = false;
+    LX_SEARCH_RESTORED = false;
+  }
+  function lxSearchArmForSheetButton(t) {
+    /* Prévia e cadastro manual (10ª rodada, análise profunda): os
+       botões "Adicionar ao catálogo" (prévia, App.tsx:2239-2240, e
+       cadastro manual, App.tsx:3537) e "Já está no seu catálogo —
+       abrir" (prévia, App.tsx:2225) chamam o mesmo onAdded da raiz
+       (desmontam a folha e abrem o detalhe) mas NÃO estão em
+       li.tile-press — o listener antigo nunca armava a supressão
+       neles, e a busca morria sem ninguém para restaurá-la. Esses
+       botões não têm aria-label: identifica pelo texto. Só arma com
+       a folha aberta (o campo de busca existe): no menu ou no
+       detalhe não há botão com esse texto, e a guarda impede armar
+       por engano. */
+    try {
+      if (!lxSearchInputEl()) return false;
+      var b = t && t.closest ? t.closest("button") : null;
+      if (!b) return false;
+      var txt = String(b.textContent || "").trim();
+      if (txt.indexOf("Adicionar ao catálogo") === 0 || txt.indexOf("Add to catalog") === 0 ||
+          txt.indexOf("Já está no seu catálogo") === 0 || txt.indexOf("Already in your catalog") === 0) {
+        lxSearchArm();
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
   try {
     if (typeof document !== "undefined" && document.addEventListener) {
       document.addEventListener("click", function (ev) {
         try {
           var t = ev.target;
           if (!t || !t.closest) return;
+          if (lxSearchArmForSheetButton(t)) return;
           var row = t.closest("li.tile-press");
           if (!row) return;
           var addBtn = t.closest('button[aria-label^="Adicionar "]');
           if (addBtn) {
-            try { var inp = lxSearchInputEl(); LX_SEARCH_QUERY = inp ? String(inp.value || "") : ""; } catch (e) { LX_SEARCH_QUERY = ""; }
-            LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000;
-            LX_SUPPRESS_CLOSED = false;
-            LX_SUPPRESS_SEEN = false;
-            LX_SEARCH_RESTORED = false;
+            lxSearchArm();
             return;
           }
           if (t.closest('button[aria-label^="Ver detalhes"]')) return;
@@ -5276,7 +5660,8 @@
     suppressCheck: lxSearchSuppressCheck, seenDetail: function () { return LX_SUPPRESS_SEEN; },
     isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
     closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent,
-    fixTags: lxSearchFixTags, setTrueKind: lxSearchTrueKindPut,
+    fixTags: lxSearchFixTags, setTrueKind: lxSearchTrueKindPut, restore: lxSearchRestore, retype: lxSearchRetypeQuery,
+    query: function () { return LX_SEARCH_QUERY; }, kind: function () { return LX_SEARCH_KIND; },
     trueKinds: function () { return LX_SEARCH_TRUE_KIND; } };
 
   /* ---- Notificações de cima: 1,5 s, listrinha dourada, entrada e saída fluidas (2026-12-09)

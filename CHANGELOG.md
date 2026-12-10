@@ -396,6 +396,78 @@ arquivo `.apk` anexado. Não é Play Store.
   tempo) e no aviso da camada (toque longo, coleção, favorito). Sem
   valor guardado — ou com um inválido — vale 2,5 s.
 
+### Correções do teste do Daniel na build #52 (2026-12-10, 10ª rodada)
+
+- Importar — "Não encontrado" marcável: na tela de importar, o título
+  não encontrado ficava embaixo com uma caixinha de marcar que não
+  marcava. Causa, provada no código da original: o checkbox da linha
+  é `checked={include && state === "found"}` e
+  `disabled={state !== "found"}` — para "notfound" ele nasce
+  desabilitado por desenho, e não havia botão de remover para essas
+  linhas (só o × do balão "Não detectados", que não escondia a linha
+  da lista). Agora a linha "não encontrado" tem uma caixinha própria,
+  marcável; ao marcar, aparece "Remover" embaixo da linha. Remover
+  esconde a linha e guarda a remoção — na varredura seguinte e
+  quando o app redesenha a tela, o item volta escondido, e sai também
+  do balão "Não detectados". O × do balão também esconde a linha da
+  lista agora. Só volta ao clicar "Detectar títulos" de novo, como os
+  outros dispensados. O checkbox do app não é tocado: o "Adicionar
+  todos os marcados" só leva os encontrados, como antes.
+- Busca some ao adicionar: ao procurar um título e tocar em Adicionar
+  (mesmo só no cantinho de adicionar), a pesquisa sumia e o app
+  voltava ao menu. Causa raiz, provada no código da original: o
+  `onAdded` da raiz sempre fecha a folha de adicionar
+  (`setAddKind(null)`) e abre a ficha do item — a restauração das
+  rodadas anteriores clicava num botão "Buscar" que só existe dentro
+  da folha já fechada, então o clique caía no vazio. A análise
+  profunda da 10ª rodada achou mais um defeito no mesmo caminho: o
+  campo de busca da folha tem placeholder "Ex.: Senhor dos Anéis,
+  2002" e aria-label "Nome do título" — nunca "Buscar" — e o único
+  input com "Buscar" é o filtro do catálogo atrás da folha, que a
+  camada lia por engano (pesquisa vazia, e falso-positivo de que a
+  busca "ainda estava lá"). Agora a camada lê o campo certo da folha,
+  guarda a pesquisa e o tipo no clique em Adicionar, fecha a ficha do
+  item sozinha quando ela aparece e reabre a folha pelo botão de
+  adicionar da aba, redigitando a pesquisa — a busca só some ao tocar
+  no × ou fora da folha. O mesmo vale para a prévia ("Adicionar ao
+  catálogo") e o cadastro manual, que usam o mesmo onAdded mas não
+  estavam no caminho da correção. O campo de busca também aceita a
+  redigitação pelo caminho direto quando o acesso ao setter nativo
+  não existe.
+- Flick no pôster no primeiro clique: ao tocar pela primeira vez num
+  pôster depois de abrir o app, dava um flickzinho ao abrir o detalhe;
+  na segunda vez já não dava. Causa, provada no código: é o custo da
+  primeira vez do compositor — o pôster do detalhe é outro
+  `<img>`, maior que o da grade, e o aquecimento anterior só
+  decodificava 4 pôsteres no tamanho da grade e forçava um quadro de
+  2×3 px, 2,5 s depois de abrir — e, se nesse momento o app estivesse
+  oculto ou um detalhe aberto, o aquecimento se perdia para a sessão
+  inteira, sem nova tentativa. Agora o aquecimento roda mais cedo
+  (1 s), decodifica até 8 pôsteres — primeiro os visíveis na tela,
+  não os primeiros do DOM (as imagens abaixo da dobra são
+  loading="lazy" e nem foram buscadas) — também no tamanho do
+  detalhe, e força um quadro do clone em tamanho real, com a
+  transição verdadeira do herói; se não conseguir, tenta de novo de
+  2 em 2 s até 6 vezes, e roda também no primeiro toque se ainda não
+  tiver rodado. Sem mudar o visual: sem rede nova, só uma vez, fora da
+  tela e invisível. O JavaScript não pré-compila os shaders do
+  aparelho (o blur do fundo do detalhe e os backdrop-blur dos botões
+  são custo de primeira vez do compositor), então o primeiro clique
+  pode continuar custando um pouco mais que os seguintes — o teste no
+  telefone é quem diz se o flick sumiu.
+- TMDB no seletor de pôster/fundo: o balão para colar a API do TMDB no
+  seletor ("Escolher imagem") era grande demais e incomodava quem não
+  ia colar a chave. Causa, provada no código da original: o seletor
+  renderiza o painel do TMDB inteiro (campo + botão "Sincronizar com
+  o TMDB" em largura total) sempre que não há sync. Agora, só no
+  seletor, o painel fica recolhido e aparece um botãozinho discreto
+  no cantinho, "Conectar TMDB"; quem quiser toca e o painel completo
+  abre ali mesmo para colar a chave, quem não quiser nem percebe.
+  Depois de sincronizado, o painel some sozinho e o botãozinho some
+  junto — o seletor continua aberto com as novas opções do TMDB.
+  Em Ajustes fica do jeito que está, tanto para linkar a API quanto
+  para dessincronizar.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,
