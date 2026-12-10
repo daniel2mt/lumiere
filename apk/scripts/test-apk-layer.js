@@ -1264,11 +1264,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     global.__lxConcepts.fold("Quentin Tarantino") === "quentin tarantino"
     && global.__lxConcepts.surname("Quentin Tarantino") === "tarantino"
     && global.__lxConcepts.disambiguatedName("Alien", "Ridley Scott") === "Alien de Ridley Scott", null);
-  // Notificações: 1,5 s (não 6 s) e só encurta o aviso descartável.
-  // (1 s na 3ª rodada; o Daniel achou rápido demais e pediu 1,5 s
-  // na 5ª rodada.)
-  check("notificação dura 1,5 s (5ª rodada)",
-    global.__lxToast && global.__lxToast.durationMs === 1500 && global.__lxToast.outMs === 350, null);
+  // Notificações: 2,5 s (não 6 s) e só encurta o aviso descartável.
+  // (1 s na 3ª rodada; 1,5 s na 5ª; 2,5 s embaixo na 6ª rodada, pela
+  // pesquisa de design — o aviso não pode atrapalhar o uso.)
+  check("notificação dura 2,5 s (6ª rodada)",
+    global.__lxToast && global.__lxToast.durationMs === 2500 && global.__lxToast.outMs === 350, null);
   const fakeBanner = (text, hasProgress, hasPulse, hasX) => ({
     textContent: text,
     querySelectorAll: (sel) => {
@@ -1450,10 +1450,11 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   check("notificação: entrada curta e recomeço por aviso novo",
     layerSrc.includes("lxToastIn .35s") && layerSrc.includes("LX_TOAST_TEXT")
     && layerSrc.includes("LX_TOAST_HIDE_TIMER"), null);
-  // 5ª rodada — notificação: 1,5 s, sem piscar, sempre em cima.
-  // A piscada: depois de escondido, a varredura tratava o aviso como
-  // novo e o trazia de volta a cada 700 ms. E o aviso da camada
-  // (toque longo) nascia embaixo, enquanto o do app nasce em cima.
+  // 6ª rodada — notificação: 2,5 s embaixo (acima da tab bar), sem
+  // piscar, dispensável com swipe. A piscada: depois de escondido, a
+  // varredura tratava o aviso como novo e o trazia de volta a cada
+  // 700 ms. O aviso da camada (toque longo) agora também nasce
+  // embaixo, como o do app.
   const toastBar = { className: "lx-toast-bar", parentElement: null };
   const fakeToastBanner = {
     className: "view-enter fixed inset-x-0 top-0 z-40 px-3 pt-safe",
@@ -1477,17 +1478,18 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   const docQS6 = global.document.querySelector;
   global.document.querySelector = (sel) => (sel.indexOf("Dispensar aviso") >= 0 || sel.indexOf("Dismiss notice") >= 0 ? fakeToastX : null);
   global.__lxToast.scan();
-  check("notificação: aviso novo ganha a entrada e a barrinha de 1,5 s",
+  check("notificação: aviso novo ganha a entrada, a barrinha de 2,5 s e a âncora embaixo",
     fakeToastBanner.className.indexOf("lx-toast-anim") >= 0
+    && fakeToastBanner.className.indexOf("lx-toast-bottom") >= 0
     && fakeToastBanner.children.some((c) => c.className === "lx-toast-bar")
-    && global.__lxToast.durationMs === 1500, fakeToastBanner.className);
+    && global.__lxToast.durationMs === 2500, fakeToastBanner.className);
   global.__lxToast.hideVisual(fakeToastBanner);
   global.__lxToast.scan();
   check("notificação: aviso escondido não volta na varredura seguinte (sem piscar)",
     fakeToastBanner.className.indexOf("lx-toast-out") >= 0, fakeToastBanner.className);
   global.document.querySelector = docQS6;
-  check("notificação: aviso da camada nasce em cima (não embaixo)",
-    layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px)"), null);
+  check("notificação: aviso da camada nasce embaixo (acima da tab bar)",
+    layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:calc(var(--lx-toast-bottom,78px)"), null);
   // 5ª rodada — pré-aquecimento da primeira abertura do detalhe:
   // decodifica os pôsteres visíveis e monta as camadas do herói fora
   // da tela, para a primeira abertura não dar a mini travadinha.

@@ -227,6 +227,63 @@ arquivo `.apk` anexado. Não é Play Store.
   persistir na primeira abertura, a causa é mesmo a compilação de
   shader na primeira vez.
 
+### Correções do teste do Daniel na build #48 (2026-12-10, 6ª rodada)
+
+- Importar — popularidade: na pesquisa de "Tarantino" aparecia outro
+  Tarantino antes do próprio Quentin. O corte era antes do ranking: o
+  TVMaze devolve os nomes em ordem alfabética e o Quentin é o 5º, então
+  o limite de 4 o deixava de fora e ele nunca podia ficar em primeiro.
+  Agora os 10 primeiros vão para o ranking por fama (sitelinks do
+  Wikidata) e só depois ficam os 4 primeiros — o Quentin vem primeiro.
+- Importar — filmografia: clicar numa pessoa dizia que adicionou, sumia
+  e nenhum filme novo aparecia. Dois problemas: os filmes mais famosos
+  eram descartados porque o Wikidata devolve o código deles (Q72962,
+  Q104123...) em vez do título, e a filmografia era adicionada às
+  cegas. Agora os títulos são resolvidos pelo IMDb id (Cães de Aluguel,
+  Pulp Fiction, Bastardos Inglórios, Kill Bill: Vol. 1 voltam a aparecer)
+  e, ao clicar numa pessoa, abre uma telinha com a lista das obras para
+  escolher quais quer, com "Selecionar todas" e "Adicionar
+  selecionados". Se a pessoa não tiver obras, o aviso diz "Não há
+  filmografia de ..." e o balão fica onde está, para ficar claro que a
+  detecção foi feita de verdade.
+- Coleções — renomear: ao clicar para editar, as letras ficavam
+  distorcidas, saindo da caixa. A causa era a varredura da camada: o
+  input é controlado e o app redesenha o cartão a cada tecla, zerando
+  as classes; a varredura as recolocava em até 1 s e as regras de
+  tamanho de Lista P/G ligavam e desligavam enquanto o Daniel digitava.
+  Enquanto houver um formulário de renomear aberto, a camada não toca
+  em nada na seção.
+- Coleções — manter: a coleção mantida não ia direto para Minhas
+  coleções — precisava de reload ou de fechar e abrir o app. A causa
+  era o estado do app: ele é uma consulta do React Query que só
+  atualiza depois de 30 s, e os sinais de foco não a refaziam. Agora a
+  camada invalida essa consulta direto (achando o QueryClient pela
+  árvore do React, sem tocar no código do app), e a coleção guardada
+  aparece em Minhas coleções na hora de clicar em manter.
+- Primeira abertura do detalhe: a mini travadinha saiu, mas ficou um
+  micro flick — uma telinha preta por microsegundos. O detalhe nascia
+  com uma animação de opacidade 0 e o pôster só começava a voar depois
+  que o escaneador o percebia. Agora o pôster já nasce encenado no
+  toque (como na volta) e o detalhe monta opaco: o primeiro quadro já
+  é o detalhe com o pôster no lugar, sem quadro preto, e o voo continua
+  o mesmo de antes.
+- Botão "Não detectados": aparecia, mas os botões junto com ele
+  (apagar, marcar como resolvido) não funcionavam. Três causas: o
+  aberto/fechado do balão vivia só no desenho e se perdia quando o app
+  redesenhava a tela; o balão era reconstruído a cada varredura e
+  trocava o elemento debaixo do dedo no meio do toque; e o × e o
+  "Apagar todos" apagavam só do estado — na varredura seguinte o
+  sistema recolocava os itens, porque a linha continuava "Não
+  encontrado". Agora o estado aberto é guardado e restaurado, marcar
+  como achado atualiza o checkbox no lugar sem reconstruir o balão, e
+  apagar dispensa de verdade (só volta ao clicar "Detectar títulos").
+- Notificação: agora fica embaixo, ancorada acima da barra de navegação
+  (nunca cobre a tab bar), dura 2,5 s e sai com um swipe para baixo ou
+  para o lado — um aviso suave que não atrapalha o uso do app. Em cima
+  ela competia com a barra de status, cobria o cabeçalho e ficava longe
+  do polegar. A duração é 2,5 s porque, com esse desenho, ela não
+  atrapalha nada; a entrada vem de baixo e a saída desce.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,

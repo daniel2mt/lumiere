@@ -2139,12 +2139,33 @@
     var wikiP = (role === "actor") ? Promise.resolve() : fetchJson("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(sparql), 8000)
       .then(function (d) {
         var bindings = isRecord(d) && isRecord(d["results"]) && Array.isArray(d["results"]["bindings"]) ? d["results"]["bindings"] : [];
+        var qidJobs = [];
         bindings.forEach(function (b) {
           var label = isRecord(b["workLabel"]) ? b["workLabel"]["value"] : null;
-          if (!label || /^Q\d+$/.test(label)) return;
-          addWork({ title: label, titleLocal: null, year: isRecord(b["year"]) ? num(b["year"]["value"]) : null, kind: "film",
-            imdbId: isRecord(b["imdb"]) ? b["imdb"]["value"] : null, tvmazeId: null, posterUrl: null, sharedGenres: 0, ratingDisplay: null });
+          var imdb = isRecord(b["imdb"]) ? b["imdb"]["value"] : null;
+          var year = isRecord(b["year"]) ? num(b["year"]["value"]) : null;
+          if (!label) return;
+          if (/^Q\d+$/.test(label)) {
+            /* O Wikidata devolve o Q-id como rótulo quando o item não
+               tem rótulo em inglês — e são justamente os mais famosos
+               que não têm (Cães de Aluguel, Pulp Fiction, Bastardos
+               Inglórios, Kill Bill: Vol. 1 do Tarantino voltam como
+               Q72962, Q104123, Q153723, Q165325 e eram descartados
+               aqui, então a filmografia chegava sem os filmes que
+               todo mundo conhece). A consulta traz o IMDb id junto:
+               o título de verdade vem do OMDb por ele. Sem IMDb id
+               não dá para resolver, e a obra segue descartada. */
+            if (imdb) qidJobs.push(omdbById(imdb).then(function (det) {
+              if (det && det.title) addWork({ title: det.title, titleLocal: null, year: year || det.year, kind: "film",
+                imdbId: imdb, tvmazeId: null, posterUrl: det.poster || null, sharedGenres: 0,
+                ratingDisplay: (det.scores && det.scores.length) ? det.scores[0].display : null });
+            }).catch(function () { return null; }));
+            return;
+          }
+          addWork({ title: label, titleLocal: null, year: year, kind: "film",
+            imdbId: imdb, tvmazeId: null, posterUrl: null, sharedGenres: 0, ratingDisplay: null });
         });
+        return Promise.all(qidJobs);
       }).catch(function () { return null; });
     return Promise.all([mazeP, wikiP]).then(function () {
       works.sort(function (a, b) { return (b.sharedGenres - a.sharedGenres) || ((b.year || 0) - (a.year || 0)); });

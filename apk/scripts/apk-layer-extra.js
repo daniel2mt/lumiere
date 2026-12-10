@@ -511,6 +511,8 @@
     ".detail-open{animation:lx-hero-view-in .18s ease-out both!important}"
     + "@keyframes lx-hero-view-in{from{opacity:0}to{opacity:1}}"
     + ".detail-open.lx-hero{animation:none!important}"
+    + "body.lx-hero-armed .detail-open{animation:none!important}"
+    + "body.lx-hero-armed .detail-open:not(.lx-hero)>.relative>*{opacity:0!important}"
     + ".detail-open.lx-hero .detail-poster-in{visibility:hidden}"
     + ".detail-open.lx-hero.lx-hero-landed .detail-poster-in{visibility:visible;animation:lx-hero-poster-in .12s ease-out both}"
     + "@keyframes lx-hero-poster-in{from{opacity:0}to{opacity:1}}"
@@ -722,10 +724,20 @@
       lxHeroDetailEl = detail;
       try { if (detail.classList) detail.classList.add("lx-hero"); } catch (e) { /* sem a classe, o detalhe entra direto */ }
       lxHeroStagger(detail);
-      var clone = lxHeroMakeClone(pending.rect, pending.src, pending.tag, LX_HERO_TILE_RADIUS, pending.objPos);
-      if (!document.body || !document.body.appendChild) return false;
-      document.body.appendChild(clone);
-      lxHeroClone = clone;
+      /* O clone encenado no toque já está no lugar da grade: só pega
+         o voo. Sem ele (o detalhe abriu por outro caminho), cria o
+         clone agora, como antes. */
+      var clone = (pending.staged && pending.staged.parentElement) ? pending.staged : null;
+      if (clone) { pending.staged = null; lxHeroClone = clone; }
+      else {
+        clone = lxHeroMakeClone(pending.rect, pending.src, pending.tag, LX_HERO_TILE_RADIUS, pending.objPos);
+        if (!document.body || !document.body.appendChild) return false;
+        document.body.appendChild(clone);
+        lxHeroClone = clone;
+      }
+      /* O detalhe já montou opaco e a cascata assumiu o conteúdo:
+         desarma o corpo. */
+      try { if (document.body && document.body.classList) document.body.classList.remove("lx-hero-armed"); } catch (e) { }
       try { void clone.offsetWidth; } catch (e) { /* sem o reflow, a transição sai do estado inicial mesmo assim */ }
       clone.style.transition = "transform " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", border-radius " + LX_HERO_FWD_MS + "ms " + LX_HERO_EASE + ", opacity 120ms ease-out";
       clone.style.transform = "translate(" + flip.dx + "px, " + flip.dy + "px) scale(" + flip.sx + ", " + flip.sy + ")";
@@ -755,6 +767,10 @@
           }
         } catch (e) { /* sem o encaixe, vale o voo medido na partida */ }
         try { if (detail.classList) detail.classList.add("lx-hero-landed"); } catch (e) { /* sem a classe, o pôster aparece direto */ }
+        /* Devolve a visibilidade do pôster da grade (a encenação da ida
+           o escondeu): atrás do detalhe ele não aparece, e na volta o
+           Voltar o encontra visível, sem herdar o "hidden". */
+        try { if (pending.tileImg && pending.tileImg.style) pending.tileImg.style.visibility = pending.tilePrevVis || ""; } catch (e) {}
         try { clone.style.opacity = "0"; } catch (e) { /* sem o fade, o clone some direto */ }
         setTimeout(function () {
           lxHeroDetach(clone);
@@ -792,6 +808,13 @@
       if (ret.detailImg && ret.detailImg.style) { try { ret.detailImg.style.visibility = ret.detailPrevVis || ""; } catch (e) {} }
       if (ret.tileImg && ret.tileImg.style) { try { ret.tileImg.style.visibility = ret.tilePrevVis || ""; } catch (e) {} }
     } catch (e) { /* sem desfazer, o próximo voo recria tudo */ }
+  }
+  function lxHeroUnstageForward(ret) {
+    /* Desfaz a encenação da ida (o detalhe não abriu, ou o voo não
+       pôde começar): tira o clone, devolve a visibilidade do pôster
+       da grade e desarma o corpo, sem deixar nada escondido. */
+    try { lxHeroUnstage(ret); } catch (e) {}
+    try { if (document.body && document.body.classList) document.body.classList.remove("lx-hero-armed"); } catch (e) {}
   }
   function lxHeroStartReturn(ret) {
     try {
@@ -931,7 +954,35 @@
       if (!r2 || !s2) return;
       var label2 = "";
       try { label2 = (tile.getAttribute && tile.getAttribute("aria-label")) || ""; } catch (e) { label2 = ""; }
+      /* Encenação da ida (2026-12-10, 6ª rodada — o micro flick preto
+         na primeira abertura): antes, o clone só nascia no escaneador,
+         depois que o detalhe montava — e o detalhe nasce com a animação
+         .detail-open (opacidade 0 → 1), então o primeiro quadro era só
+         o fundo #0E0E11. Agora o clone nasce AQUI, no toque, por cima
+         do pôster da grade (mesma imagem, mesmo lugar, mesmo corte —
+         invisível), e o corpo é armado para o detalhe montar opaco: o
+         primeiro quadro já é o detalhe com o pôster no lugar, sem
+         quadro preto. Se o detalhe não abrir, a encenação se desfaz
+         sozinha em 800 ms, como na volta. */
+      if (lxHeroPending && lxHeroPending.staged) { try { lxHeroUnstage(lxHeroPending); } catch (e) {} }
       lxHeroPending = { src: s2, rect: r2, tag: lxHeroTag(label2), at: Date.now(), objPos: lxHeroObjPos(img) };
+      try {
+        var fwd = lxHeroPending;
+        var stagedF = lxHeroMakeClone(r2, s2, fwd.tag, LX_HERO_TILE_RADIUS, fwd.objPos);
+        if (document.body && document.body.appendChild) {
+          document.body.appendChild(stagedF);
+          lxHeroClone = stagedF;
+          fwd.staged = stagedF;
+          fwd.tileImg = img;
+          try { fwd.tilePrevVis = img.style ? img.style.visibility || "" : ""; if (img.style) img.style.visibility = "hidden"; } catch (e) {}
+          try { if (document.body.classList) document.body.classList.add("lx-hero-armed"); } catch (e) {}
+          setTimeout(function () {
+            try {
+              if (fwd.staged && document.querySelector && !document.querySelector(".detail-open")) lxHeroUnstageForward(fwd);
+            } catch (e) { /* sem desfazer, o voo usa o clone encenado */ }
+          }, 800);
+        }
+      } catch (e) { /* sem a encenação, vale o voo criado no escaneamento */ }
     } catch (e) { /* sem a captura, o detalhe abre como antes */ }
   }
   function lxHeroScan() {
@@ -943,9 +994,14 @@
       if (detail) {
         lxHeroHadDetail = true;
         lxHeroDetailGoneAt = 0;
-        if (lxHeroPending && (Date.now() - lxHeroPending.at) > 800) lxHeroPending = null;
+        if (lxHeroPending && (Date.now() - lxHeroPending.at) > 800) { try { lxHeroUnstageForward(lxHeroPending); } catch (e) {} lxHeroPending = null; }
         if (detail !== lxHeroDetailEl && lxHeroPending) {
           if (lxHeroStartForward(detail, lxHeroPending)) lxHeroPending = null;
+          else { try { lxHeroUnstageForward(lxHeroPending); } catch (e) {} lxHeroPending = null; }
+        } else if (!lxHeroPending) {
+          /* Detalhe aberto sem toque num pôster (busca, notificação):
+             nunca esconde o conteúdo dele. */
+          try { if (document.body && document.body.classList) document.body.classList.remove("lx-hero-armed"); } catch (e) {}
         }
         return;
       }
@@ -981,7 +1037,8 @@
   window.__lxHero = {
     css: lxHeroCss, scan: lxHeroScan, capture: lxHeroClick, tag: lxHeroTag, flip: lxHeroFlip,
     reduced: lxHeroReduced, off: lxHeroOff, pending: function () { return lxHeroPending; },
-    forward: lxHeroStartForward, back: lxHeroStartReturn, unstage: lxHeroUnstage,
+    forward: lxHeroStartForward, back: lxHeroStartReturn, unstage: lxHeroUnstage, unstageForward: lxHeroUnstageForward,
+    armed: function () { try { return !!(document.body && document.body.classList && document.body.classList.contains("lx-hero-armed")); } catch (e) { return false; } },
     applied: function () { return LX_HERO_CSS_DONE; },
   };
   try {
@@ -3647,7 +3704,13 @@
             if (!out.some(function (o) { return o.name === name; })) out.push({ name: name, id: e["person"]["id"] || null });
           }
         });
-        return lxRankByPopularity(out.slice(0, 4));
+        /* Popularidade (2026-12-10, 6ª rodada — o corte era antes
+           do ranking: o TVMaze devolve os Tarantinos em ordem
+           alfabética e o Quentin é o 5º, então o slice(0, 4) o
+           deixava de fora e ele nunca podia ficar em primeiro, por
+           mais famoso que fosse. Agora os 10 primeiros vão para o
+           ranking por sitelinks e só depois ficam os 4 primeiros. */
+        return lxRankByPopularity(out.slice(0, 10)).then(function (ranked) { return (ranked || []).slice(0, 4); });
       }).catch(function () { return []; });
   }
   function lxAmbiguityStore(key) { var o = lxApkGet(key); return isRecord(o) ? o : {}; }
@@ -3712,11 +3775,15 @@
       ACTIONS.expandConcept = lxWrappedExpandConcept;
     }
   } catch (e) { /* sem o envoltório, a detecção segue como a original */ }
-  function lxAddFilmography(name) {
+  function lxAddFilmography(name, worksOpt) {
     var prevBulk = LX_BULK_ACTIVE;
     LX_BULK_ACTIVE = true;
     function worksFor(nm) { return personWorks(nm, "any", "pt", null, "", null, []).catch(function () { return []; }); }
-    return worksFor(name).then(function (works) {
+    /* A telinha de seleção (6ª rodada) já buscou as obras e o Daniel
+       escolheu quais quer: usa a lista dele, sem buscar de novo. Uma
+       lista vazia vinda de lá significa "não há obras" — não tenta
+       outros candidatos nem inventa nada. Sem lista, busca como antes. */
+    var worksP = Array.isArray(worksOpt) ? Promise.resolve(worksOpt) : worksFor(name).then(function (works) {
       if (works && works.length) return works;
       /* O nome pode ser só o sobrenome, ou a primeira pessoa achada
          não tem obras: tenta os outros candidatos com o mesmo
@@ -3731,7 +3798,8 @@
         });
         return chain;
       });
-    }).then(function (works) {
+    });
+    return worksP.then(function (works) {
       var chain = Promise.resolve(0);
       works.slice(0, 12).forEach(function (w) {
         chain = chain.then(function (n) {
@@ -3833,6 +3901,7 @@
     return normTitle(String(t || "").replace(/\s*\(\d{4}\)\s*$/, "").trim());
   }
   var LX_ND_SIG = null, LX_KD_SIG = null, LX_AMB_SIG = null;
+  var LX_ND_ITEMS_SIG = null, LX_ND_OPEN = false;
   function lxImportCss() {
     try {
       if (document.getElementById && document.getElementById("lx-import-css")) return;
@@ -3869,36 +3938,67 @@
     var st = lxNdState();
     var pending = lxNdPending(st);
     var sig = st.items.map(function (it) { return it.raw + ":" + (it.found ? "1" : "0"); }).join("|");
+    var itemsSig = st.items.map(function (it) { return it.raw; }).join("|");
     var wrap = document.querySelector ? document.querySelector(".lx-nd-wrap") : null;
-    if (!st.items.length) { if (wrap && wrap.parentElement) wrap.parentElement.removeChild(wrap); LX_ND_SIG = null; return; }
+    if (!st.items.length) { if (wrap && wrap.parentElement) wrap.parentElement.removeChild(wrap); LX_ND_SIG = null; LX_ND_ITEMS_SIG = null; LX_ND_OPEN = false; return; }
     if (!anchor) return;
     if (!wrap) {
       wrap = lxEl("div", "lx-nd-wrap");
       try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+      /* Embrulho novo nasce sem linhas: o sig não pode dizer que está
+         tudo desenhado, senão o balão volta aberto mas vazio. */
+      LX_ND_SIG = null; LX_ND_ITEMS_SIG = null;
     }
     var btn = wrap.querySelector ? wrap.querySelector(".lx-nd-btn") : null;
     if (!btn) {
       btn = lxEl("button", "lx-nd-btn lx-ghost-btn");
       btn.type = "button";
       btn.addEventListener("click", function () {
+        /* O aberto/fechado vivia só no style.display do balão: quando
+           o React redesenhava a tela de importar, o embrulho era
+           descartado e recriado FECHADO — e o toque caía num nó
+           destacado, sem resultado (2026-12-10, 6ª rodada). Agora o
+           estado vive numa variável e é restaurado a cada desenho. */
+        LX_ND_OPEN = !LX_ND_OPEN;
         var bal = wrap.querySelector(".lx-nd-balloon");
-        if (bal) bal.style.display = bal.style.display === "none" ? "" : "none";
+        if (bal) bal.style.display = LX_ND_OPEN ? "" : "none";
       });
       wrap.appendChild(btn);
       var bal = lxEl("div", "lx-nd-balloon lx-balloon");
-      bal.style.display = "none";
+      bal.style.display = LX_ND_OPEN ? "" : "none";
       wrap.appendChild(bal);
     }
     btn.style.display = pending > 0 ? "" : "none";
     btn.textContent = "Não detectados (" + pending + ")";
+    var bal0 = wrap.querySelector ? wrap.querySelector(".lx-nd-balloon") : null;
+    if (bal0) bal0.style.display = LX_ND_OPEN ? "" : "none";
     if (sig === LX_ND_SIG) return;
     LX_ND_SIG = sig;
     var bal2 = wrap.querySelector(".lx-nd-balloon");
     if (!bal2) return;
+    bal2.style.display = LX_ND_OPEN ? "" : "none";
+    if (itemsSig === LX_ND_ITEMS_SIG) {
+      /* Só o "achado" mudou: atualiza os checkboxes no lugar, sem
+         reconstruir o balão — reconstruir aqui trocava o elemento
+         debaixo do dedo no meio do toque e o clique se perdia. */
+      var rows0 = bal2.querySelectorAll ? bal2.querySelectorAll(".lx-balloon-row") : [];
+      for (var ri = 0; ri < rows0.length; ri++) {
+        var raw0 = rows0[ri].getAttribute ? rows0[ri].getAttribute("data-lx-raw") : null;
+        if (raw0 === null || raw0 === undefined) continue;
+        var it0 = null;
+        for (var ii = 0; ii < st.items.length; ii++) { if (st.items[ii].raw === raw0) { it0 = st.items[ii]; break; } }
+        if (!it0) continue;
+        var cb0 = rows0[ri].querySelector ? rows0[ri].querySelector('input[type="checkbox"]') : null;
+        if (cb0) cb0.checked = !!it0.found;
+      }
+      return;
+    }
+    LX_ND_ITEMS_SIG = itemsSig;
     while (bal2.firstChild) bal2.removeChild(bal2.firstChild);
     bal2.appendChild(lxEl("h4", null, "Não detectados — pesquise depois ou adicione pela busca"));
     st.items.forEach(function (it) {
       var row = lxEl("div", "lx-balloon-row");
+      try { if (row.setAttribute) row.setAttribute("data-lx-raw", it.raw); } catch (e) { /* sem o dado, a atualização no lugar não acha a linha */ }
       var cb = document.createElement("input");
       cb.type = "checkbox"; cb.checked = !!it.found;
       cb.setAttribute("aria-label", "Marcar como achado: " + it.raw);
@@ -3914,6 +4014,11 @@
       x.addEventListener("click", function () {
         var s2 = lxNdState();
         s2.items = s2.items.filter(function (x2) { return x2.raw !== it.raw; });
+        /* Sem pôr o raw em `dismissed`, a varredura seguinte o
+           recolocava: a linha continua "Não encontrado" na lista e o
+           merge a traz de volta — o × parecia não fazer nada (6ª
+           rodada). Dispensado só volta ao clicar "Detectar títulos". */
+        if ((s2.dismissed || []).indexOf(it.raw) < 0) s2.dismissed = (s2.dismissed || []).concat([it.raw]);
         lxNdSave(s2); LX_ND_SIG = null; lxImportScan();
       });
       row.appendChild(x);
@@ -3930,7 +4035,10 @@
     var del = lxEl("button", "lx-ghost-btn", "Apagar todos");
     del.type = "button";
     del.addEventListener("click", function () {
-      lxNdSave({ items: [], dismissed: lxNdState().dismissed }); LX_ND_SIG = null; lxImportScan();
+      var s2 = lxNdState();
+      var dis = s2.dismissed || [];
+      s2.items.forEach(function (x) { if (dis.indexOf(x.raw) < 0) dis.push(x.raw); });
+      lxNdSave({ items: [], dismissed: dis }); LX_ND_SIG = null; lxImportScan();
     });
     acts.appendChild(all); acts.appendChild(del);
     bal2.appendChild(acts);
@@ -3944,6 +4052,7 @@
     if (!wrap) {
       wrap = lxEl("div", "lx-kd-wrap");
       try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+      LX_KD_SIG = null; /* embrulho novo nasce vazio: redesenha mesmo com o sig igual */
     }
     if (sig === LX_KD_SIG) return;
     LX_KD_SIG = sig;
@@ -4004,6 +4113,7 @@
     if (!wrap) {
       wrap = lxEl("div", "lx-amb-wrap");
       try { anchor.parentElement.insertBefore(wrap, anchor.nextSibling); } catch (e) { anchor.appendChild(wrap); }
+      LX_AMB_SIG = null; /* embrulho novo nasce vazio: redesenha mesmo com o sig igual */
     }
     if (sig === LX_AMB_SIG) return;
     LX_AMB_SIG = sig;
@@ -4018,16 +4128,77 @@
         var b = lxEl("button", "lx-gold-btn", "Adicionar filmografia");
         b.type = "button";
         b.addEventListener("click", function () {
-          b.disabled = true; b.textContent = "Adicionando…";
-          lxAddFilmography(name).then(function (n) {
-            var s2 = lxNdState();
-            s2.items = s2.items.filter(function (x) { return lxFold(x.raw).indexOf(lxFold(rec.subject)) < 0; });
-            lxNdSave(s2);
-            var o = lxAmbiguityStore("personAmbiguity"); delete o[k]; try { lxApkSet("personAmbiguity", o); } catch (e) {}
-            b.textContent = n > 0 ? "✓ " + n + " adicionados" : "Nada adicionado";
-            LX_AMB_SIG = null; LX_ND_SIG = null;
-            setTimeout(function () { lxImportScan(); }, 600);
-          }).catch(function () { b.disabled = false; b.textContent = "Adicionar filmografia"; });
+          /* Telinha de seleção (2026-12-10, 6ª rodada — antes o toque
+             adicionava às cegas e sumia: se as obras já estavam no
+             catálogo, nada de novo aparecia e parecia que o botão não
+             funcionava. Agora o Daniel vê as obras antes de confirmar
+             e escolhe quais quer, como nas filmografias detectadas. */
+          b.disabled = true; b.textContent = "Buscando obras…";
+          personWorks(name, "any", "pt", null, "", null, []).catch(function () { return []; }).then(function (works) {
+            works = (works || []).slice(0, 12);
+            if (!works.length) {
+              /* A detecção foi feita de verdade e não há obras: avisa
+                 com a notificaçãozinha e DEIXA o balão onde está, para
+                 o Daniel saber que não é bug. */
+              try { lxLpToast("Não há filmografia de " + name + "."); } catch (e) {}
+              b.disabled = false; b.textContent = "Adicionar filmografia";
+              return;
+            }
+            while (bal.firstChild) bal.removeChild(bal.firstChild);
+            bal.appendChild(lxEl("h4", null, "Filmografia de " + name + " — escolha as obras"));
+            var selRow = lxEl("div", "lx-balloon-row");
+            var selAll = document.createElement("input");
+            selAll.type = "checkbox"; selAll.checked = true;
+            selAll.setAttribute("aria-label", "Selecionar todas as obras de " + name);
+            selRow.appendChild(selAll);
+            selRow.appendChild(lxEl("span", null, "Selecionar todas"));
+            bal.appendChild(selRow);
+            var boxes = [];
+            works.forEach(function (w) {
+              var r2 = lxEl("div", "lx-balloon-row");
+              var cb = document.createElement("input");
+              cb.type = "checkbox"; cb.checked = true;
+              cb.setAttribute("aria-label", "Adicionar " + w.title + (w.year ? " (" + w.year + ")" : ""));
+              boxes.push(cb);
+              r2.appendChild(cb);
+              r2.appendChild(lxEl("span", null, w.title + (w.year ? " (" + w.year + ")" : "")));
+              bal.appendChild(r2);
+            });
+            var acts = lxEl("div", "lx-balloon-actions");
+            var add = lxEl("button", "lx-gold-btn", "Adicionar selecionados (" + works.length + ")");
+            add.type = "button";
+            var back = lxEl("button", "lx-ghost-btn", "Voltar");
+            back.type = "button";
+            function refreshCount() {
+              var n = boxes.filter(function (x) { return x.checked; }).length;
+              add.textContent = "Adicionar selecionados (" + n + ")";
+              add.disabled = n === 0;
+            }
+            selAll.addEventListener("change", function () {
+              boxes.forEach(function (x) { x.checked = selAll.checked; });
+              refreshCount();
+            });
+            boxes.forEach(function (x) { x.addEventListener("change", function () {
+              selAll.checked = boxes.every(function (y) { return y.checked; });
+              refreshCount();
+            }); });
+            add.addEventListener("click", function () {
+              var chosen = works.filter(function (w, i) { return boxes[i] && boxes[i].checked; });
+              add.disabled = true; back.disabled = true; add.textContent = "Adicionando…";
+              lxAddFilmography(name, chosen).then(function (n) {
+                try { lxLpToast(n > 0 ? n + " da filmografia de " + name + " no catálogo." : "Os filmes de " + name + " já estão no seu catálogo."); } catch (e) {}
+                var s2 = lxNdState();
+                s2.items = s2.items.filter(function (x) { return lxFold(x.raw).indexOf(lxFold(rec.subject)) < 0; });
+                lxNdSave(s2);
+                var o = lxAmbiguityStore("personAmbiguity"); delete o[k]; try { lxApkSet("personAmbiguity", o); } catch (e) {}
+                LX_AMB_SIG = null; LX_ND_SIG = null;
+                setTimeout(function () { lxImportScan(); }, 600);
+              }).catch(function () { add.disabled = false; back.disabled = false; refreshCount(); });
+            });
+            back.addEventListener("click", function () { LX_AMB_SIG = null; lxImportScan(); });
+            acts.appendChild(add); acts.appendChild(back);
+            bal.appendChild(acts);
+          });
         });
         row.appendChild(b);
         bal.appendChild(row);
@@ -4200,6 +4371,84 @@
       }
     } catch (e) {}
   }
+  function lxFindQueryClient() {
+    try {
+      var roots = [];
+      if (document.querySelector) {
+        var gen = document.querySelector("[data-generated-space-root]");
+        if (gen) roots.push(gen);
+        var r2 = document.getElementById ? document.getElementById("root") : null;
+        if (r2) roots.push(r2);
+      }
+      if (document.body) roots.push(document.body);
+      var start = null;
+      for (var i = 0; i < roots.length && !start; i++) {
+        var el = roots[i], keys = null;
+        try { keys = Object.keys(el); } catch (e) { keys = null; }
+        if (!keys) continue;
+        for (var k = 0; k < keys.length; k++) {
+          if (keys[k].indexOf("__reactContainer$") === 0 || keys[k].indexOf("__reactFiber$") === 0) { start = el[keys[k]]; break; }
+        }
+      }
+      if (!start) return null;
+      var root = start, guard = 0;
+      while (root && root.return && guard < 100) { root = root.return; guard++; }
+      function isClient(v) {
+        return !!(v && typeof v.invalidateQueries === "function" && (v.queryCache || typeof v.getQueryData === "function" || typeof v.refetchQueries === "function"));
+      }
+      var queue = [root], qi = 0, checked = 0;
+      while (qi < queue.length && checked < 8000) {
+        var f = queue[qi++];
+        if (!f) continue;
+        checked++;
+        var mp = null;
+        try { mp = f.memoizedProps; } catch (e) { mp = null; }
+        if (mp) {
+          if (isClient(mp.client)) return mp.client;
+          if (isClient(mp.value)) return mp.value;
+        }
+        var child = null, sib = null;
+        try { child = f.child; } catch (e) {}
+        try { sib = f.sibling; } catch (e) {}
+        if (child) queue.push(child);
+        if (sib) queue.push(sib);
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+  var LX_INVALIDATE_LAST = { at: 0, found: false, error: null };
+  function lxInvalidateAppState() {
+    /* Invalida a consulta ["lumiere-state"] do React Query (2026-12-10,
+       6ª rodada — a coleção mantida só aparecia em Minhas coleções
+       depois de reload/fechar e abrir: o estado do app é uma consulta
+       com staleTime de 30 s e refetchOnWindowFocus desligado, e
+       despachar focus/visibilitychange não a refaz. A camada não tem
+       acesso ao QueryClient — acha ele pela árvore de fibras do React,
+       sem tocar no código do app. Sem ele, volta ao comportamento
+       antigo. Diagnóstico: window.__lxInvalidate {run, last}. */
+    return new Promise(function (resolve) {
+      try {
+        var client = lxFindQueryClient();
+        LX_INVALIDATE_LAST = { at: Date.now(), found: !!client, error: null };
+        if (!client) { resolve(false); return; }
+        var done = false;
+        function ok() { if (!done) { done = true; resolve(true); } }
+        setTimeout(function () { if (!done) { done = true; resolve(true); } }, 1500);
+        try {
+          var p = client.invalidateQueries({ queryKey: ["lumiere-state"] });
+          if (p && typeof p.then === "function") p.then(ok, function (e) { LX_INVALIDATE_LAST.error = String(e && e.message || e); ok(); });
+          else ok();
+        } catch (e) {
+          try {
+            var p2 = client.refetchQueries({ queryKey: ["lumiere-state"] });
+            if (p2 && typeof p2.then === "function") p2.then(ok, function () { ok(); });
+            else ok();
+          } catch (e2) { LX_INVALIDATE_LAST.error = String(e2 && e2.message || e2); resolve(false); }
+        }
+      } catch (e) { LX_INVALIDATE_LAST.error = String(e && e.message || e); resolve(false); }
+    });
+  }
+  try { window.__lxInvalidate = { run: lxInvalidateAppState, last: function () { return LX_INVALIDATE_LAST; } }; } catch (e) {}
   /* Balão de toque longo no pôster + remover da ficha (2026-12-09, 3ª rodada):
      segurar o dedo num filme/série/anime do menu abre um balão com
      apagar, assistido, assistir em breve, favoritar, coleção,
@@ -4227,7 +4476,7 @@
            menu nativo e sem seleção no cartão, o gesto é nosso. */
         + ".tile-press{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}"
         + ".tile-press img{-webkit-user-drag:none!important}"
-        + ".lx-lp-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px);bottom:auto;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:calc(var(--lx-toast-bottom,78px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
         + ".lx-remove-btn{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(229,72,77,.45);color:#E5484D;border-radius:999px;padding:11px 14px;font-size:14px;font-weight:600;margin-top:10px;background:transparent}"
         + ".lx-remove-btn.lx-remove-arm{border-color:#E5484D;background:rgba(229,72,77,.14);font-weight:700}";
       document.head.appendChild(st);
@@ -4239,8 +4488,11 @@
       var old = document.querySelector ? document.querySelector(".lx-lp-toast") : null;
       if (old && old.parentElement) old.parentElement.removeChild(old);
       var t = lxEl("div", "lx-lp-toast", text);
+      /* Embaixo, acima da tab bar, como o aviso do app (6ª rodada):
+         pointer-events:none, então nunca atrapalha o uso; 2,5 s. */
+      try { if (t.style && t.style.setProperty) t.style.setProperty("--lx-toast-bottom", (lxToastBarHeight() + 14) + "px"); } catch (e) {}
       document.body.appendChild(t);
-      setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, 1400);
+      setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, 2500);
     } catch (e) {}
   }
   function lxLpClose() {
@@ -4768,7 +5020,7 @@
      (lx-lp-toast, do toque longo) também vai para cima agora — antes
      ele nascia embaixo e a notificação aparecia ora em cima, ora
      embaixo. Diagnóstico: window.__lxToast {durationMs, ...}. */
-  var LX_TOAST_MS = 1500;
+  var LX_TOAST_MS = 2500;
   var LX_TOAST_OUT_MS = 350;
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
@@ -4783,11 +5035,18 @@
       if (typeof document === "undefined" || !document.head) return;
       var st = document.createElement("style");
       st.id = "lx-toast-css";
-      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(-24px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}"
+      st.textContent = "@keyframes lxToastIn{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}"
         + "@keyframes lxToastBar{from{width:100%}to{width:0}}"
         + ".lx-toast-anim{position:relative;animation:lxToastIn .35s cubic-bezier(.22,1,.36,1) both}"
-        + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 1.5s linear both;pointer-events:none}"
-        + ".lx-toast-out{opacity:0 !important;transform:translateY(-14px) scale(.985) !important;transition:opacity .35s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}";
+        + ".lx-toast-bar{position:absolute;left:12px;right:12px;bottom:0;height:3px;border-radius:999px;background:#D4A94E;animation:lxToastBar 2.5s linear both;pointer-events:none}"
+        + ".lx-toast-out{opacity:0 !important;transform:translateY(14px) scale(.985) !important;transition:opacity .35s cubic-bezier(.22,1,.36,1),transform .35s cubic-bezier(.22,1,.36,1) !important;pointer-events:none !important}"
+        /* Aviso embaixo, acima da tab bar (2026-12-10, 6ª rodada —
+           pesquisa de design: em cima ele competia com a barra de
+           status/notch, cobria o cabeçalho e ficava longe do polegar;
+           embaixo, ancorado acima da navegação, não cobre a tab bar
+           nem atrapalha o uso — é só um aviso suave, de 2,5 s, que
+           sai com um swipe para baixo ou para o lado). */
+        + ".lx-toast-bottom{top:auto !important;bottom:calc(var(--lx-toast-bottom,78px) + env(safe-area-inset-bottom,0px)) !important;left:12px !important;right:12px !important;border-radius:16px !important}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -4837,6 +5096,53 @@
       LX_TOAST_HIDE_TIMER = setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
     } catch (e) {}
   }
+  var LX_TOAST_BAR_H = null, LX_TOAST_BAR_H_AT = 0;
+  function lxToastBarHeight() {
+    /* Altura da barra inferior do app (a tab bar): o aviso fica
+       ancorado acima dela, sem nunca cobri-la. Mede as fixas no
+       rodapé e guarda por 10 s; sem nada medido, vale 64 px. */
+    try {
+      if (LX_TOAST_BAR_H !== null && Date.now() - LX_TOAST_BAR_H_AT < 10000) return LX_TOAST_BAR_H;
+      var best = 0;
+      var els = document.querySelectorAll ? document.querySelectorAll("body *") : [];
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i], cs = null;
+        try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) {}
+        if (!cs || cs.position !== "fixed") continue;
+        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r) continue;
+        if (r.bottom < (window.innerHeight || 0) - 2) continue;
+        if (r.height > 30 && r.height < 140 && r.height > best) best = r.height;
+      }
+      LX_TOAST_BAR_H = best > 0 ? best : 64;
+      LX_TOAST_BAR_H_AT = Date.now();
+      return LX_TOAST_BAR_H;
+    } catch (e) { return 64; }
+  }
+  function lxToastSwipe(banner) {
+    /* Dispensar com swipe para baixo ou para o lado (o xzinho
+       continua valendo): o aviso é um aviso, não uma interrupção. */
+    try {
+      if (!banner || banner.__lxSwipe || !banner.addEventListener) return;
+      banner.__lxSwipe = true;
+      var sx = 0, sy = 0;
+      banner.addEventListener("touchstart", function (ev) {
+        try { var t = ev.touches && ev.touches[0]; if (t) { sx = t.clientX; sy = t.clientY; } } catch (e) {}
+      }, { passive: true });
+      banner.addEventListener("touchend", function (ev) {
+        try {
+          var t = ev.changedTouches && ev.changedTouches[0];
+          if (!t) return;
+          var dx = t.clientX - sx, dy = t.clientY - sy;
+          if (dy > 40 || Math.abs(dx) > 60) {
+            lxToastHideVisual(banner);
+            var x = banner.querySelector ? banner.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]') : null;
+            if (x) setTimeout(function () { LX_TOAST_PASS = true; try { x.click(); } catch (e) {} setTimeout(function () { LX_TOAST_PASS = false; }, 100); }, LX_TOAST_OUT_MS);
+          }
+        } catch (e) {}
+      }, { passive: true });
+    } catch (e) {}
+  }
   function lxToastScan() {
     try {
       lxToastCss();
@@ -4858,9 +5164,9 @@
       /* Aviso novo — ou o mesmo nó com outro texto (o app reutiliza
          o banner), ou o mesmo texto depois de já ter saído: o segundo
          aviso herdava o temporizador e a barra do primeiro e sumia
-         antes do 1 s. Recomeça tudo: cancela o esconder pendente,
+         antes dos 2,5 s. Recomeça tudo: cancela o esconder pendente,
          tira a saída, recria a barrinha (a animação recomeça) e
-         arma 1 s. */
+         arma 2,5 s. */
       if (LX_TOAST_TIMER) { clearTimeout(LX_TOAST_TIMER); LX_TOAST_TIMER = null; }
       if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
       if (banner !== LX_TOAST_EL) LX_TOAST_EL = banner;
@@ -4871,6 +5177,12 @@
         if (cls.indexOf("lx-toast-anim") < 0) banner.className = cls + " lx-toast-anim";
         banner.className = String(banner.className || "").replace("lx-toast-out", "").replace(/\s+/g, " ").trim();
         try { banner.style.visibility = ""; } catch (e) {}
+      } catch (e) {}
+      try {
+        var cls2 = String(banner.className || "");
+        if (cls2.indexOf("lx-toast-bottom") < 0) banner.className = cls2 + " lx-toast-bottom";
+        if (banner.style && banner.style.setProperty) banner.style.setProperty("--lx-toast-bottom", (lxToastBarHeight() + 14) + "px");
+        lxToastSwipe(banner);
       } catch (e) {}
       if (LX_TOAST_BAR && LX_TOAST_BAR.parentElement) { try { LX_TOAST_BAR.parentElement.removeChild(LX_TOAST_BAR); } catch (e) {} }
       LX_TOAST_BAR = null;
@@ -5611,6 +5923,32 @@
       var view = lxCollViewState();
       var types = lxCollTypesState();
       section.classList ? null : null;
+      /* Renomeando (2026-12-10, 6ª rodada — as letras distorcidas ao
+         editar): o input é controlado e o React redesenha o cartão a
+         cada tecla, zerando as classes da camada; a varredura as
+         recolocava em até 1 s e as regras !important de Lista P/G
+         (padding do cabeçalho, tamanho do nome) ligavam e desligavam
+         enquanto o Daniel digitava — o formulário refluía a cada
+         tecla e as letras saíam da caixa. Enquanto houver um
+         formulário de renomear aberto, a camada não toca em nada na
+         seção: tira as classes dela do cartão uma vez e volta na
+         próxima varredura. Quando o formulário fecha, a varredura
+         normal recoloca tudo. */
+      var renInput = section.querySelector ? section.querySelector('form input[aria-label^="Novo nome"]') : null;
+      if (renInput) {
+        var renCard = renInput, renGuard = 0;
+        while (renCard && renGuard < 6) {
+          var rcls = String(renCard.className || "");
+          if (rcls.indexOf("rounded-2xl") >= 0 && rcls.indexOf("overflow-hidden") >= 0) break;
+          renCard = renCard.parentElement; renGuard++;
+        }
+        if (renCard) {
+          try {
+            renCard.className = String(renCard.className || "").replace("lx-coll-card", "").replace("lx-coll-open-card", "").replace(/\s+/g, " ").trim();
+          } catch (e) {}
+        }
+        return;
+      }
       /* Trava anti-zoom (3ª rodada): se alguma capa dentro das
          Coleções estiver maior que a tela (o bug do zoom gigante),
          volta sozinha para Lista em vez de travar o app. 4ª rodada:
@@ -5844,6 +6182,10 @@
                  avisa em vez de ficar em silêncio. */
               var createdId = lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
               try { lxLpToast(createdId ? "Coleção criada em Minhas coleções — toque nela para editar o nome." : "Não consegui criar a coleção — tente de novo."); } catch (e) {}
+              /* Invalida a consulta do app para a coleção guardada
+                 aparecer em Minhas coleções na hora, sem reload (6ª
+                 rodada); sem o QueryClient, cai no refresh antigo. */
+              try { lxInvalidateAppState().catch(function () {}); } catch (e) {}
               lxRefreshApp();
               lxCollScan();
               setTimeout(function () { lxCollScan(); }, 800);
