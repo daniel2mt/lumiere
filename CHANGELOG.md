@@ -324,6 +324,39 @@ arquivo `.apk` anexado. Não é Play Store.
   ou a barra da ficha), sem guardar valor velho, com trava entre 56
   e 100 px — o aviso sempre fica logo acima da barra, nunca no meio.
 
+### Correções do teste do Daniel na build #50 (2026-12-10, 8ª rodada)
+
+- Notificação — posição: no teste da build #50, o aviso continuava
+  no meio da tela, mesmo com a âncora determinística da 7ª rodada. A
+  causa, provada com um repro fiel de layout: a medida antiga usava
+  elementFromPoint num único pixel e varria o documento — o que
+  estivesse por cima naquele instante (lençol, overlay, o próprio
+  aviso) decidia a âncora; e a varredura media uma só vez por aviso
+  e congelava o valor ao trocar de tela. Além disso, os avisos de
+  trabalho em andamento (\"Procurando títulos…\", \"Adicionando ao
+  catálogo…\") não têm botão de dispensar, e a varredura só achava o
+  aviso por esse botão — então eles ficavam no top-0 original, no
+  meio da tela. E a posição dependia de uma variável CSS: com ela
+  inválida, o bottom caía para auto. Agora a âncora mede direto as
+  barras fixas visíveis no rodapé e vale a mais alta (a navegação,
+  ou a barra da prévia de sugestão quando ela cobre a tela), sem
+  elementFromPoint e sem guardar valor velho, com trava de 56 a 100
+  px; a posição vai em estilo inline e é refeita a cada varredura; e
+  o aviso é achado pela própria estrutura mesmo sem botão de
+  dispensar — fica sempre logo acima da barra inferior, nunca no
+  meio. (Na revisão, confirmou-se no código real que não existe
+  barra fixa dentro da ficha: as únicas barras do rodapé são a
+  navegação e a da prévia de sugestão.)
+- Notificação — toque: o aviso aparecia, mas clicar nele não abria
+  o que ele avisava — só notificava. Agora todo aviso é clicável e
+  leva para o que anuncia: o botão do próprio app quando ele existe;
+  os avisos de busca e importação abrem a tela de adicionar; o aviso
+  de backup vai para os Ajustes; os avisos da camada (favorito,
+  assistido, coleção, removido, copiado) abrem a ficha do título, a
+  aba Coleções ou a tela de adicionar, conforme o caso. Um swipe
+  recente não vira navegação, e um aviso sem destino ao menos se
+  dispensa no toque.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,

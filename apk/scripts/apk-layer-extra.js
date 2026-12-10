@@ -4264,7 +4264,7 @@
               /* A detecção foi feita de verdade e não há obras: avisa
                  com a notificaçãozinha e DEIXA o balão onde está, para
                  o Daniel saber que não é bug. */
-              try { lxLpToast("Não há filmografia de " + name + "."); } catch (e) {}
+              try { lxLpToast("Não há filmografia de " + name + ".", { sheet: "add" }); } catch (e) {}
               b.disabled = false; b.textContent = "Adicionar filmografia";
               return;
             }
@@ -4310,7 +4310,7 @@
               var chosen = works.filter(function (w, i) { return boxes[i] && boxes[i].checked; });
               add.disabled = true; back.disabled = true; add.textContent = "Adicionando…";
               lxAddFilmography(name, chosen).then(function (n) {
-                try { lxLpToast(n > 0 ? n + " da filmografia de " + name + " no catálogo." : "Os filmes de " + name + " já estão no seu catálogo."); } catch (e) {}
+                try { lxLpToast(n > 0 ? n + " da filmografia de " + name + " no catálogo." : "Os filmes de " + name + " já estão no seu catálogo.", chosen && chosen[0] ? { item: chosen[0] } : null); } catch (e) {}
                 var s2 = lxNdState();
                 s2.items = s2.items.filter(function (x) { return lxFold(x.raw).indexOf(lxFold(rec.subject)) < 0; });
                 lxNdSave(s2);
@@ -4600,21 +4600,37 @@
            menu nativo e sem seleção no cartão, o gesto é nosso. */
         + ".tile-press{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}"
         + ".tile-press img{-webkit-user-drag:none!important}"
-        + ".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:calc(var(--lx-toast-bottom,78px) + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:78px;transform:translateX(-50%);z-index:130;background:var(--surface);border:1px solid #D4A94E;color:var(--text);border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.45);animation:lxLpIn .3s cubic-bezier(.22,1,.36,1) both;cursor:pointer;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}"
         + ".lx-remove-btn{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(229,72,77,.45);color:#E5484D;border-radius:999px;padding:11px 14px;font-size:14px;font-weight:600;margin-top:10px;background:transparent}"
         + ".lx-remove-btn.lx-remove-arm{border-color:#E5484D;background:rgba(229,72,77,.14);font-weight:700}";
       document.head.appendChild(st);
     } catch (e) {}
   }
-  function lxLpToast(text) {
+  /* Aviso da camada, clicável (8ª rodada — antes era
+     pointer-events:none, então o toque morria: aparecia e não abria
+     nada). O destino vem no segundo argumento, guardado no elemento:
+     {tab} (ir para a aba), {item:{title,year,kind}} (abrir a ficha),
+     {sheet:'add', kind} (abrir a tela de adicionar/importar). Sem
+     destino, o toque esconde o aviso — nunca fica morto. */
+  function lxLpToast(text, target) {
     try {
       lxLpCss();
       var old = document.querySelector ? document.querySelector(".lx-lp-toast") : null;
       if (old && old.parentElement) old.parentElement.removeChild(old);
       var t = lxEl("div", "lx-lp-toast", text);
-      /* Embaixo, acima da tab bar, como o aviso do app (6ª rodada):
-         pointer-events:none, então nunca atrapalha o uso; 2,5 s. */
-      try { if (t.style && t.style.setProperty) t.style.setProperty("--lx-toast-bottom", (lxToastBarHeight() + 14) + "px"); } catch (e) {}
+      try { t.__lxTarget = target || null; } catch (e) {}
+      /* Embaixo, acima da tab bar, como o aviso do app (6ª rodada),
+         com a mesma âncora inline da 8ª rodada (sem variável): 2,5 s. */
+      try { lxToastPlace(t); } catch (e) {}
+      if (t.addEventListener) {
+        t.addEventListener("click", function () {
+          try {
+            var ok = lxToastGoTo(t.__lxTarget);
+            if (t.parentElement) t.parentElement.removeChild(t);
+            if (!ok) { /* sem destino: o toque ao menos o dispensou */ }
+          } catch (e) { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e2) {} }
+        });
+      }
       document.body.appendChild(t);
       setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, 2500);
     } catch (e) {}
@@ -4637,7 +4653,7 @@
     try {
       lxLpCss(); lxLpClose();
       var item = lxLpTileItem(tile);
-      if (!item) { lxLpToast("Não achei este título no catálogo."); return; }
+      if (!item) { lxLpToast("Não achei este título no catálogo.", { sheet: "add" }); return; }
       var wrap = lxEl("div", "lx-lp-wrap");
       wrap.appendChild(lxEl("div", "lx-lp-title", item.title + (item.year ? " (" + item.year + ")" : "")));
       function row(icon, label, danger, fn) {
@@ -4652,24 +4668,24 @@
       row("🗑", "Apagar da lista", true, function () {
         lxLpClose();
         try { ACTIONS.deleteItem({ id: item.id }); } catch (e) {}
-        lxRefreshApp(); lxLpToast("Removido do catálogo.");
+        lxRefreshApp(); lxLpToast("Removido do catálogo.", { tab: item.kind });
       });
       var watched = item.status === "watched";
       row("✓", watched ? "Desmarcar como assistido" : "Marcar como assistido", false, function () {
         lxLpClose();
         try { ACTIONS.updateItem({ id: item.id, status: watched ? "someday" : "watched" }); } catch (e) {}
-        lxRefreshApp(); lxLpToast(watched ? "Desmarcado como assistido." : "Marcado como assistido.");
+        lxRefreshApp(); lxLpToast(watched ? "Desmarcado como assistido." : "Marcado como assistido.", { item: item });
       });
       row("◷", "Marcar para assistir em breve", false, function () {
         lxLpClose();
         try { ACTIONS.updateItem({ id: item.id, status: "soon" }); } catch (e) {}
-        lxRefreshApp(); lxLpToast("Na lista de assistir em breve.");
+        lxRefreshApp(); lxLpToast("Na lista de assistir em breve.", { item: item });
       });
       var fav = !!item.favorite;
       row("★", fav ? "Desfavoritar" : "Favoritar", false, function () {
         lxLpClose();
         try { ACTIONS.updateItem({ id: item.id, favorite: !fav }); } catch (e) {}
-        lxRefreshApp(); lxLpToast(fav ? "Removido dos favoritos." : "Adicionado aos favoritos.");
+        lxRefreshApp(); lxLpToast(fav ? "Removido dos favoritos." : "Adicionado aos favoritos.", { item: item });
       });
       var collRow = row("▣", "Adicionar a uma coleção", false, function () {
         var sub = wrap.querySelector(".lx-lp-sub");
@@ -4689,7 +4705,7 @@
               if (ids.indexOf(item.id) < 0) ids.push(item.id);
               ACTIONS.setCollectionItems({ collectionId: c.id, itemIds: ids });
             } catch (e) {}
-            lxLpClose(); lxRefreshApp(); lxLpToast("Adicionado à coleção “" + c.name + "”.");
+            lxLpClose(); lxRefreshApp(); lxLpToast("Adicionado à coleção “" + c.name + "”.", { tab: "collections" });
           });
           sub.appendChild(b);
         });
@@ -4712,11 +4728,11 @@
         } catch (e) {}
         try {
           if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () { lxLpToast("Copiado para compartilhar."); });
+            navigator.clipboard.writeText(text).then(function () { lxLpToast("Copiado para compartilhar.", { item: item }); });
             return;
           }
         } catch (e) {}
-        lxLpToast(text);
+        lxLpToast(text, { item: item });
       });
       document.body.appendChild(wrap);
       var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
@@ -4825,7 +4841,7 @@
             return;
           }
           try { ACTIONS.deleteItem({ id: item.id }); } catch (e) {}
-          lxLpToast("Removido do catálogo.");
+          lxLpToast("Removido do catálogo.", { tab: item.kind });
           lxCloseCatalogDetail();
           lxRefreshApp();
         });
@@ -5169,7 +5185,11 @@
            status/notch, cobria o cabeçalho e ficava longe do polegar;
            embaixo, ancorado acima da navegação, não cobre a tab bar
            nem atrapalha o uso — é só um aviso suave, de 2,5 s, que
-           sai com um swipe para baixo ou para o lado). */
+           sai com um swipe para baixo ou para o lado).
+           8ª rodada: a posição agora vai em estilo inline por
+           lxToastPlace (a classe fica só como rede de segurança),
+           porque a posição por classe + variável caía para auto
+           quando a variável falhava. */
         + ".lx-toast-bottom{top:auto !important;bottom:calc(var(--lx-toast-bottom,78px) + env(safe-area-inset-bottom,0px)) !important;left:12px !important;right:12px !important;border-radius:16px !important}";
       document.head.appendChild(st);
     } catch (e) {}
@@ -5220,62 +5240,202 @@
       LX_TOAST_HIDE_TIMER = setTimeout(function () { try { banner.style.visibility = "hidden"; } catch (e) {} }, LX_TOAST_OUT_MS);
     } catch (e) {}
   }
+  /* Âncora da notificação (8ª rodada, 2026-12-10) — reescrita.
+     O que o repro provou (harness com layout fiel, /tmp/lx8):
+     - A âncora antiga era "determinística" só no papel: media a barra
+       com elementFromPoint num único pixel (vw/2, vh-4) e varria
+       "body *" — o que estivesse por cima naquele instante (overlay,
+       lençol, o próprio aviso) decidia a âncora; e a varredura só
+       media UMA vez por aviso (o guarda de "mesmo aviso, mesmo texto"
+       voltava cedo), então a âncora congelava na primeira medida e
+       nunca acompanhava a troca de tela.
+     - Avisos SEM botão de dispensar (os de trabalho em andamento:
+       "Procurando títulos…", "Adicionando ao catálogo…", "Buscando…")
+       nunca eram movidos: a varredura voltava cedo sem o botão e o
+       aviso ficava no top-0 original.
+     - A posição dependia de classe + variável customizada: com a
+       variável inválida, o bottom caía para auto e o aviso ia para a
+       posição estática no fluxo da página (abaixo da dobra).
+     Correção da âncora (revisão da 8ª rodada): no código real da
+     original NÃO existe barra fixa dentro da ficha — as únicas barras
+     "fixed inset-x-0 bottom-0" são a navegação principal e a barra do
+     SuggestionPreview ("Adicionar ao catálogo"). O modelo de "barra
+     da ficha" da 6ª/7ª rodada não existe no app. Por isso a âncora
+     não procura mais uma barra por nome: entre TODAS as barras fixas
+     visíveis no rodapé, vale a MAIS ALTA — é a que o usuário vê por
+     cima (nav 64 no menu; barra da prévia quando ela está aberta).
+     Sem elementFromPoint e sem varrer o documento; sem cache; com
+     trava entre 56 e 100 px. E a posição vai em estilo inline (não
+     em classe/variável), reancorada a cada varredura — nunca congela. */
   function lxToastBarHeight() {
-    /* Altura da barra inferior do app (a tab bar): o aviso fica
-       ancorado acima dela, sem nunca cobri-la.
-       7ª rodada (2026-12-10) — por que o aviso às vezes ficava no
-       meio e às vezes um pouco acima dos botões: a medida antiga
-       pegava a MAIOR altura entre TODOS os elementos fixos no
-       rodapé (a navegação e a barra da ficha, "Adicionar ao
-       catálogo", têm alturas diferentes) e ainda guardava o valor
-       por 10 s — então a âncora mudava com a tela e ficava velha
-       ao trocar de tela, sem limite nenhum: qualquer elemento fixo
-       mais alto empurrava o aviso para cima. Agora a âncora é
-       determinística: o elemento que o usuário vê no ponto mais
-       baixo da tela (elementFromPoint), subindo até a barra fixa;
-       sem ele, a navegação principal pelo aria-label; sem ela, a
-       barra da ficha; sem nenhuma, 64 px. Sem cache (mede de novo
-       a cada aviso) e com trava entre 56 e 100 px — o aviso nunca
-       mais flutua no meio da tela. */
     function clampBar(h) { return Math.max(56, Math.min(100, h)); }
-    function fixedBottomBar(el) {
-      var guard = 0;
-      while (el && guard < 8) {
-        var r = null, cs = null;
-        try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) {}
-        try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) {}
-        if (r && cs && cs.position === "fixed") {
-          var vh = window.innerHeight || 0;
-          if (r.bottom >= vh - 2 && r.height >= 30 && r.height <= 140) return r.height;
-          return null;
-        }
-        el = el.parentElement; guard++;
-      }
-      return null;
-    }
     try {
-      var vh = window.innerHeight || 0, vw = window.innerWidth || 360;
-      var top = null;
-      try { top = (document.elementFromPoint && vh > 0) ? document.elementFromPoint(Math.floor(vw / 2), vh - 4) : null; } catch (e) { top = null; }
-      if (top) { var h0 = fixedBottomBar(top); if (h0 !== null && h0 !== undefined) return clampBar(h0); }
-      var nav = null;
-      try { nav = document.querySelector ? document.querySelector('nav[aria-label="Navegação principal"]') : null; } catch (e) {}
-      if (nav) { var h1 = fixedBottomBar(nav); if (h1 !== null && h1 !== undefined) return clampBar(h1); }
-      var els = document.querySelectorAll ? document.querySelectorAll("body *") : [];
-      for (var i = 0; i < els.length; i++) {
-        var el = els[i], cs = null;
-        try { cs = window.getComputedStyle ? window.getComputedStyle(el) : null; } catch (e) {}
-        if (!cs || cs.position !== "fixed") continue;
-        if (String(el.className || "").indexOf("bottom-0") < 0) continue;
-        var h2 = fixedBottomBar(el);
-        if (h2 !== null && h2 !== undefined) return clampBar(h2);
+      var vh = window.innerHeight || 0;
+      var els = document.querySelectorAll ? document.querySelectorAll(".fixed.inset-x-0.bottom-0") : [];
+      var cands = [];
+      for (var i = 0; i < els.length; i++) cands.push(els[i]);
+      /* A navegação principal é a barra canônica do rodapé: entra
+         também pelo aria-label, para a âncora não depender só das
+         classes dela. */
+      try {
+        var nav = document.querySelector ? document.querySelector('nav[aria-label="Navegação principal"]') : null;
+        if (nav && cands.indexOf(nav) < 0) cands.push(nav);
+      } catch (e) {}
+      var tallest = null;
+      for (var j = 0; j < cands.length; j++) {
+        var r = null;
+        try { r = cands[j] && cands[j].getBoundingClientRect ? cands[j].getBoundingClientRect() : null; } catch (e) {}
+        if (!r) continue;
+        if (r.height >= 30 && r.height <= 140 && r.bottom >= vh - 2 && r.width > 0) {
+          if (tallest === null || r.height > tallest) tallest = r.height;
+        }
       }
+      if (tallest !== null) return clampBar(tallest);
       return 64;
     } catch (e) { return 64; }
   }
+  /* Posição em estilo inline (8ª rodada): top:auto + bottom em px,
+     sem depender de classe nem de variável customizada — estilo inline
+     sobrevive ao redesenho do React (o app não tem prop style no
+     banner) e não cai para auto se uma variável falhar. */
+  function lxToastPlace(el) {
+    try {
+      if (!el || !el.style) return;
+      var h = lxToastBarHeight();
+      el.style.position = "fixed";
+      el.style.top = "auto";
+      el.style.bottom = (h + 14) + "px";
+      el.style.left = "12px";
+      el.style.right = "12px";
+    } catch (e) {}
+  }
+  /* Reancora a cada varredura, mesmo para o mesmo aviso com o mesmo
+     texto: a âncora acompanha a tela que o usuário está vendo agora,
+     nunca congela na primeira medida. */
+  function lxToastReanchor() {
+    try {
+      if (LX_TOAST_EL && LX_TOAST_EL.parentElement) lxToastPlace(LX_TOAST_EL);
+      var lp = document.querySelector ? document.querySelector(".lx-lp-toast") : null;
+      if (lp) lxToastPlace(lp);
+    } catch (e) {}
+  }
+  /* ---- Navegação dos avisos (8ª rodada): toda notificação é
+     clicável e leva para o que ela anuncia. O aviso do app já tem um
+     botão onTap na maioria dos casos (o texto é um <button>); quando
+     não tem (avisos de trabalho em andamento, texto em <p>), a camada
+     resolve o destino pelo texto. O aviso da camada (lx-lp-toast)
+     nasce com o destino guardado no elemento. */
+  var LX_TOAST_TABS = {
+    film: ["Filmes", "Movies"], series: ["Séries", "TV Shows", "Shows"],
+    anime: ["Animes", "Anime"], collections: ["Coleções", "Collections"],
+    settings: ["Ajustes", "Settings"]
+  };
+  function lxGotoTab(tab) {
+    try {
+      var labels = LX_TOAST_TABS[tab] || [tab];
+      var nav = document.querySelector ? document.querySelector('nav[aria-label="Navegação principal"]') : null;
+      var scope = nav || document;
+      for (var i = 0; i < labels.length; i++) {
+        var b = null;
+        try { b = scope.querySelector ? scope.querySelector('button[aria-label="' + labels[i] + '"]') : null; } catch (e) {}
+        if (b) { try { b.click(); return true; } catch (e) { return false; } }
+      }
+    } catch (e) {}
+    return false;
+  }
+  function lxCurrentTabKind() {
+    try {
+      var nav = document.querySelector ? document.querySelector('nav[aria-label="Navegação principal"]') : null;
+      var scope = nav || document;
+      var pressed = scope.querySelector ? scope.querySelector('button[aria-pressed="true"]') : null;
+      if (!pressed) return null;
+      var lab = String(pressed.getAttribute ? pressed.getAttribute("aria-label") || "" : "");
+      if (/Filmes|Movies/i.test(lab)) return "film";
+      if (/Séries|TV Shows|Shows/i.test(lab)) return "series";
+      if (/Animes|Anime/i.test(lab)) return "anime";
+      if (/Coleç|Collections/i.test(lab)) return "collections";
+      if (/Ajustes|Settings/i.test(lab)) return "settings";
+    } catch (e) {}
+    return null;
+  }
+  function lxOpenAddSheetForKind(kind) {
+    try {
+      var labels = { film: ["Adicionar filme", "Add filme"], series: ["Adicionar série", "Add série"], anime: ["Adicionar anime", "Add anime"] }[kind] || [];
+      for (var i = 0; i < labels.length; i++) {
+        var b = document.querySelector ? document.querySelector('button[aria-label="' + labels[i] + '"]') : null;
+        if (b) { try { b.click(); return true; } catch (e) { return false; } }
+      }
+      /* Sem botão de adicionar nesta tela (ex.: Coleções/Ajustes):
+         vai para a aba do tipo e tenta de novo. */
+      if (kind && lxGotoTab(kind)) {
+        setTimeout(function () { try { lxOpenAddSheetForKind(kind); } catch (e) {} }, 400);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function lxOpenTileByTitle(title, year, kind) {
+    /* Abre a ficha do título clicando no cartão dele. Procura na aba
+       atual; se não achar, passa pelas abas de tipo em sequência
+       (o tipo guardado nem sempre está certo — ex.: obra de uma
+       filmografia sem kind — então não confia num só palpite). */
+    try {
+      var order = [];
+      if (kind) order.push(kind);
+      ["film", "series", "anime"].forEach(function (k) { if (order.indexOf(k) < 0) order.push(k); });
+      function findHere() {
+        var tiles = document.querySelectorAll ? document.querySelectorAll("button.tile-press") : [];
+        for (var i = 0; i < tiles.length; i++) {
+          var al = String(tiles[i].getAttribute ? tiles[i].getAttribute("aria-label") || "" : "");
+          if (al.indexOf(title) === 0 && (!year || al.indexOf(String(year)) >= 0)) {
+            try { tiles[i].click(); return true; } catch (e) { return false; }
+          }
+        }
+        return false;
+      }
+      if (findHere()) return true;
+      var idx = 0;
+      (function next() {
+        if (idx >= order.length) return;
+        var k = order[idx++];
+        if (lxGotoTab(k)) setTimeout(function () { try { if (!findHere()) next(); } catch (e) {} }, 400);
+        else next();
+      })();
+      return true;
+    } catch (e) {}
+    return false;
+  }
+  /* Destino de um aviso da camada, guardado no elemento em __lxTarget:
+     {tab} (ir para a aba), {item:{title,year,kind}} (abrir a ficha),
+     {sheet:'add', kind} (abrir a tela de adicionar/importar). */
+  function lxToastGoTo(target) {
+    try {
+      if (!target) return false;
+      if (target.item) {
+        var it = target.item;
+        return lxOpenTileByTitle(it.title, it.year, it.kind);
+      }
+      if (target.sheet === "add") {
+        var k = target.kind || lxCurrentTabKind() || "film";
+        if (k === "collections" || k === "settings") k = "film";
+        return lxOpenAddSheetForKind(k);
+      }
+      if (target.tab) return lxGotoTab(target.tab);
+    } catch (e) {}
+    return false;
+  }
+  function lxToastTargetFromText(txt) {
+    try {
+      var t = String(txt || "");
+      if (/backup/i.test(t)) return { tab: "settings" };
+      if (/importa|busca pronta|procurando|adicionando|revis/i.test(t)) return { sheet: "add" };
+    } catch (e) {}
+    return null;
+  }
   function lxToastSwipe(banner) {
     /* Dispensar com swipe para baixo ou para o lado (o xzinho
-       continua valendo): o aviso é um aviso, não uma interrupção. */
+       continua valendo): o aviso é um aviso, não uma interrupção.
+       Um swipe marca a hora, para o toque não virar navegação. */
     try {
       if (!banner || banner.__lxSwipe || !banner.addEventListener) return;
       banner.__lxSwipe = true;
@@ -5289,6 +5449,7 @@
           if (!t) return;
           var dx = t.clientX - sx, dy = t.clientY - sy;
           if (dy > 40 || Math.abs(dx) > 60) {
+            try { banner.__lxSwipedAt = Date.now(); } catch (e) {}
             lxToastHideVisual(banner);
             var x = banner.querySelector ? banner.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]') : null;
             if (x) setTimeout(function () { LX_TOAST_PASS = true; try { x.click(); } catch (e) {} setTimeout(function () { LX_TOAST_PASS = false; }, 100); }, LX_TOAST_OUT_MS);
@@ -5297,18 +5458,74 @@
       }, { passive: true });
     } catch (e) {}
   }
+  function lxToastClick(banner) {
+    /* Toque no aviso leva para o que ele anuncia (8ª rodada — antes
+       o aviso só notificava: o texto do app já é um botão onTap na
+       maioria dos casos, mas a camada nunca ligava o toque a nada, e
+       os avisos de trabalho em andamento nem botão têm).
+       Cuidado com o loop: o clique num botão interno borbulha para o
+       banner — se o listener do banner clicasse no botão de novo, o
+       clique voltaria para cá para sempre. Por isso o listener do
+       banner NUNCA clica em botão: quando o toque cai num botão, o
+       destino é do próprio botão (o onTap do app) e a camada só some
+       com o aviso; só quando o toque cai no corpo do aviso (texto
+       em <p>, sem botão) é que a camada resolve o destino pelo
+       texto. O xzinho continua com o tratamento próprio (não cai
+       aqui: o clique nele é parado na fase de captura) e um swipe
+       recente não navega. */
+    try {
+      if (!banner || banner.__lxClick || !banner.addEventListener) return;
+      banner.__lxClick = true;
+      banner.addEventListener("click", function (ev) {
+        try {
+          if (LX_TOAST_PASS) return;
+          var sw = 0;
+          try { sw = banner.__lxSwipedAt || 0; } catch (e) {}
+          if (sw && Date.now() - sw < 400) return;
+          var t = ev.target;
+          if (t && t.closest) {
+            var x = t.closest('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
+            if (x) return;
+            var innerBtn = t.closest("button");
+            if (innerBtn) {
+              lxToastHideVisual(banner);
+              return;
+            }
+          }
+          var tgt = lxToastTargetFromText(String(banner.textContent || ""));
+          var done = false;
+          if (tgt) done = lxToastGoTo(tgt);
+          lxToastHideVisual(banner);
+          if (!done) {
+            var xb = banner.querySelector ? banner.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]') : null;
+            if (xb) setTimeout(function () { LX_TOAST_PASS = true; try { xb.click(); } catch (e) {} setTimeout(function () { LX_TOAST_PASS = false; }, 100); }, LX_TOAST_OUT_MS);
+          }
+        } catch (e) { /* o aviso segue como a original */ }
+      });
+    } catch (e) {}
+  }
   function lxToastScan() {
     try {
       lxToastCss();
-      /* O banner é achado pelo botão de dispensar — um seletor direto,
-         sem varrer as divs do documento. Sem o botão, não há aviso. */
+      /* Reancora sempre, mesmo para o mesmo aviso: a âncora acompanha
+         a tela atual (8ª rodada). */
+      lxToastReanchor();
+      /* O banner é achado pelo botão de dispensar quando existe — e,
+         sem ele (avisos de trabalho em andamento, que não têm botão),
+         pela própria estrutura: div.view-enter.fixed.top-0 na raiz.
+         Sem isso, os avisos de importação/busca ficavam no top-0. */
       var xBtn = null;
       try {
         if (document.querySelector) xBtn = document.querySelector('button[aria-label="Dispensar aviso"], button[aria-label="Dismiss notice"]');
       } catch (e) { xBtn = null; }
-      if (!xBtn) { LX_TOAST_EL = null; LX_TOAST_TEXT = null; LX_TOAST_BAR = null; LX_TOAST_HIDDEN = false; return; }
-      var banner = lxToastFindBanner(xBtn);
-      if (!banner) return;
+      var banner = null;
+      if (xBtn) banner = lxToastFindBanner(xBtn);
+      if (!banner) {
+        try {
+          if (document.querySelector) banner = document.querySelector(".view-enter.fixed.top-0");
+        } catch (e) { banner = null; }
+      }
+      if (!banner) { LX_TOAST_EL = null; LX_TOAST_TEXT = null; LX_TOAST_BAR = null; LX_TOAST_HIDDEN = false; return; }
       var txt = String(banner.textContent || "");
       if (banner === LX_TOAST_EL && txt === LX_TOAST_TEXT && String(banner.className || "").indexOf("lx-toast-out") < 0) return;
       /* O mesmo aviso, já escondido: fica escondido até o app tirá-lo
@@ -5335,8 +5552,9 @@
       try {
         var cls2 = String(banner.className || "");
         if (cls2.indexOf("lx-toast-bottom") < 0) banner.className = cls2 + " lx-toast-bottom";
-        if (banner.style && banner.style.setProperty) banner.style.setProperty("--lx-toast-bottom", (lxToastBarHeight() + 14) + "px");
+        lxToastPlace(banner);
         lxToastSwipe(banner);
+        lxToastClick(banner);
       } catch (e) {}
       if (LX_TOAST_BAR && LX_TOAST_BAR.parentElement) { try { LX_TOAST_BAR.parentElement.removeChild(LX_TOAST_BAR); } catch (e) {} }
       LX_TOAST_BAR = null;
@@ -5380,7 +5598,9 @@
   try { setInterval(function () { lxLongPressInstall(); lxDetailRemoveScan(); }, 700); } catch (e) {}
   try { lxToastScan(); } catch (e) {}
   window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
-    barHeight: lxToastBarHeight,
+    barHeight: lxToastBarHeight, anchor: lxToastBarHeight, place: lxToastPlace, reanchor: lxToastReanchor,
+    gotoTab: lxGotoTab, openTile: lxOpenTileByTitle, openAddSheet: lxOpenAddSheetForKind, goTo: lxToastGoTo,
+    lpToast: lxLpToast,
     hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan,
     text: function () { return LX_TOAST_TEXT; }, el: function () { return LX_TOAST_EL; } };
 
@@ -6331,7 +6551,7 @@
                  confirma; o tamanho e o lugar não mudam. */
               var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2);
               try { okB.setAttribute("aria-pressed", "true"); } catch (e) {}
-              try { lxLpToast("Coleção mantida."); } catch (e) {}
+              try { lxLpToast("Coleção mantida.", { tab: "collections" }); } catch (e) {}
               lxCollScan();
             });
             var noB = lxEl("button", null, "✕");
@@ -6355,7 +6575,7 @@
                  nome) e o aviso diz onde ela foi parar; se falhar,
                  avisa em vez de ficar em silêncio. */
               var createdId = lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
-              try { lxLpToast(createdId ? "Coleção criada em Minhas coleções — toque nela para editar o nome." : "Não consegui criar a coleção — tente de novo."); } catch (e) {}
+              try { lxLpToast(createdId ? "Coleção criada em Minhas coleções — toque nela para editar o nome." : "Não consegui criar a coleção — tente de novo.", { tab: "collections" }); } catch (e) {}
               /* Invalida a consulta do app para a coleção guardada
                  aparecer em Minhas coleções na hora, sem reload (6ª
                  rodada); sem o QueryClient, cai no refresh antigo. */

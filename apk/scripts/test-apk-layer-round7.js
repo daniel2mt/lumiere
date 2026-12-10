@@ -1,4 +1,4 @@
-// Testes da 6ª rodada do APK (Node, sem navegador):
+// Testes da 7ª rodada do APK (Node, sem navegador):
 // carregam www/assets/lumiere-local-apk.js com um DOM mínimo fiel e
 // exercem o comportamento de verdade: popularidade, filmografia com
 // títulos Q-id, balão "Não detectados" sobrevivendo ao redesenho do
@@ -312,7 +312,7 @@ function apkSet(k, v) { const o = apkStore(); o[k] = v; store.set("lumiere-apk-v
     el._rect = { x: 0, y: top, left: 0, top: top, width: 390, height: h };
     return el;
   }
-  const nav = fixedEl("nav", "", 64, 780);
+  const nav = fixedEl("nav", "fixed inset-x-0 bottom-0 z-30", 64, 780);
   nav.setAttribute("aria-label", "Navegação principal");
   const navBtn = mkEl("button", "");
   nav.appendChild(navBtn);
@@ -322,7 +322,9 @@ function apkSet(k, v) { const o = apkStore(); o[k] = v; store.set("lumiere-apk-v
   detailBar.appendChild(detailBtn);
   global.document.body.appendChild(detailBar);
   global.document.elementFromPoint = (x, y) => (y >= 780 ? navBtn : null);
-  check("notificação: com nav e barra da ficha, ancora na nav (64)", global.__lxToast.barHeight() === 64, global.__lxToast.barHeight());
+  // 8ª rodada: a regra mudou — sem elementFromPoint, vale a barra
+  // visível mais alta (a prévia, em z-50, cobre a nav): 96.
+  check("notificação: com nav e barra da prévia, ancora na mais alta (96)", global.__lxToast.barHeight() === 96, global.__lxToast.barHeight());
   global.document.elementFromPoint = (x, y) => detailBtn;
   check("notificação: na ficha, ancora na barra da ficha (96)", global.__lxToast.barHeight() === 96, global.__lxToast.barHeight());
   const sheet = fixedEl("div", "", 200, 644);
@@ -330,7 +332,9 @@ function apkSet(k, v) { const o = apkStore(); o[k] = v; store.set("lumiere-apk-v
   sheet.appendChild(sheetBtn);
   global.document.body.appendChild(sheet);
   global.document.elementFromPoint = (x, y) => sheetBtn;
-  check("notificação: lençol alto não empurra o aviso (volta para a nav, 64)", global.__lxToast.barHeight() === 64, global.__lxToast.barHeight());
+  // 8ª rodada: o lençol de 200 px é rejeitado pelo filtro de altura —
+  // o aviso fica na barra real mais alta (96), não sobe para o lençol.
+  check("notificação: lençol alto não empurra o aviso (fica na barra real, 96)", global.__lxToast.barHeight() === 96, global.__lxToast.barHeight());
   global.document.elementFromPoint = null;
   nav._rect = { x: 0, y: 714, left: 0, top: 714, width: 390, height: 130 };
   check("notificação: altura travada em 100 no máximo", global.__lxToast.barHeight() === 100, global.__lxToast.barHeight());

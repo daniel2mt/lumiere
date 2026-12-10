@@ -1489,7 +1489,7 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     fakeToastBanner.className.indexOf("lx-toast-out") >= 0, fakeToastBanner.className);
   global.document.querySelector = docQS6;
   check("notificação: aviso da camada nasce embaixo (acima da tab bar)",
-    layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:calc(var(--lx-toast-bottom,78px)"), null);
+    layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:78px") && layerSrc.includes("lxToastPlace(t)"), null);
   // 5ª rodada — pré-aquecimento da primeira abertura do detalhe:
   // decodifica os pôsteres visíveis e monta as camadas do herói fora
   // da tela, para a primeira abertura não dar a mini travadinha.

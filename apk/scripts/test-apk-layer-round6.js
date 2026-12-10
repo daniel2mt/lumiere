@@ -459,13 +459,15 @@ function mkEl(tag, cls, text) { const el = new El(tag); if (cls) el.className = 
 
   console.log("== notificação: embaixo, 2,5 s, sem atrapalhar ==");
   check("notificação: duração 2,5 s", global.__lxToast.durationMs === 2500, global.__lxToast.durationMs);
-  check("notificação: CSS do aviso da camada ancora embaixo", layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:calc(var(--lx-toast-bottom,78px)"), null);
+  check("notificação: CSS do aviso da camada ancora embaixo", layerSrc.includes(".lx-lp-toast{position:fixed;left:50%;top:auto;bottom:78px"), null);
   check("notificação: CSS do aviso do app ancora embaixo", layerSrc.includes(".lx-toast-bottom{top:auto !important;bottom:calc(var(--lx-toast-bottom,78px)"), null);
   check("notificação: entrada vem de baixo e a saída desce", layerSrc.includes("lxToastIn{from{opacity:0;transform:translateY(24px)") && layerSrc.includes("lx-toast-out{opacity:0 !important;transform:translateY(14px)"), null);
-  // O aviso da camada nasce embaixo com a variável de altura da tab bar.
+  // O aviso da camada nasce embaixo com a âncora inline (8ª rodada:
+  // a variável --lx-toast-bottom foi trocada por estilo inline, porque
+  // com a variável inválida o bottom caía para auto).
   global.__lxToast.scan();
   const lpToastEl = global.document.body.querySelector(".lx-lp-toast");
-  check("notificação: aviso da camada nasce com a âncora embaixo", !!lpToastEl && lpToastEl.style["--lx-toast-bottom"] === "78px", lpToastEl && lpToastEl.style["--lx-toast-bottom"]);
+  check("notificação: aviso da camada nasce com a âncora embaixo", !!lpToastEl && lpToastEl.style.bottom === "78px", lpToastEl && lpToastEl.style.bottom);
   // O aviso do app ganha a classe de baixo ao ser adotado pela varredura.
   const appBanner = mkEl("div", "view-enter fixed inset-x-0 top-0 z-40 px-3 pt-safe");
   appBanner.textContent = "Filme adicionado ao catálogo";
@@ -475,7 +477,7 @@ function mkEl(tag, cls, text) { const el = new El(tag); if (cls) el.className = 
   global.document.body.appendChild(appBanner);
   global.__lxToast.scan();
   check("notificação: aviso do app ganha a classe de baixo", appBanner.className.indexOf("lx-toast-bottom") >= 0, appBanner.className);
-  check("notificação: aviso do app ganha a variável de altura da tab bar", appBanner.style["--lx-toast-bottom"] === "78px", appBanner.style["--lx-toast-bottom"]);
+  check("notificação: aviso do app ganha a âncora inline embaixo", appBanner.style.bottom === "78px", appBanner.style.bottom);
 
   intervalIds.forEach((id) => clearInterval(id));
   if (failures) { console.log("\n" + failures + " TESTE(S) FALHARAM"); process.exit(1); }
