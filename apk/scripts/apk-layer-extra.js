@@ -2850,7 +2850,9 @@
         soundsMasterOn: "Sons ligados",
         soundsMasterOff: "Sons desligados",
         hapticsTitle: "Feedback tátil",
-        hapticsText: "Uma vibração curtinha só nos momentos importantes: adicionar, assistido, favorito, confirmar nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso e microfone. Nada em abrir detalhe, trocar de aba, rolar ou digitar."
+        hapticsText: "Uma vibração curtinha só nos momentos importantes: adicionar, assistido, favorito, confirmar nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso e microfone. Nada em abrir detalhe, trocar de aba, rolar ou digitar.",
+        toastDurationTitle: "Duração da notificação",
+        toastDurationText: "Quanto tempo o aviso fica na tela: de meio segundo a 4 segundos. Vale para os avisos do app e para os avisos da camada (toque longo, coleção, favorito). O padrão é 2,5 s."
       },
       en: {
         geminiTitle: "Photo & video identification (APK)",
@@ -2878,7 +2880,9 @@
         soundsMasterOn: "Sounds on",
         soundsMasterOff: "Sounds off",
         hapticsTitle: "Haptic feedback",
-        hapticsText: "One short vibration only at the moments that matter: adding, watched, favorite, confirming a rating, roulette result, switching a setting on/off, error/warning, and microphone. Nothing when opening a detail, switching tabs, scrolling or typing."
+        hapticsText: "One short vibration only at the moments that matter: adding, watched, favorite, confirming a rating, roulette result, switching a setting on/off, error/warning, and microphone. Nothing when opening a detail, switching tabs, scrolling or typing.",
+        toastDurationTitle: "Notification duration",
+        toastDurationText: "How long a notice stays on screen: from half a second to 4 seconds. Applies to the app's notices and to the layer's notices (long press, collection, favorite). Default is 2.5 s."
       }
     };
     function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
@@ -3097,6 +3101,60 @@
       sec.appendChild(row);
       return sec;
     }
+    function lxToastDurationCard() {
+      /* Barrinha de duração da notificação (9ª rodada, 2026-12-10):
+         0,5 s a 4 s, só nos passos 0,5 / 1 / 1,5 / 2 / 2,5 / 3 / 4 s —
+         o slider anda de 0,5 em 0,5, mas 3,5 não existe na lista, então
+         o valor é arredondado para o passo válido mais próximo (o
+         empate vai para cima: 3,5 vira 4). Guardado no store da
+         camada (toastDurationMs) e lido por lxToastDurationMs() no
+         temporizador, na barrinha dourada e no aviso da camada. */
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      sec.className = "lx-toast-duration-card";
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = T.toastDurationTitle;
+      sec.appendChild(h);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = T.toastDurationText;
+      sec.appendChild(p);
+      var row = document.createElement("div");
+      row.className = "flex items-center gap-3";
+      var slider = document.createElement("input");
+      slider.type = "range";
+      slider.setAttribute("min", "0.5"); slider.setAttribute("max", "4"); slider.setAttribute("step", "0.5");
+      slider.setAttribute("aria-label", T.toastDurationTitle);
+      slider.className = "min-w-0 flex-1";
+      slider.style.accentColor = "#D4A94E";
+      var val = document.createElement("span");
+      val.className = "lx-toast-duration-value w-14 shrink-0 text-right text-sm font-semibold text-[var(--text)]";
+      function fmt(ms) {
+        var s = ms / 1000;
+        var str = lxApkLang() === "en" ? String(s) : String(s).replace(".", ",");
+        return str + " s";
+      }
+      function snap(sec) {
+        var best = LX_TOAST_DURATIONS[0], bd = Infinity;
+        LX_TOAST_DURATIONS.forEach(function (d) { var dd = Math.abs(d - sec * 1000); if (dd <= bd) { bd = dd; best = d; } });
+        return best;
+      }
+      function apply() {
+        var ms = snap(Number(slider.value));
+        slider.value = String(ms / 1000);
+        val.textContent = fmt(ms);
+        lxApkSet("toastDurationMs", ms);
+      }
+      slider.addEventListener("input", apply);
+      slider.addEventListener("change", apply);
+      var cur = lxToastDurationMs();
+      slider.value = String(cur / 1000);
+      val.textContent = fmt(cur);
+      row.appendChild(slider); row.appendChild(val);
+      sec.appendChild(row);
+      return sec;
+    }
     function lxApkBuildCards() {
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
@@ -3128,6 +3186,7 @@
       wrap.appendChild(lxApkFolderCard());
       wrap.appendChild(lxSoundsCard());
       wrap.appendChild(lxHapticsCard());
+      wrap.appendChild(lxToastDurationCard());
       return wrap;
     }
     window.__lxApkBuildCards = lxApkBuildCards;
@@ -3991,6 +4050,79 @@
   function lxNormTitleLoose(t) {
     return normTitle(String(t || "").replace(/\s*\(\d{4}\)\s*$/, "").trim());
   }
+  /* ---- Importar: negar cada item pendente (9ª rodada, 2026-12-10)
+     Daniel: na tela de importar, o que o app achou e está pendente
+     para adicionar não tinha × nem nada para negar — só "Adicionar".
+     Provado no bundle da original: cada linha "found" tem o checkbox
+     "Incluir ..." e o botão dourado "Adicionar ${title} agora", e
+     nada para dispensar (em "ask", só "Responder"; em "notfound",
+     nada — estes já vão para o balão "Não detectados", que tem ×).
+     A camada põe um × no fim de cada linha pendente: o toque
+     desmarca o "Incluir" no estado do app (o clique no checkbox é o
+     que o onChange do React lê — sem ele, o "Adicionar todos os
+     marcados" levaria o item mesmo escondido), esconde a linha e
+     guarda a dispensa no store da camada. Na varredura seguinte e
+     no redesenho do React (o trabalho guardado volta com include
+     marcado), a linha volta desmarcada e escondida — como o
+     "Não detectados" depois da 8ª rodada. Só volta ao clicar
+     "Detectar títulos" de novo. Diagnóstico: window.__lxImport
+     {dismissed, dismissRender}. */
+  function lxDismissedImport() { var o = lxApkGet("dismissedImport"); return Array.isArray(o) ? o : []; }
+  function lxDismissImportSave(list) { try { lxApkSet("dismissedImport", list); } catch (e) {} }
+  function lxImportFoundRows() {
+    var out = [];
+    try {
+      var lis = document.querySelectorAll ? document.querySelectorAll("li") : [];
+      for (var i = 0; i < lis.length; i++) {
+        var li = lis[i];
+        var boxes = li.querySelectorAll ? li.querySelectorAll('input[type="checkbox"]') : [];
+        var cb = null;
+        for (var j = 0; j < boxes.length; j++) {
+          var al = boxes[j].getAttribute ? boxes[j].getAttribute("aria-label") || "" : "";
+          if (al.indexOf("Incluir ") === 0) { cb = boxes[j]; break; }
+        }
+        if (!cb || cb.disabled) continue;
+        var hasAdd = false;
+        try {
+          var btns = li.querySelectorAll ? li.querySelectorAll("button") : [];
+          for (var k = 0; k < btns.length; k++) {
+            var bl = btns[k].getAttribute ? btns[k].getAttribute("aria-label") || "" : "";
+            if (bl.indexOf("Adicionar ") === 0 && bl.slice(-6) === " agora") { hasAdd = true; break; }
+          }
+        } catch (e) {}
+        if (!hasAdd) continue;
+        out.push({ li: li, cb: cb, key: (cb.getAttribute("aria-label") || "").slice(8) });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function lxImportDismissRender() {
+    var rows = lxImportFoundRows();
+    if (!rows.length) return;
+    var dismissed = lxDismissedImport();
+    rows.forEach(function (r) {
+      if (!r.key) return;
+      if (dismissed.indexOf(r.key) >= 0) {
+        try { if (r.cb.checked) r.cb.click(); } catch (e) {}
+        try { r.li.style.display = "none"; } catch (e) {}
+        return;
+      }
+      if (r.li.querySelector && r.li.querySelector(".lx-dismiss-import")) return;
+      if (r.li.style && r.li.style.display === "none") return;
+      var x = lxEl("button", "lx-x lx-dismiss-import", "×");
+      x.type = "button";
+      x.setAttribute("aria-label", "Não adicionar " + r.key);
+      x.addEventListener("click", function () {
+        try { if (r.cb.checked) r.cb.click(); } catch (e) {}
+        try { r.li.style.display = "none"; } catch (e) {}
+        var list = lxDismissedImport();
+        if (list.indexOf(r.key) < 0) list.push(r.key);
+        lxDismissImportSave(list);
+        try { lxLpToast("Não vai ser adicionado.", { sheet: "add" }); } catch (e) {}
+      });
+      try { r.li.appendChild(x); } catch (e) {}
+    });
+  }
   var LX_ND_SIG = null, LX_KD_SIG = null, LX_AMB_SIG = null, LX_AMB_RERANKED = {};
   var LX_ND_ITEMS_SIG = null, LX_ND_OPEN = false;
   function lxImportCss() {
@@ -4012,7 +4144,8 @@
         + ".lx-ghost-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:9px 14px;font-size:13px}"
         + ".lx-kind-btns{display:flex;gap:6px;flex-shrink:0}"
         + ".lx-kind-btns button{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 10px;font-size:12px;font-weight:600}"
-        + ".lx-kind-btns button[disabled]{background:#D4A94E;color:#171205;opacity:.85}";
+        + ".lx-kind-btns button[disabled]{background:#D4A94E;color:#171205;opacity:.85}"
+        + ".lx-dismiss-import{flex-shrink:0;border-radius:999px;background:var(--surface2);color:var(--dim);width:30px;height:30px;font-size:15px;line-height:1}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -4632,7 +4765,9 @@
         });
       }
       document.body.appendChild(t);
-      setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, 2500);
+      /* Segue a duração escolhida em Ajustes (9ª rodada), como o
+         aviso do app — antes era 2,5 s fixos. */
+      setTimeout(function () { try { if (t.parentElement) t.parentElement.removeChild(t); } catch (e) {} }, lxToastDurationMs());
     } catch (e) {}
   }
   function lxLpClose() {
@@ -4905,6 +5040,9 @@
             b.setAttribute("data-lx-nd-detect", "1");
             b.addEventListener("click", function () {
               var s2 = lxNdState(); s2.dismissed = []; lxNdSave(s2); LX_ND_SIG = null;
+              /* Detectar de novo traz os dispensados de volta — o
+                 mesmo combinado do "Não detectados" (6ª rodada). */
+              lxDismissImportSave([]);
             });
           }
         }
@@ -4932,6 +5070,7 @@
       if (JSON.stringify(merged.items) !== JSON.stringify(lxNdState().items)) lxNdSave(merged);
       var anchor = lxFindAfterListAnchor();
       lxNdRender(anchor);
+      lxImportDismissRender();
       var visible = lxVisibleLineTitles();
       var doubts = lxKindDoubts().filter(function (d) {
         if (!visible.length) return true;
@@ -4977,6 +5116,7 @@
     } catch (e) {}
   }
   window.__lxImport = { scan: lxImportScan, scanSoon: lxImportScanSoon, watchdog: lxImportWatchdog, merge: lxNdMerge, ndState: lxNdState,
+    dismissed: lxDismissedImport, dismissRender: lxImportDismissRender,
     doubts: lxKindDoubts, bulkActive: function () { return LX_BULK_ACTIVE; }, isBusy: lxImportBusy,
     reviewGroups: lxReviewGroups, refresh: lxRefreshApp };
   try {
@@ -5162,6 +5302,58 @@
      embaixo. Diagnóstico: window.__lxToast {durationMs, ...}. */
   var LX_TOAST_MS = 2500;
   var LX_TOAST_OUT_MS = 350;
+  /* Duração da notificação em Ajustes (9ª rodada, 2026-12-10): a
+     barrinha/slider vai de 0,5 s a 4 s, só nestes passos — 0,5 / 1 /
+     1,5 / 2 / 2,5 / 3 / 4 s (não há 3,5). O valor fica guardado no
+     store da camada (toastDurationMs) e vale no temporizador E na
+     barrinha dourada (a animação dela é posta em linha, com a mesma
+     duração). Sem valor guardado — ou com um inválido — vale 2,5 s. */
+  var LX_TOAST_DURATIONS = [500, 1000, 1500, 2000, 2500, 3000, 4000];
+  function lxToastDurationMs() {
+    var n = NaN;
+    try { n = Number(lxApkGet("toastDurationMs")); } catch (e) {}
+    if (LX_TOAST_DURATIONS.indexOf(n) >= 0) return n;
+    return LX_TOAST_MS;
+  }
+  /* Abertura sem notificação (9ª rodada, 2026-12-10): o app restaura
+     o trabalho guardado ao abrir (listJobs → aviso de importação
+     pausada) e, com o backup "Ao abrir o app", o aviso de backup
+     devido — os dois já nascem montados com a tela, sem nenhum evento
+     novo. A varredura tratava esse aviso de abertura como aviso novo
+     (animação de entrada, reancoragem, temporizador de 2,5 s), e era
+     ele que o Daniel via ao abrir o app. A supressão é só para os
+     textos de estado retomado (provados no bundle: a importação
+     pausada, a busca pronta/importação concluída de um trabalho
+     guardado e o backup devido): um aviso de trabalho em andamento
+     ("Procurando títulos…") ou um aviso novo qualquer continua com
+     o tratamento normal, mesmo na abertura — ele só nasce de algo
+     que o usuário fez na sessão. Um aviso retomado, visto pela
+     primeira vez antes do primeiro gesto — ou dentro de 2,5 s da
+     abertura — some na hora, sem animação, sem barrinha e sem
+     temporizador. O trabalho não é apagado: o aviso volta quando o
+     app o remontar (um elemento novo, depois da abertura — ex.: ao
+     fechar a tela de adicionar), e o toque nele retoma a importação
+     como antes. */
+  var LX_TOAST_BOOT_AT = Date.now();
+  var LX_TOAST_BOOT_MS = 2500;
+  var LX_TOAST_GESTURE = false;
+  var LX_TOAST_BOOT_SUPPRESSED = null;
+  var LX_TOAST_BOOT_TEXTS = [/Importação pausada em/i, /Uma importação espera a sua revisão/i,
+    /Import paused at/i, /An import is waiting for your review/i,
+    /Busca pronta: .* títulos encontrados/i, /Search ready: .* titles found/i,
+    /Importação concluída:/i, /Import finished:/i,
+    /Backup automático pronto para enviar/i, /Automatic backup is ready to send/i];
+  function lxToastIsBootNotice(txt) {
+    for (var i = 0; i < LX_TOAST_BOOT_TEXTS.length; i++) { if (LX_TOAST_BOOT_TEXTS[i].test(txt)) return true; }
+    return false;
+  }
+  try {
+    if (typeof document !== "undefined" && document.addEventListener) {
+      var lxToastGesture = function () { LX_TOAST_GESTURE = true; };
+      document.addEventListener("pointerdown", lxToastGesture, true);
+      document.addEventListener("click", lxToastGesture, true);
+    }
+  } catch (e) {}
   var LX_TOAST_PASS = false;
   var LX_TOAST_EL = null;
   var LX_TOAST_TIMER = null;
@@ -5314,7 +5506,10 @@
      nunca congela na primeira medida. */
   function lxToastReanchor() {
     try {
-      if (LX_TOAST_EL && LX_TOAST_EL.parentElement) lxToastPlace(LX_TOAST_EL);
+      /* Um aviso escondido (o da abertura, suprimido, ou um já
+         encerrado pelo temporizador) não é reancorado: ele fica
+         exatamente como o app o deixou, só invisível. */
+      if (LX_TOAST_EL && LX_TOAST_EL.parentElement && !LX_TOAST_HIDDEN) lxToastPlace(LX_TOAST_EL);
       var lp = document.querySelector ? document.querySelector(".lx-lp-toast") : null;
       if (lp) lxToastPlace(lp);
     } catch (e) {}
@@ -5532,6 +5727,23 @@
          (ou trocar o texto / montar outro banner). Sem isto, cada
          varredura (700 ms) e cada mutação o traziam de volta. */
       if (banner === LX_TOAST_EL && txt === LX_TOAST_TEXT && LX_TOAST_HIDDEN) return;
+      /* Aviso que já nasce com o app (9ª rodada — ver LX_TOAST_BOOT_AT
+         acima): estado retomado na abertura, não um aviso novo. Some
+         na hora, sem animação e sem temporizador; o guarda de
+         "escondido" acima impede que as varreduras seguintes o
+         tragam de volta. */
+      var lxToastIsNew = !(banner === LX_TOAST_EL && txt === LX_TOAST_TEXT);
+      if (lxToastIsNew && lxToastIsBootNotice(txt) && (!LX_TOAST_GESTURE || Date.now() - LX_TOAST_BOOT_AT < LX_TOAST_BOOT_MS)) {
+        if (LX_TOAST_TIMER) { clearTimeout(LX_TOAST_TIMER); LX_TOAST_TIMER = null; }
+        if (LX_TOAST_HIDE_TIMER) { clearTimeout(LX_TOAST_HIDE_TIMER); LX_TOAST_HIDE_TIMER = null; }
+        LX_TOAST_EL = banner;
+        LX_TOAST_TEXT = txt;
+        LX_TOAST_HIDDEN = true;
+        LX_TOAST_BAR = null;
+        LX_TOAST_BOOT_SUPPRESSED = { text: txt, at: Date.now() };
+        try { banner.style.visibility = "hidden"; } catch (e) {}
+        return;
+      }
       /* Aviso novo — ou o mesmo nó com outro texto (o app reutiliza
          o banner), ou o mesmo texto depois de já ter saído: o segundo
          aviso herdava o temporizador e a barra do primeiro e sumia
@@ -5559,10 +5771,17 @@
       if (LX_TOAST_BAR && LX_TOAST_BAR.parentElement) { try { LX_TOAST_BAR.parentElement.removeChild(LX_TOAST_BAR); } catch (e) {} }
       LX_TOAST_BAR = null;
       if (lxToastShouldShorten(banner) && banner.querySelector && !banner.querySelector(".lx-toast-bar")) {
-        try { var bar = document.createElement("div"); bar.className = "lx-toast-bar"; banner.appendChild(bar); LX_TOAST_BAR = bar; } catch (e) {}
+        try {
+          var bar = document.createElement("div"); bar.className = "lx-toast-bar";
+          /* A barrinha acompanha a duração escolhida em Ajustes
+             (9ª rodada): a regra do CSS é 2,5 s fixos — o estilo em
+             linha, com a duração de agora, vence a regra. */
+          try { bar.style.animationDuration = lxToastDurationMs() + "ms"; } catch (e) {}
+          banner.appendChild(bar); LX_TOAST_BAR = bar;
+        } catch (e) {}
       }
       if (lxToastShouldShorten(banner)) {
-        LX_TOAST_TIMER = setTimeout(function () { lxToastHideVisual(banner); }, LX_TOAST_MS);
+        LX_TOAST_TIMER = setTimeout(function () { lxToastHideVisual(banner); }, lxToastDurationMs());
       }
     } catch (e) { /* o aviso segue com o tempo da original */ }
   }
@@ -5597,12 +5816,17 @@
   try { setInterval(function () { lxToastScan(); }, 700); } catch (e) {}
   try { setInterval(function () { lxLongPressInstall(); lxDetailRemoveScan(); }, 700); } catch (e) {}
   try { lxToastScan(); } catch (e) {}
-  window.__lxToast = { durationMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
+  window.__lxToast = { durationMs: LX_TOAST_MS, durations: LX_TOAST_DURATIONS, defaultMs: LX_TOAST_MS, outMs: LX_TOAST_OUT_MS, shouldShorten: lxToastShouldShorten,
+    bootWindowMs: LX_TOAST_BOOT_MS, bootSuppressed: function () { return LX_TOAST_BOOT_SUPPRESSED; }, isBootNotice: lxToastIsBootNotice,
     barHeight: lxToastBarHeight, anchor: lxToastBarHeight, place: lxToastPlace, reanchor: lxToastReanchor,
     gotoTab: lxGotoTab, openTile: lxOpenTileByTitle, openAddSheet: lxOpenAddSheetForKind, goTo: lxToastGoTo,
     lpToast: lxLpToast,
     hideVisual: lxToastHideVisual, findBanner: lxToastFindBanner, scan: lxToastScan,
     text: function () { return LX_TOAST_TEXT; }, el: function () { return LX_TOAST_EL; } };
+  /* durationMs lê a duração de agora (9ª rodada): número no objeto
+     para os testes antigos (`=== 2500` no padrão), mas ao vivo — o
+     valor muda quando o usuário mexe na barrinha em Ajustes. */
+  try { Object.defineProperty(window.__lxToast, "durationMs", { get: lxToastDurationMs, configurable: true, enumerable: true }); } catch (e) {}
 
   /* ---- Estatística: os nomes seguem as abas habilitadas (2026-12-09, 4ª rodada)
      Daniel: na barrinha de baixo da estatística, estava falando "anime"

@@ -357,6 +357,45 @@ arquivo `.apk` anexado. Não é Play Store.
   recente não vira navegação, e um aviso sem destino ao menos se
   dispensa no toque.
 
+### Correções do teste do Daniel na build #51 (2026-12-10, 9ª rodada)
+
+- Notificação ao abrir o app: ao abrir, já vinha uma notificação. A
+  causa, provada no código da original: o app restaura o trabalho
+  guardado ao abrir (a importação pausada, pela lista de trabalhos) e
+  o aviso de backup devido ("Ao abrir o app" sem backup no dia) — os
+  dois já nascem montados com a tela, sem nenhum evento novo — e a
+  varredura da camada tratava esse aviso de abertura como aviso novo
+  (animação de entrada, temporizador), então ele chegava como uma
+  notificação. Agora os avisos de estado retomado (importação
+  pausada, busca pronta/importação concluída de um trabalho guardado,
+  backup devido) somem na hora ao abrir, sem animação e sem
+  temporizador. O trabalho pausado NÃO é apagado: o aviso volta
+  quando o app o remontar (por exemplo, ao fechar a tela de
+  adicionar), e o toque nele retoma a importação como antes. Um
+  aviso de trabalho em andamento ou um aviso novo qualquer continua
+  aparecendo normalmente — ele só nasce de algo feito na sessão. O
+  aviso da camada (toque longo etc.) não era a causa: ele só dispara
+  por um toque do usuário, nunca na abertura.
+- Importar — negar pendência: na tela de importar, o que o app achou
+  e estava pendente só tinha o botão "Adicionar" — não havia como
+  negar. Causa, provada no código da original: cada linha detectada
+  tem só o checkbox "Incluir" e o botão dourado Adicionar, sem
+  nenhum × (as linhas "não encontrado" já vão para o balão "Não
+  detectados", que tem ×). Agora cada item pendente tem um × no fim
+  da linha: o toque desmarca o "Incluir" no app (sem ele, o
+  "Adicionar todos os marcados" levaria o item mesmo escondido),
+  esconde a linha e guarda a dispensa — na varredura seguinte e
+  quando o app redesenha a tela, o item volta desmarcado e escondido,
+  e não é re-adicionado sozinho. Só volta ao clicar "Detectar
+  títulos" de novo, como no "Não detectados".
+- Duração da notificação em Ajustes (novo): uma barrinha/slider em
+  Ajustes, de meio segundo a 4 segundos (0,5 s, 1 s, 1,5 s, 2 s,
+  2,5 s, 3 s, 4 s), no mesmo padrão dos outros cartões do APK. O
+  padrão continua 2,5 s. A duração escolhida vale de verdade: no
+  temporizador do aviso, na barrinha dourada (que diminui no mesmo
+  tempo) e no aviso da camada (toque longo, coleção, favorito). Sem
+  valor guardado — ou com um inválido — vale 2,5 s.
+
 ### Novidades
 - Lumière 1.0 como APK Android instalável (`app.lumiere.daniel`),
   gerado na nuvem pelo GitHub Actions — **1:1 com a Lumière original**,
