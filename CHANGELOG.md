@@ -945,6 +945,47 @@ arquivo `.apk` anexado. Não é Play Store.
   trailer — nada inventado. (Proxies de busca do YouTube — Invidious,
   Piped, yt.lemnoslife — foram testados ao vivo e estão fora do ar
   ou instáveis, por isso não são usados como fonte.)
+### Correções do teste do Daniel nos Dev Modes 54–58 (2026-12-11, build #54 — pacote completo)
+
+Esta build porta para o APK oficial, inteiro e de uma vez, tudo o que
+foi testado e aprovado nos Dev Modes desde a build #53 — nada pela
+metade, não só a última correção. A versão continua 1.0; o banco de
+dados (100 mil títulos + bios) NÃO entra nesta build — ele vem sozinho
+na próxima, testado à parte, como combinado.
+
+- Busca estática de verdade ao adicionar: procurar um título e tocar
+  em Adicionar não fecha mais a folha, não abre a ficha e não perde a
+  pesquisa, o scroll nem os resultados. A linha vira "✓ No catálogo"
+  na hora; tocar nela abre a prévia. Correção feita no próprio app
+  (não desmonta mais a folha ao adicionar pela lista). A prévia e o
+  cadastro manual continuam abrindo a ficha, como antes.
+- Cartão dourado do TMDB no seletor de pôster/fundo: o painel grande
+  para colar a chave não nasce mais no "Escolher imagem". No lugar
+  dele, um cartão dourado em destaque, "Conectar TMDB" com a anotação
+  "Conecte-se para ter mais pôsteres e fundos"; quem quiser toca e o
+  painel completo abre ali mesmo. Depois de sincronizado, o cartão
+  some sozinho. Em Ajustes, o painel continua inteiro, como antes.
+- Classificação indicativa aparecendo sozinha após adicionar: ao
+  adicionar um filme, série ou anime, o selo brasileiro (TMDB +
+  JustWatch) é buscado em segundo plano e aparece no detalhe já
+  aberto, segundos depois. Em lote, um só passe no fim. Sem rede,
+  nada é carimbado — nunca vira "N/C" por falta de rede.
+- Toque longo instantâneo: apagar, favoritar, marcar assistido e as
+  demais linhas do balão de toque longo, e o "Remover do catálogo" da
+  ficha, aplicam na hora, sem esperar o próximo refetch.
+- Coleções pendentes só com ✓ e ✕: o ✓ aceita de verdade na hora —
+  a coleção (filmografia ou saga) já nasce guardada em Filmografias
+  ou em Minhas coleções, com o aviso certo, e não duplica no toque
+  duplo. O ✎ saiu: renomear continua só pelo lápis pequeno do cartão
+  guardado. A sugestão ✓ também salva em Minhas coleções na hora.
+- Reset de verdade: ao apagar todos os dados, o app volta para o
+  boas-vindas com a musiquinha tocando na hora, e depois do onboarding
+  o menu já nasce em Filmes — sem passar por Ajustes e sem o pulo do
+  indicador dourado deslizando pela barra. Correção feita no próprio
+  app (a aba volta para Filmes no instante do reset).
+- A animação em segredo na busca e o fim do flick do painel TMDB, que
+  existiam só nos Dev Modes, agora vivem nas correções nativas acima
+  (folha estática e cartão dourado do app) e não são mais remendos.
 
 ## [1.0] — 2026-12-08 / 2026-12-09
 

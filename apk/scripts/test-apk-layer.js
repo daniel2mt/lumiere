@@ -1653,7 +1653,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   // ser clicáveis porque o toque não mudava nada visível (o ✓ só
   // salvava, sem acender nada; o ✎ criava a coleção mas o cartão
   // automático ficava na tela). O teste monta dois cartões
-  // automáticos, roda a varredura e clica nos três botões de verdade.
+  // automáticos, roda a varredura e clica nos botões de verdade.
+  // 14ª rodada: o ✓ virou o aceitar de verdade (materializa na
+  // hora) e o ✎ saiu da camada — pendente = só OK + X.
   function fakeCollEl(tag, cls, text) {
     const el = {
       tagName: (tag || "div").toUpperCase(), className: cls || "", textContent: text || "",
@@ -1725,31 +1727,31 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.__lxColl.scan();
   const ctrlA = cardA.header.querySelector(".lx-autocoll-ctrl");
   const ctrlB = cardB.header.querySelector(".lx-autocoll-ctrl");
-  check("coleções: ✓/✕/✎ nascem no cabeçalho do cartão automático",
-    !!ctrlA && ctrlA.children.length === 3 && !!ctrlB && ctrlB.children.length === 3,
+  check("coleções: ✓/✕ nascem no cabeçalho do cartão automático (14ª rodada: sem ✎ — editar é só o lápis do cartão guardado)",
+    !!ctrlA && ctrlA.children.length === 2 && !!ctrlB && ctrlB.children.length === 2,
     { a: ctrlA && ctrlA.children.length, b: ctrlB && ctrlB.children.length });
-  const okA = ctrlA.children[0], noB = ctrlB.children[1], edA = ctrlA.children[2];
+  const okA = ctrlA.children[0], noB = ctrlB.children[1];
   okA.click();
-  check("coleções: ✓ aprova e acende o anel dourado (aria-pressed)",
-    global.__lxColl.autoState().approved["filmografia:quentin tarantino"] === true
-    && okA.getAttribute("aria-pressed") === "true", okA.getAttribute("aria-pressed"));
+  const stAfterOk = await callAction("getState", {});
+  check("coleções: ✓ (14ª rodada) cria a coleção de verdade e marca materializada",
+    !!global.__lxColl.autoState().materialized["filmografia:quentin tarantino"]
+    && stAfterOk.data.collections.some((c) => c.name === "Quentin Tarantino" && c.kind === "filmography"),
+    stAfterOk.data.collections.map((c) => c.name));
+  check("coleções: ✓ (14ª rodada) não grava mais 'approved' (flag sem efeito, apagada)",
+    global.__lxColl.autoState().approved === undefined, global.__lxColl.autoState());
+  check("coleções: ✓ (14ª rodada) esconde o cartão na hora (otimista)",
+    cardA.card.style.display === "none", cardA.card.style.display);
   noB.click();
   check("coleções: ✕ dispensa (continua funcionando)",
     !!global.__lxColl.autoState().disapproved["filmografia:steven spielberg"],
     global.__lxColl.autoState().disapproved);
-  edA.click();
-  const stAfterEd = await callAction("getState", {});
-  check("coleções: ✎ cria a coleção de verdade e marca materializada",
-    !!global.__lxColl.autoState().materialized["filmografia:quentin tarantino"]
-    && stAfterEd.data.collections.some((c) => c.name === "Quentin Tarantino"),
-    stAfterEd.data.collections.map((c) => c.name));
   global.__lxColl.scan();
   check("coleções: cartão materializado e dispensado somem da lista",
     cardA.card.style.display === "none" && cardB.card.style.display === "none",
     { a: cardA.card.style.display, b: cardB.card.style.display });
   global.document.querySelector = docQS7;
   global.document.createElement = docCE7;
-  const createdEd = stAfterEd.data.collections.find((c) => c.name === "Quentin Tarantino");
+  const createdEd = stAfterOk.data.collections.find((c) => c.name === "Quentin Tarantino");
   if (createdEd) await callAction("deleteCollection", { id: createdEd.id });
   // Década: com 3 filmes dos anos 1990 no catálogo, a sugestão aparece.
   await callAction("addFromSearch", { kind: "film", imdbId: "tt0110912", displayTitle: null });

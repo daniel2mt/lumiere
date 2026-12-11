@@ -529,7 +529,15 @@
     + ".tile-press .aspect-square img{transition:object-position .35s ease}"
     + "@keyframes lx-hero-crossfade{from{opacity:0}to{opacity:1}}"
     + "@media (prefers-reduced-motion:reduce){.detail-open{animation:lx-hero-crossfade .15s ease-out both!important}.detail-open.lx-hero .lx-hero-fade,.detail-open.lx-hero .lx-hero-fade-art{animation:none!important}}"
-    + "[data-transitions='off'] .detail-open,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade-art{animation:none!important}";
+    + "[data-transitions='off'] .detail-open,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade,[data-transitions='off'] .detail-open.lx-hero .lx-hero-fade-art{animation:none!important}"
+    /* Dev Mode, 2026-12-10 — animação em segredo na busca: quando a
+       classe lx-search-quiet está no body, o detalhe que o onAdded
+       abre ao adicionar some por completo (sem crescimento do pôster,
+       sem fade) e o clone do herói também some — a tela da busca fica
+       parada e só aparece o "✓ No catálogo". Só vale nesse contexto;
+       o herói e as transições continuam iguais em todo o resto. */
+    + "body.lx-search-quiet .detail-open{visibility:hidden!important;animation:none!important}"
+    + "body.lx-search-quiet .lx-hero-clone{visibility:hidden!important}";
   var LX_HERO_CSS_DONE = false;
   var lxHeroPending = null;
   var lxHeroReturn = null;
@@ -710,6 +718,19 @@
   function lxHeroStartForward(detail, pending) {
     try {
       if (lxHeroReduced() || lxHeroOff()) return false;
+      /* Dev Mode, 2026-12-10 — 12ª rodada (busca estática): com a
+         classe lx-search-quiet ativa, a ida TAMBÉM não voa. O
+         detalhe que abre ao Adicionar nasce invisível (CSS do
+         quiet) e não há para onde voar — desmonta a encenação (o
+         pôster da grade volta a aparecer, sem clone no ar) em vez
+         de animar um clone invisível por 320 ms. É o par da guarda
+         que já existia na volta (lxHeroStartReturn). */
+      try {
+        if (document && document.body && document.body.classList && document.body.classList.contains("lx-search-quiet")) {
+          try { lxHeroUnstageForward(pending); } catch (e2) { /* sem desfazer, a varredura desmonta */ }
+          return false;
+        }
+      } catch (e) { /* sem a guarda, vale o voo de antes */ }
       if (!detail || !pending) return false;
       var wrap = detail.querySelector ? detail.querySelector(".detail-poster-in") : null;
       var img = wrap && wrap.querySelector ? wrap.querySelector("img") : null;
@@ -819,6 +840,11 @@
   function lxHeroStartReturn(ret) {
     try {
       if (lxHeroReduced() || lxHeroOff()) { lxHeroUnstage(ret); return false; }
+      /* Dev Mode, 2026-12-10 — animação em segredo na busca: com a
+         classe lx-search-quiet ativa, o voo de volta não acontece —
+         desmonta a encenação sem voar (devolve a visibilidade dos
+         pôsteres) e volta falso. */
+      try { if (document && document.body && document.body.classList && document.body.classList.contains("lx-search-quiet")) { lxHeroUnstage(ret); return false; } } catch (e) {}
       if (!ret) return false;
       var img = ret.tileImg || lxHeroFindTileImg(ret.src);
       if (!img) { lxHeroUnstage(ret); return false; }
@@ -1660,6 +1686,412 @@
     soundsEnabled: lxSoundsEnabled, hapticsEnabled: lxHapticsEnabled, soundOn: lxSoundOn,
     soundSetting: lxSoundSetting, rouletteSpinCheck: lxRouletteSpinCheck
   };
+  /* Dev Mode, 2026-12-10 — 12ª rodada: musiquinha ao resetar (Opção A
+     da análise, adaptada à camada — o onSuccess do resetMut vive no
+     App.tsx:7670-7681, fora do alcance da camada, que não toca no
+     app; o equivalente aqui é o envoltório da action resetApp, que
+     é o que o resetMut chama). O reset zera o banco (interests
+     vazio de novo, marcador lx:introPlayed apagado junto), mas não
+     recarrega a página e ninguém chamava a intro de novo — por isso
+     o boas-vindas aparecia em silêncio até fechar e reabrir o app.
+     Agora, logo depois que o reset zera o banco, a intro toca: os
+     portões de lxMaybePlayIntro já valem — primeira abertura
+     (interests vazio), ainda não tocada, som da intro ligado (o
+     ajuste de sons vive na chave separada lumiere-apk-v1 e sobrevive
+     ao reset, então quem desligou a intro continua sem ela); se o
+     WebView recusar o áudio sem gesto, o retry no primeiro toque
+     assume, como no boot. "Limpar cache" não passa por aqui (só
+     zera o kv, interests continua) e segue sem tocar intro.
+     15ª rodada (2026-12-11) — reset volta para Filmes (Opção A da
+     análise, adaptada à camada — o onSuccess do resetMut vive no
+     App.tsx:7788-7801, fora do alcance da camada, que não toca no
+     app; o equivalente aqui é o mesmo envoltório da action resetApp).
+     Causa, provada no App.tsx: o onSuccess só invalida as consultas
+     e NÃO troca a aba — quem estava em Ajustes continua com
+     tab === "settings"; e o effTab (App.tsx:9540-9547) mantém
+     "settings" mesmo com interests vazio, porque a primeira condição
+     é tab === "settings". O boas-vindas até aparece (data &&
+     !onboarded → <Onboarding />), mas ao concluir o onboarding o
+     app volta para a aba onde estava — Ajustes — em vez de Filmes.
+     O equivalente na camada, no mesmo envoltório, em três passos:
+     1) estado zerado no cache NA HORA (o reset já zerou o banco;
+        aqui o getState() fresco — interests: [] — é escrito com
+        setQueryData(["lumiere-state"]) no QueryClient achado nas
+        fibras, o mesmo da 6ª rodada, para o boas-vindas renderizar
+        sem esperar o refetch do onSuccess);
+     2) fechar overlays e esvaziar o viewStack: as fichas/pessoas
+        abertas vivem no viewStack do app (App.tsx:9919) e as fichas
+        de itens apagados somem sozinhas (live === null → null), mas
+        a vista de pessoa e os diálogos (roleta, estatísticas)
+        ressurgiriam depois do onboarding — por isso o dreno chama
+        lxHandleSystemBack (o voltar do sistema, que clica o
+        "Voltar"/"Fechar" do topo) um por vez, com pausa para o
+        React redesenhar, e só enquanto houver algo visível — nunca
+        chega no passo 4 (sair do app);
+     3) destino Filmes: o setTab("film") do app é estado React, fora
+        do alcance da camada — o equivalente é armar uma bandeira no
+        reset e, quando o onboarding concluir (updateSettings com
+        interests saindo de vazio para preenchido), clicar o botão
+        "Filmes" da barra inferior (o MESMO botão do app, onClick
+        setTab("film")). O clique só acontece se a aba marcada ainda
+        for Ajustes (ou nenhuma): se o usuário já tocou noutra aba à
+        mão, a bandeira desarma sem roubar o toque dele. Sem "Filmes"
+        (o usuário desmarcou filmes no onboarding), cai na primeira
+        aba visível que não seja Ajustes. Diagnóstico:
+        window.__lxResetNav {pending, last, cache, arm, disarm,
+        watch, drain}.
+     16ª rodada (2026-12-11) — o pulo Ajustes → Filmes: a vigia da
+     15ª só clicava 250–550 ms depois do primeiro quadro do menu
+     (intervalo 250 ms + tick inicial 300 ms), e nesse meio-tempo o
+     menu nascia em Ajustes com o indicador dourado deslizando por
+     toda a barra (transition left .28s, theme.css). Por que a Opção
+     A LITERAL (setTab("film") no onSuccess do resetMut, App.tsx)
+     não cabe na camada: o setter é o dispatcher de um useState
+     minificado dentro da cadeia de hooks do App — sem identidade
+     estável para chamar (a ordem dos hooks é artefato do build;
+     adivinhar o hook pelo valor "settings" poderia disparar o
+     setter errado). Ela continua devida na build #54 do GitHub, em
+     App.tsx. O que cabe na camada, e é o MESMO setTab, é o botão
+     "Filmes" do próprio app (bundle: onClick:()=>a(A), a=setTab):
+     A') no envoltório do reset, o clique é síncrono e ANTES da
+     escrita do cache zerado — provado o timing: o resetApp da
+     camada é síncrono (db=defaultDb(); saveDb(); sem notificar o
+     React) e o onSuccess do resetMut só roda depois que a promise
+     da action resolve; ou seja, no envoltório a casca de Ajustes
+     com a barra inferior ainda está montada, o clique dispara o
+     evento discreto do React (flush síncrono, tab="film" já
+     commitado) e só depois o cache zerado redesenha o app para o
+     boas-vindas — o menu já nasce em Filmes, sem vigia, sem
+     deslizamento. Sem barra montada no reset, valem as redes:
+     B) MutationObserver armado no reset: quando a barra (re)monta,
+     o callback roda como microtarefa, ANTES do próximo paint, e
+     clica Filmes ali — nenhum quadro de Ajustes chega a ser
+     pintado; o intervalo de 250 ms fica só como último recurso;
+     C) véu: se Ajustes ainda estiver marcada na montagem, um véu
+     opaco (cor do fundo do app) cobre menu+barra no mesmo
+     microtask, é removido na hora quando o clique confirma (nunca
+     chega a pintar) e, se o clique falhar, cai sozinho em 1,5 s —
+     o app nunca fica preso atrás dele. O véu NUNCA cobre o
+     boas-vindas/onboarding: ele só existe quando há botões
+     nav-btn no DOM, e o onboarding substitui a casca inteira (sem
+     barra enquanto está na tela). Diagnóstico: __lxResetNav ganha
+     veil() e last().when ("reset" | "pre-paint" | "vigia"). */
+  var LX_RESET_NAV_PENDING = false;
+  var LX_RESET_NAV_SINCE = 0;
+  var LX_RESET_NAV_TIMER = null;
+  var LX_RESET_NAV_OBS = null;
+  var LX_RESET_DRAIN_STEPS = 0;
+  var LX_RESET_CACHE_LAST = { at: 0, wrote: false, reason: "não rodou" };
+  var LX_RESET_NAV_LAST = { at: 0, clicked: null, reason: null, when: null };
+  var LX_RESET_VEIL_EL = null;
+  var LX_RESET_VEIL_SINCE = 0;
+  var LX_RESET_VEIL_TIMER = null;
+  var LX_RESET_VEIL_LAST = { at: 0, shown: false, reason: "não rodou" };
+  function lxResetArmNav() {
+    LX_RESET_NAV_PENDING = true;
+    LX_RESET_NAV_SINCE = Date.now();
+    LX_RESET_NAV_LAST = { at: Date.now(), clicked: null, reason: "armado no reset", when: null };
+    try { lxResetNavObserve(); } catch (e) { /* sem o observador, vale a vigia de intervalo */ }
+  }
+  function lxResetNavDisarm(reason) {
+    LX_RESET_NAV_PENDING = false;
+    if (LX_RESET_NAV_TIMER) { try { clearInterval(LX_RESET_NAV_TIMER); } catch (e) {} LX_RESET_NAV_TIMER = null; }
+    if (LX_RESET_NAV_OBS) { try { LX_RESET_NAV_OBS.disconnect(); } catch (e) {} LX_RESET_NAV_OBS = null; }
+    if (reason) LX_RESET_NAV_LAST.reason = reason;
+  }
+  /* Véu (16ª rodada, rede C): cobre menu+barra enquanto Ajustes
+     ainda estiver marcada depois do reset. Só existe quando há
+     barra no DOM — o boas-vindas/onboarding nunca é coberto. O
+     z-80 passa por cima da barra (z-30) e fica abaixo dos diálogos
+     e do balão de toque longo. */
+  function lxResetVeilShow() {
+    try {
+      if (LX_RESET_VEIL_EL) return true;
+      if (typeof document === "undefined" || !document.body) return false;
+      if (!lxResetNavButtons().length) return false;
+      var v = document.createElement("div");
+      v.id = "lx-reset-veil";
+      v.setAttribute("aria-hidden", "true");
+      v.style.position = "fixed"; v.style.left = "0"; v.style.top = "0";
+      v.style.right = "0"; v.style.bottom = "0"; v.style.zIndex = "80";
+      v.style.background = "var(--bg,#0E0E11)"; v.style.pointerEvents = "auto";
+      document.body.appendChild(v);
+      LX_RESET_VEIL_EL = v;
+      LX_RESET_VEIL_SINCE = Date.now();
+      LX_RESET_VEIL_LAST = { at: Date.now(), shown: true, reason: "mostrado" };
+      if (LX_RESET_VEIL_TIMER) { try { clearTimeout(LX_RESET_VEIL_TIMER); } catch (e) {} }
+      LX_RESET_VEIL_TIMER = setTimeout(function () {
+        try { if (LX_RESET_VEIL_EL) lxResetVeilHide("fallback 1,5 s"); } catch (e) {}
+      }, 1500);
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxResetVeilHide(reason) {
+    try {
+      if (LX_RESET_VEIL_TIMER) { try { clearTimeout(LX_RESET_VEIL_TIMER); } catch (e) {} LX_RESET_VEIL_TIMER = null; }
+      if (LX_RESET_VEIL_EL) {
+        try { if (LX_RESET_VEIL_EL.parentElement) LX_RESET_VEIL_EL.parentElement.removeChild(LX_RESET_VEIL_EL); } catch (e) {}
+        LX_RESET_VEIL_EL = null;
+      }
+      LX_RESET_VEIL_LAST = { at: Date.now(), shown: false, reason: reason || null };
+    } catch (e) {}
+  }
+  function lxResetWriteZeroedCache() {
+    try {
+      var client = null;
+      try { client = lxFindQueryClient(); } catch (e) {}
+      if (!client || typeof client.setQueryData !== "function") {
+        LX_RESET_CACHE_LAST = { at: Date.now(), wrote: false, reason: "sem QueryClient" };
+        return false;
+      }
+      var fresh = null;
+      try { fresh = ACTIONS.getState(); } catch (e) {}
+      if (!fresh || !fresh.settings) {
+        LX_RESET_CACHE_LAST = { at: Date.now(), wrote: false, reason: "sem estado zerado" };
+        return false;
+      }
+      try { client.setQueryData(["lumiere-state"], fresh); } catch (e) {
+        LX_RESET_CACHE_LAST = { at: Date.now(), wrote: false, reason: String(e && e.message || e) };
+        return false;
+      }
+      LX_RESET_CACHE_LAST = { at: Date.now(), wrote: true, reason: null, interests: fresh.settings.interests };
+      return true;
+    } catch (e) {
+      LX_RESET_CACHE_LAST = { at: Date.now(), wrote: false, reason: String(e && e.message || e) };
+      return false;
+    }
+  }
+  function lxResetOverlayPresent() {
+    try {
+      if (document.querySelector) {
+        var w = document.querySelector(".lx-lp-wrap");
+        if (w) return true;
+        var ds = document.querySelectorAll('[role="dialog"]');
+        for (var i = 0; i < ds.length; i++) { if (lxBackVisible(ds[i])) return true; }
+      }
+    } catch (e) {}
+    try { if (lxBackButtonsIn(document).length) return true; } catch (e) {}
+    return false;
+  }
+  function lxResetDrainStep() {
+    try { lxLpClose(); } catch (e) {}
+    if (!lxResetOverlayPresent()) return false;
+    try { lxHandleSystemBack(); } catch (e) { return false; }
+    return true;
+  }
+  function lxResetDrainAsync(done) {
+    var left = 8;
+    function step() {
+      try { lxLpClose(); } catch (e) {}
+      if (left <= 0 || !lxResetOverlayPresent()) { if (done) { try { done(); } catch (e) {} } return; }
+      left--;
+      try { lxHandleSystemBack(); } catch (e) { if (done) { try { done(); } catch (e2) {} } return; }
+      setTimeout(step, 250);
+    }
+    step();
+  }
+  function lxResetNavButtons() {
+    var out = [];
+    try {
+      if (!document.querySelectorAll) return out;
+      var list = document.querySelectorAll("button.nav-btn");
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i];
+        var label = "";
+        try { label = b.getAttribute ? (b.getAttribute("aria-label") || "") : ""; } catch (e) {}
+        var pressed = false;
+        try { pressed = b.getAttribute ? b.getAttribute("aria-pressed") === "true" : false; } catch (e) {}
+        out.push({ el: b, label: label, pressed: pressed });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function lxResetPickFilmBtn(btns) {
+    var i;
+    for (i = 0; i < btns.length; i++) { if (/^(Filmes|Movies)$/.test(btns[i].label)) return btns[i]; }
+    for (i = 0; i < btns.length; i++) { if (!/^(Ajustes|Settings)$/.test(btns[i].label)) return btns[i]; }
+    return null;
+  }
+  function lxResetFilmPressed(btns, label) {
+    for (var i = 0; i < btns.length; i++) { if (btns[i].label === label && btns[i].pressed) return true; }
+    return false;
+  }
+  /* O clique compartilhado das redes B (pré-paint) e da vigia: só
+     clica se Ajustes (ou nenhuma) estiver marcada; se o usuário já
+     tocou noutra aba à mão, desarma sem roubar o toque. Confirma o
+     efeito relendo aria-pressed — o evento discreto do React
+     commita o setTab de forma síncrona, então depois do click() a
+     aba de destino já está marcada; sem confirmação, não desarma
+     (as redes tentam de novo). */
+  function lxResetClickFilm(source, reason) {
+    try {
+      var btns = lxResetNavButtons();
+      if (!btns.length) return false;
+      var i;
+      for (i = 0; i < btns.length; i++) {
+        if (btns[i].pressed && !/^(Filmes|Movies|Ajustes|Settings)$/.test(btns[i].label)) {
+          lxResetVeilHide("usuário já trocou de aba");
+          lxResetNavDisarm("usuário já trocou de aba");
+          return false;
+        }
+      }
+      var target = lxResetPickFilmBtn(btns);
+      if (!target) { lxResetVeilHide("sem aba de destino"); lxResetNavDisarm("sem aba de destino"); return false; }
+      if (target.pressed) {
+        LX_RESET_NAV_LAST = { at: Date.now(), clicked: target.label, reason: "já estava no destino", when: source };
+        lxResetNavDisarm();
+        return true;
+      }
+      try { target.el.click(); } catch (e) { return false; }
+      if (!lxResetFilmPressed(lxResetNavButtons(), target.label)) return false;
+      LX_RESET_NAV_LAST = { at: Date.now(), clicked: target.label, reason: reason || source, when: source };
+      lxResetNavDisarm();
+      return true;
+    } catch (e) { return false; }
+  }
+  /* A' (16ª rodada): o clique NO RESET, síncrono, antes da escrita
+     do cache zerado — a barra de Ajustes ainda está montada e o
+     setTab("film") do app já commita antes do boas-vindas nascer.
+     Sem guarda de "outra aba": no reset o usuário ainda não
+     escolheu nada pós-reset (a vigia pós-onboarding é que não pode
+     roubar o toque dele). Sem guarda de overlay: o clique é
+     programático e atravessa o diálogo de confirmação; o dreno
+     fecha as vistas depois. Nunca desarma — as redes B+C seguem
+     armadas para o caso de o clique não ter confirmado. */
+  function lxResetClickFilmAtReset() {
+    try {
+      if (!LX_RESET_NAV_PENDING) return false;
+      var btns = lxResetNavButtons();
+      if (!btns.length) return false;
+      var target = lxResetPickFilmBtn(btns);
+      if (!target) return false;
+      if (target.pressed) {
+        LX_RESET_NAV_LAST = { at: Date.now(), clicked: target.label, reason: "já estava no destino", when: "reset" };
+        return true;
+      }
+      try { target.el.click(); } catch (e) { return false; }
+      if (!lxResetFilmPressed(lxResetNavButtons(), target.label)) return false;
+      LX_RESET_NAV_LAST = { at: Date.now(), clicked: target.label, reason: "no reset, antes do boas-vindas", when: "reset" };
+      return true;
+    } catch (e) { return false; }
+  }
+  /* B (16ª rodada): o callback do observador roda como microtarefa,
+     antes do próximo paint — o clique cai no mesmo quadro em que a
+     barra monta. Sem véu quando o destino já está marcado (caso A'
+     funcionou); com overlay aberto, o véu cobre o dreno. */
+  function lxResetNavPrePaint() {
+    try {
+      if (!LX_RESET_NAV_PENDING) return;
+      var btns = lxResetNavButtons();
+      if (!btns.length) return; /* onboarding ainda na tela: sem barra inferior */
+      var target = lxResetPickFilmBtn(btns);
+      if (target && target.pressed) { lxResetClickFilm("pre-paint", "já estava no destino"); return; }
+      if (lxResetOverlayPresent()) {
+        lxResetVeilShow();
+        LX_RESET_DRAIN_STEPS++;
+        if (LX_RESET_DRAIN_STEPS <= 6) { lxResetDrainStep(); return; }
+      }
+      LX_RESET_DRAIN_STEPS = 0;
+      lxResetVeilShow();
+      if (lxResetClickFilm("pre-paint", "antes do primeiro quadro")) lxResetVeilHide("clicou antes do primeiro quadro");
+      /* sem confirmação, o véu fica até a vigia confirmar ou o fallback de 1,5 s */
+    } catch (e) { /* sem o toque, a aba segue como o app deixou */ }
+  }
+  function lxResetNavObserve() {
+    try {
+      if (LX_RESET_NAV_OBS) return;
+      if (typeof MutationObserver === "undefined" || !document || !document.body) return;
+      LX_RESET_NAV_OBS = new MutationObserver(function () {
+        try { lxResetNavPrePaint(); } catch (e) {}
+      });
+      LX_RESET_NAV_OBS.observe(document.body, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  function lxResetNavTick() {
+    try {
+      if (!LX_RESET_NAV_PENDING) { lxResetNavDisarm(); return; }
+      if (Date.now() - LX_RESET_NAV_SINCE > 15000) { lxResetVeilHide("tempo esgotado sem aba"); lxResetNavDisarm("tempo esgotado sem aba"); return; }
+      var btns = lxResetNavButtons();
+      if (!btns.length) return; /* onboarding ainda na tela: sem barra inferior */
+      if (lxResetOverlayPresent()) {
+        LX_RESET_DRAIN_STEPS++;
+        if (LX_RESET_DRAIN_STEPS <= 6) { lxResetDrainStep(); return; }
+        /* Diálogo sem voltar/fechar emperrado: não trava o destino. */
+      }
+      LX_RESET_DRAIN_STEPS = 0;
+      if (lxResetClickFilm("vigia", "pós-onboarding")) lxResetVeilHide("vigia confirmou o destino");
+    } catch (e) { /* sem o toque, a aba segue como o app deixou */ }
+  }
+  function lxResetNavWatch() {
+    try {
+      if (LX_RESET_NAV_TIMER) { try { clearInterval(LX_RESET_NAV_TIMER); } catch (e) {} LX_RESET_NAV_TIMER = null; }
+      LX_RESET_DRAIN_STEPS = 0;
+      try { lxResetNavObserve(); } catch (e) {}
+      LX_RESET_NAV_TIMER = setInterval(function () { try { lxResetNavTick(); } catch (e) {} }, 250);
+      setTimeout(function () { try { lxResetNavTick(); } catch (e) {} }, 300);
+    } catch (e) {}
+  }
+  try {
+    window.__lxResetNav = {
+      pending: function () { return LX_RESET_NAV_PENDING; },
+      last: function () { return LX_RESET_NAV_LAST; },
+      cache: function () { return LX_RESET_CACHE_LAST; },
+      veil: function () { return LX_RESET_VEIL_LAST; },
+      arm: lxResetArmNav,
+      disarm: function () { lxResetNavDisarm("manual"); },
+      watch: lxResetNavWatch,
+      drain: function (done) { lxResetDrainAsync(done); }
+    };
+  } catch (e) {}
+  /* O fim do onboarding (o save do Onboarding chama updateSettings
+     com interests): só arma a vigia quando o reset pediu E os
+     interests estavam vazios antes — uma troca de interesses em
+     Ajustes, sem reset, não mexe na aba. 16ª rodada: o observador
+     pré-paint (rede B) já foi armado no reset; aqui só entra a
+     vigia de intervalo, como último recurso. */
+  try {
+    var lxOrigUpdateSettingsNav = ACTIONS.updateSettings;
+    if (typeof lxOrigUpdateSettingsNav === "function" && !ACTIONS.updateSettings.__lxResetNav) {
+      var lxWrappedUpdateSettingsNav = function (args) {
+        var completing = false;
+        try {
+          if (LX_RESET_NAV_PENDING && args && Array.isArray(args.interests) && args.interests.length > 0) {
+            if (Date.now() - LX_RESET_NAV_SINCE > 10 * 60 * 1000) lxResetNavDisarm("bandeira expirada");
+            else {
+              var before = null;
+              try { before = loadDb().settings.interests; } catch (e) {}
+              completing = !before || before.length === 0;
+            }
+          }
+        } catch (e) {}
+        var r = lxOrigUpdateSettingsNav(args);
+        if (completing) { try { lxResetNavWatch(); } catch (e) {} }
+        return r;
+      };
+      lxWrappedUpdateSettingsNav.__lxResetNav = true;
+      ACTIONS.updateSettings = lxWrappedUpdateSettingsNav;
+    }
+  } catch (e) { /* sem o gancho, o destino pós-onboarding segue o do app */ }
+  try {
+    var lxOrigResetApp = ACTIONS.resetApp;
+    if (typeof lxOrigResetApp === "function" && !ACTIONS.resetApp.__lxIntro) {
+      var lxWrappedResetApp = function (args) {
+        var r = lxOrigResetApp(args);
+        try { lxResetArmNav(); } catch (e) { /* sem a bandeira, o destino segue o do app */ }
+        /* 16ª rodada, A': o clique em Filmes VEM ANTES da escrita
+           do cache zerado — é ela que redesenha o app para o
+           boas-vindas e desmonta a barra; depois dela, o clique já
+           não teria onde cair. */
+        try { lxResetClickFilmAtReset(); } catch (e) { /* sem o clique, valem as redes B+C */ }
+        try { lxMaybePlayIntro(); } catch (e) { /* sem a intro, o boas-vindas segue em silêncio */ }
+        try { lxResetWriteZeroedCache(); } catch (e) { /* sem o cache, vale o refetch do onSuccess */ }
+        try { lxResetDrainAsync(); } catch (e) { /* sem o dreno, as vistas somem no refetch */ }
+        return r;
+      };
+      lxWrappedResetApp.__lxIntro = true;
+      ACTIONS.resetApp = lxWrappedResetApp;
+    }
+  } catch (e) { /* sem o gancho, o reset segue como antes */ }
 
   /* ---- checkApkUpdate (portado do servidor: fetchApkUpdate) ---- */
   function lxCompareVersions(a, b) {
@@ -4283,90 +4715,12 @@
       }
     });
   }
-  /* ---- Seletor de pôster/fundo: TMDB discreto (10ª rodada, 2026-12-10)
-     Daniel: o balão para colar a API do TMDB no seletor ("Escolher
-     imagem") é grande demais e incomoda quem não vai colar a chave.
-     Causa, provada no bundle da original (App.tsx:5226-5236): o
-     seletor renderiza o TmdbLinkPanel INTEIRO (campo + botão
-     "Sincronizar com o TMDB" em largura total) sempre que não há
-     sync — só o tutorial de 6 passos é recolhível. O mesmo
-     componente é usado em Ajustes (App.tsx:8270), sem condição de
-     esconder — por isso a correção NÃO mexe no componente: a camada
-     só esconde o painel DENTRO do seletor (o portal com
-     aria-label "Escolher imagem") e põe no lugar um botãozinho
-     discreto "Conectar TMDB" no cantinho. Quem quiser, toca e o
-     painel completo abre ali mesmo; quem não quiser, nem percebe.
-     Depois de sincronizado, o React desmonta o painel sozinho
-     (a condição lê settings.tmdbKeySet && tmdbSyncedAt) e a varredura
-     tira o botãozinho junto — o seletor continua aberto com as
-     novas opções do TMDB. Ajustes fica do jeito que está: o painel
-     de lá não está dentro do portal do seletor e não é tocado.
-     Diagnóstico: window.__lxTmdb {scan}. */
-  function lxTmdbPickerRoot() {
-    try {
-      if (!document.querySelectorAll) return null;
-      var dialogs = document.querySelectorAll('div[role="dialog"]');
-      for (var i = 0; i < dialogs.length; i++) {
-        var al = dialogs[i].getAttribute ? dialogs[i].getAttribute("aria-label") || "" : "";
-        if (al === "Escolher imagem" || al === "Choose image") return dialogs[i];
-      }
-    } catch (e) {}
-    return null;
-  }
-  function lxTmdbPanelRoot(picker) {
-    try {
-      if (!picker || !picker.querySelectorAll) return null;
-      var inputs = picker.querySelectorAll('input[type="password"]');
-      for (var i = 0; i < inputs.length; i++) {
-        var el = inputs[i], guard = 0;
-        while (el && guard < 6) {
-          guard++;
-          var txt = String(el.textContent || "");
-          if (txt.indexOf("Sincronizar com o TMDB") >= 0 || txt.indexOf("Sync with TMDB") >= 0) return el;
-          el = el.parentElement;
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-  function lxTmdbPickerScan() {
-    try {
-      lxImportCss();
-      var picker = lxTmdbPickerRoot();
-      var pill = null;
-      try { pill = document.querySelector ? document.querySelector(".lx-tmdb-pill") : null; } catch (e) {}
-      if (!picker) { try { if (pill && pill.parentElement) pill.parentElement.removeChild(pill); } catch (e) {} return; }
-      var panel = lxTmdbPanelRoot(picker);
-      if (!panel) { try { if (pill && pill.parentElement) pill.parentElement.removeChild(pill); } catch (e) {} return; }
-      var en = false;
-      try { en = (picker.getAttribute && picker.getAttribute("aria-label") || "") === "Choose image"; } catch (e) {}
-      if (!pill) {
-        pill = lxEl("button", "lx-tmdb-pill", "");
-        pill.type = "button";
-        pill.setAttribute("aria-label", en ? "Connect TMDB" : "Conectar TMDB");
-        pill.setAttribute("aria-expanded", "false");
-        var dot = lxEl("span", "lx-tmdb-dot", "");
-        pill.appendChild(dot);
-        pill.appendChild(lxEl("span", null, en ? "Connect TMDB" : "Conectar TMDB"));
-        pill.addEventListener("click", function () {
-          try {
-            var p2 = lxTmdbPanelRoot(lxTmdbPickerRoot());
-            if (!p2) return;
-            var open = p2.style && p2.style.display === "none";
-            p2.style.display = open ? "" : "none";
-            pill.setAttribute("aria-expanded", open ? "true" : "false");
-          } catch (e) {}
-        });
-        try {
-          var wrap = panel.parentElement;
-          if (wrap && wrap.parentElement) wrap.parentElement.insertBefore(pill, wrap);
-          else if (panel.parentElement) panel.parentElement.insertBefore(pill, panel);
-        } catch (e) {}
-        try { panel.style.display = "none"; } catch (e) {}
-      }
-    } catch (e) { /* o seletor segue com o painel como antes */ }
-  }
-  window.__lxTmdb = { scan: lxTmdbPickerScan, picker: lxTmdbPickerRoot, panel: lxTmdbPanelRoot };
+  /* Seletor de pôster/fundo: TMDB (build #54, 2026-12-11) —
+     o cartão dourado "Conectar TMDB" agora é NATIVO no App.tsx
+     (ItemDetail só renderiza o TmdbLinkPanel depois que o usuário
+     toca no cartão), então a camada NÃO injeta mais cartão nem
+     esconde o painel aqui — o paliativo C+B das rodadas dev 11/12
+     foi aposentado. O painel de Ajustes nunca foi tocado. */
   function lxImportDismissRender() {
     var rows = lxImportFoundRows();
     if (!rows.length) return;
@@ -4420,8 +4774,7 @@
         + ".lx-nf-check{width:20px;height:20px;accent-color:#D4A94E;flex-shrink:0}"
         + ".lx-nf-remove-row{padding:2px 0 8px 44px}"
         + ".lx-nf-remove-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 14px;font-size:12px;font-weight:600}"
-        + ".lx-tmdb-pill{margin:4px 0 0 auto;display:flex;width:fit-content;align-items:center;gap:6px;border-radius:999px;background:var(--surface2);color:var(--dim);padding:6px 12px;font-size:12px;font-weight:600}"
-        + ".lx-tmdb-dot{width:8px;height:8px;border-radius:999px;background:#D4A94E;flex-shrink:0}";
+
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -4902,11 +5255,37 @@
     });
   }
   function lxRefreshApp() {
+    /* 14ª rodada Dev (2026-12-11) — Opção A: invalidar primeiro.
+       O estado do app é a consulta ["lumiere-state"] do React Query,
+       com staleTime de 30 s e refetchOnWindowFocus desligado — por
+       isso despachar focus/visibilitychange não refazia nada e o
+       apagar por toque longo (e o remover-da-ficha, e as demais
+       linhas do balão) só sumia no próximo refetch. Agora todo
+       refresh da camada invalida a consulta pelo QueryClient achado
+       nas fibras (lxInvalidateAppState, 6ª rodada); só quando ele
+       não é achado é que cai no dispatch antigo, como fallback.
+       Vale para TODOS os handlers da camada, porque todos passam
+       por aqui — nada de invalidar em cada handler. */
     try {
-      if (typeof window !== "undefined" && window.dispatchEvent) {
-        window.dispatchEvent(new Event("focus"));
-        if (document && document.dispatchEvent) document.dispatchEvent(new Event("visibilitychange"));
+      if (typeof lxInvalidateAppState === "function") {
+        var p = lxInvalidateAppState();
+        if (p && typeof p.then === "function") {
+          p.then(function (found) { if (!found) lxRefreshAppFallback(); });
+          return;
+        }
       }
+    } catch (e) {}
+    lxRefreshAppFallback();
+  }
+  function lxRefreshAppFallback() {
+    /* O refresh antigo: despacha focus/visibilitychange. Cada
+       dispatch no seu próprio try — sem QueryClient e sem
+       window.dispatchEvent (só document), o segundo ainda roda. */
+    try {
+      if (typeof window !== "undefined" && window.dispatchEvent) window.dispatchEvent(new Event("focus"));
+    } catch (e) {}
+    try {
+      if (typeof document !== "undefined" && document.dispatchEvent) document.dispatchEvent(new Event("visibilitychange"));
     } catch (e) {}
   }
   function lxFindQueryClient() {
@@ -5355,7 +5734,7 @@
       lxNdRender(anchor);
       lxImportDismissRender();
       lxNotFoundRender();
-      lxTmdbPickerScan();
+      /* (build #54) sem varredura do seletor TMDB: o cartão é nativo no App.tsx. */
       var visible = lxVisibleLineTitles();
       var doubts = lxKindDoubts().filter(function (d) {
         if (!visible.length) return true;
@@ -5426,7 +5805,33 @@
      fechada sozinha — o aviso "você adicionou" e o "No catálogo" ficam.
      Só vale para o Adicionar da lista de busca; na prévia, adicionar
      continua abrindo o item (lá ele já está vendo a obra). Diagnóstico:
-     window.__lxSearch {arm, isArmed, closeDetail}. */
+     window.__lxSearch {arm, isArmed, closeDetail}.
+     13ª rodada (2026-12-11, Dev Mode — busca ESTÁTICA, Opção A literal):
+     a 12ª rodada escondia o detalhe e REABRIA a folha do zero (a raiz
+     desmonta o AddSheet no onAdded e a camada reabre com key={sheetSession}
+     + redigita a consulta): a folha renascia baixa e crescia em degraus —
+     o "a tela diminui e volta" que o Daniel continuou vendo na #54. A
+     Opção A literal cabe na camada, sem tocar no bundle: o clique em
+     Adicionar é engolido na captura (o React nunca vê o clique, o onAdded
+     nunca roda) e a camada adiciona ela mesma, com os MESMOS argumentos
+     que o app mandaria (kind, imdbId, tvmazeId, displayTitle); a linha é
+     marcada na hora ("✓ No catálogo") e o estado do app é invalidado por
+     lxInvalidateAppState (o QueryClient achado pelas fibras, 6ª rodada) —
+     sem ele, o item não apareceria na grade até o próximo refetch, porque
+     o cache tem staleTime de 30 s e refetchOnWindowFocus desligado. Com a
+     invalidação, o React refaz o getState e a própria linha vira "já está
+     no seu catálogo" nativamente; a marca da camada é só o retorno imediato
+     (e a varredura a reaplica se o React redesenhar a linha antes de a
+     invalidação pousar). A folha, a consulta, os resultados e o scroll
+     nunca se mexem; o detalhe só abre se o usuário tocar na linha depois
+     (capa/título), como antes. Se a sugestão da linha não for resolvida
+     (lista desalinhada, sem memória da busca), cai no caminho antigo (arma
+     a supressão e deixa o React adicionar) — nunca se perde uma adição por
+     causa da estática. Só vale para o Adicionar da LISTA de busca; na
+     prévia e no cadastro manual, adicionar continua abrindo o item (e a
+     12ª rodada continua valendo lá). Diagnóstico: window.__lxSearch
+     {staticAdd, staticAdded, staticLast, staticSuggestions, remark} e
+     window.__lxBr. */
   var LX_SUPPRESS_DETAIL_UNTIL = 0;
   var LX_SUPPRESS_CLOSED = false;
   var LX_SUPPRESS_SEEN = false;
@@ -5434,6 +5839,39 @@
   var LX_SEARCH_KIND = "";
   var LX_SEARCH_LAST_TRY = 0;
   var LX_SEARCH_RESTORED = false;
+  var LX_SEARCH_QUIET_TIMER = null;
+  /* Dev Mode, 2026-12-10 — animação em segredo na busca (Opção A da
+     análise): enquanto a classe lx-search-quiet está no body, o
+     detalhe que abre ao adicionar nasce invisível (CSS acima) e os
+     voos do herói são curto-circuitados — a tela da busca fica
+     parada e só aparece o "✓ No catálogo". Liga em lxSearchArm()
+     (clique em Adicionar) e desliga quando lxSearchRestore()
+     conclui. 12ª rodada — o timer de segurança de 3 s NÃO vale
+     enquanto o detalhe ainda nem apareceu: a adição é lenta (o
+     envoltório de tipo verifica o tipo na rede e o insertFromSources
+     busca OMDb/TVMaze), então o detalhe pode abrir bem depois dos
+     3 s — e sem a classe ele nasceria visível e o voo de volta
+     apareceria: o "pôster voa e volta" da build #53. A varredura
+     (lxSearchSuppressCheck, a cada 400 ms) rearma a classe enquanto
+     o detalhe não foi visto; a segurança de 3 s continua valendo
+     DEPOIS que ele aparece (LX_SUPPRESS_SEEN): se o fechamento
+     falhar, a classe sai e o detalhe aparece normalmente — a tela
+     nunca fica "morta" com um detalhe invisível preso. Teto
+     absoluto: a janela de supressão (30 s). */
+  function lxSearchQuietOn() {
+    try {
+      if (LX_SEARCH_QUIET_TIMER) { try { clearTimeout(LX_SEARCH_QUIET_TIMER); } catch (e) {} LX_SEARCH_QUIET_TIMER = null; }
+      if (document && document.body && document.body.classList) document.body.classList.add("lx-search-quiet");
+      LX_SEARCH_QUIET_TIMER = setTimeout(function () { lxSearchQuietOff(); }, 3000);
+    } catch (e) {}
+  }
+  function lxSearchQuietOff() {
+    try {
+      if (LX_SEARCH_QUIET_TIMER) { try { clearTimeout(LX_SEARCH_QUIET_TIMER); } catch (e) {} LX_SEARCH_QUIET_TIMER = null; }
+      if (document && document.body && document.body.classList) document.body.classList.remove("lx-search-quiet");
+    } catch (e) {}
+  }
+  function lxSearchRestoreDone() { LX_SEARCH_RESTORED = true; lxSearchQuietOff(); }
   function lxSearchRetypeQuery() {
     /* Devolve a pesquisa no campo da busca, pelo setter nativo
        (o React só lê o valor se ele passar pelo setter do
@@ -5544,25 +5982,33 @@
        assíncrona. */
     try {
       if (LX_SEARCH_RESTORED || !LX_SEARCH_QUERY) return;
-      if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) LX_SEARCH_RESTORED = true; return; }
+      if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) { lxSearchRestoreDone(); return; } }
       var kind = LX_SEARCH_KIND || lxCurrentTabKind() || "film";
       if (kind === "collections" || kind === "settings") kind = "film";
       var opened = false;
       try { opened = lxOpenAddSheetForKind(kind); } catch (e) { opened = false; }
-      if (!opened) { LX_SEARCH_RESTORED = true; return; }
+      if (!opened) { lxSearchRestoreDone(); return; }
       var tries = 0;
       (function waitInput() {
         tries++;
         try {
-          if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) { LX_SEARCH_RESTORED = true; return; } }
+          if (lxSearchInputEl()) { if (lxSearchRetypeQuery()) { lxSearchRestoreDone(); return; } }
         } catch (e) {}
-        if (tries < 14) { try { setTimeout(waitInput, 250); } catch (e) { LX_SEARCH_RESTORED = true; } }
-        else LX_SEARCH_RESTORED = true;
+        if (tries < 14) { try { setTimeout(waitInput, 250); } catch (e) { lxSearchRestoreDone(); } }
+        else lxSearchRestoreDone();
       })();
     } catch (e) {}
   }
   function lxSearchSuppressCheck() {
     if (Date.now() > LX_SUPPRESS_DETAIL_UNTIL || LX_SUPPRESS_CLOSED) return;
+    /* 12ª rodada (busca estática): enquanto o detalhe ainda não
+       apareceu, rearma a classe a cada varredura — a adição lenta
+       (rede: verificação de tipo + OMDb/TVMaze) pode levar bem mais
+       que os 3 s do timer de segurança, e sem a classe o detalhe
+       nasceria visível com o voo de volta. Depois que o detalhe
+       aparece (LX_SUPPRESS_SEEN) NÃO rearma: se o fechamento
+       falhar, a classe sai em até 3 s e o detalhe aparece. */
+    if (!LX_SUPPRESS_SEEN) lxSearchQuietOn();
     /* A telinha abre DEPOIS do clique (a adição é assíncrona): nas
        primeiras passadas ela ainda não existe, e isso NÃO é motivo
        para desarmar — o run 44 desarmava aqui e a telinha abria
@@ -5601,6 +6047,7 @@
     LX_SUPPRESS_CLOSED = false;
     LX_SUPPRESS_SEEN = false;
     LX_SEARCH_RESTORED = false;
+    lxSearchQuietOn();
   }
   function lxSearchArmForSheetButton(t) {
     /* Prévia e cadastro manual (10ª rodada, análise profunda): os
@@ -5627,6 +6074,374 @@
     } catch (e) {}
     return false;
   }
+  /* ---- Busca estática, Opção A literal (13ª rodada, Dev Mode) ----
+     Memória da última busca: o envoltório guarda as sugestões que a
+     camada serviu (na ordem em que a folha as desenha), para o clique
+     em Adicionar saber qual item adicionar sem perguntar ao React. A
+     ordem é a da lista: a folha desenha f.map(...) sobre as sugestões
+     (App.tsx, aba de busca), e o envoltório de dedupe garante que as
+     duas fases (fast/refine) compartilham a mesma lista. */
+  var LX_STATIC_LAST_SUGGESTIONS = [];
+  var LX_STATIC_ADDED = {};
+  var LX_STATIC_ADDED_ORDER = [];
+  var LX_STATIC_LAST = null;
+  var LX_STATIC_ADDED_CLASS = "flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface2)] px-3 py-1.5 text-[13px] font-medium text-[var(--text)]";
+  var LX_STATIC_ADD_CLASS = "flex shrink-0 items-center gap-1 rounded-full bg-[var(--gold)] px-3 py-1.5 text-[13px] font-semibold text-[#171205] disabled:opacity-50";
+  var lxOrigSearchTitlesStatic = null;
+  try {
+    lxOrigSearchTitlesStatic = ACTIONS.searchTitles;
+    if (typeof lxOrigSearchTitlesStatic === "function" && !ACTIONS.searchTitles.__lxStatic) {
+      var lxWrappedSearchTitlesStatic = function (args) {
+        return lxOrigSearchTitlesStatic(args).then(function (res) {
+          try {
+            var list = (res && Array.isArray(res.suggestions)) ? res.suggestions : [];
+            LX_STATIC_LAST_SUGGESTIONS = list.slice();
+          } catch (e) {}
+          return res;
+        });
+      };
+      lxWrappedSearchTitlesStatic.__lxStatic = true;
+      ACTIONS.searchTitles = lxWrappedSearchTitlesStatic;
+    }
+  } catch (e) { /* sem a memória, a estática cai no caminho antigo */ }
+  /* Título que a linha mostra (titleLocal quando há, senão o original)
+     e o displayTitle que o app mandaria no add (kl, App.tsx: o
+     titleLocal, ou null quando é igual ao original / anime). */
+  function lxStaticDisplayTitle(sg) {
+    try {
+      if (sg && sg.kind !== "anime" && sg.titleLocal && String(sg.titleLocal).toLowerCase() !== String(sg.title || "").toLowerCase()) return sg.titleLocal;
+    } catch (e) {}
+    return sg ? sg.title : "";
+  }
+  function lxStaticKl(sg) {
+    try {
+      if (sg && sg.kind !== "anime" && sg.titleLocal && String(sg.titleLocal).toLowerCase() !== String(sg.title || "").toLowerCase()) return sg.titleLocal;
+    } catch (e) {}
+    return null;
+  }
+  function lxStaticRowTitle(row) {
+    try {
+      var btns = row.querySelectorAll ? row.querySelectorAll('button[aria-label^="Ver detalhes"]') : [];
+      for (var i = 0; i < btns.length; i++) {
+        var al = "";
+        try { al = btns[i].getAttribute ? btns[i].getAttribute("aria-label") || "" : ""; } catch (e) { al = ""; }
+        if (al.indexOf("Ver detalhes de ") === 0) return al.slice("Ver detalhes de ".length).trim();
+      }
+    } catch (e) {}
+    return "";
+  }
+  function lxStaticRowYear(row) {
+    try {
+      var btns = row.querySelectorAll ? row.querySelectorAll('button[aria-label^="Ver detalhes"]') : [];
+      for (var i = 0; i < btns.length; i++) {
+        var tx = String(btns[i].textContent || "");
+        var m = tx.match(/\b(19|20)\d{2}\b/);
+        if (m) return Number(m[0]);
+      }
+    } catch (e) {}
+    return null;
+  }
+  function lxStaticRowKey(title, year) {
+    try { return lxFold(title) + "|" + (year === null || year === undefined ? "" : String(year)); } catch (e) { return ""; }
+  }
+  function lxStaticSuggestionForRow(row) {
+    try {
+      var list = LX_STATIC_LAST_SUGGESTIONS;
+      if (!list || !list.length) return null;
+      var rowTitle = lxStaticRowTitle(row);
+      var rowYear = lxStaticRowYear(row);
+      if (!rowTitle) return null;
+      var rt = lxFold(rowTitle);
+      function matches(sg) {
+        if (!sg) return false;
+        var okTitle = (sg.title && lxFold(sg.title) === rt) || (sg.titleLocal && lxFold(sg.titleLocal) === rt);
+        if (!okTitle) return false;
+        if (rowYear !== null && sg.year !== null && sg.year !== undefined && Number(sg.year) !== rowYear) return false;
+        return true;
+      }
+      /* Primeiro o índice da linha na lista de resultados (a ordem é
+         a mesma); se as fases desalinharam a lista, procura por
+         título+ano — e só vale se for único. */
+      var idx = -1;
+      var parent = row.parentElement;
+      if (parent && parent.children) {
+        var n = 0;
+        for (var i = 0; i < parent.children.length; i++) {
+          var ch = parent.children[i];
+          if (ch && ch.tagName === "LI" && String(ch.className || "").indexOf("tile-press") >= 0) {
+            if (ch === row) { idx = n; break; }
+            n++;
+          }
+        }
+      }
+      if (idx >= 0 && idx < list.length && matches(list[idx])) return list[idx];
+      var found = null, count = 0;
+      for (var j = 0; j < list.length; j++) { if (matches(list[j])) { found = list[j]; count++; } }
+      if (count === 1) return found;
+      return null;
+    } catch (e) { return null; }
+  }
+  function lxStaticMarkButton(btn, label, added) {
+    /* Marca o botão SEM trocar os filhos: só o valor do nó de texto
+       (o React reconcilia os filhos e crachava quando o textContent
+       apagava o ícone — ver lxSearchFixTags), a classe, o disabled e
+       um atributo próprio. Ocupado ("Adicionando…") desativa o botão,
+       como o app faz com a mutação pendente; adicionado ("✓ No
+       catálogo") DEIXA o botão ativo — igual ao botão nativo "No
+       catálogo", que abre a prévia ao toque. O React deixa quieto até
+       redesenhar a linha; quando redesenha, a varredura reaplica pela
+       chave. Sem nós de texto (mini-DOM dos testes), cai para textContent. */
+    try {
+      var nodes = lxTextNodesOf(btn);
+      var done = false;
+      for (var i = 0; i < nodes.length; i++) {
+        var v = String(nodes[i].nodeValue || "");
+        if (v.indexOf("Adicionar") >= 0 || v.indexOf("No catálogo") >= 0 || v.indexOf("Adicionando") >= 0) {
+          try { nodes[i].nodeValue = label; done = true; } catch (e) {}
+          break;
+        }
+      }
+      if (!done) { try { btn.textContent = label; } catch (e) {} }
+      try {
+        var svgs = btn.querySelectorAll ? btn.querySelectorAll("svg") : [];
+        for (var j = 0; j < svgs.length; j++) { try { if (svgs[j].style) svgs[j].style.display = added ? "none" : ""; } catch (e) {} }
+      } catch (e) {}
+      try { btn.disabled = !added; } catch (e) {}
+      try {
+        if (added) btn.setAttribute("data-lx-static-added", "1");
+        else if (btn.removeAttribute) btn.removeAttribute("data-lx-static-added");
+      } catch (e) {}
+      try { if (added) btn.className = LX_STATIC_ADDED_CLASS; } catch (e) {}
+    } catch (e) {}
+  }
+  function lxStaticRestoreButton(btn) {
+    try {
+      var nodes = lxTextNodesOf(btn);
+      var done = false;
+      for (var i = 0; i < nodes.length; i++) {
+        var v = String(nodes[i].nodeValue || "");
+        if (v.indexOf("Adicionando") >= 0 || v.indexOf("No catálogo") >= 0) {
+          try { nodes[i].nodeValue = " Adicionar"; done = true; } catch (e) {}
+          break;
+        }
+      }
+      if (!done) { try { btn.textContent = " Adicionar"; } catch (e) {} }
+      try {
+        var svgs = btn.querySelectorAll ? btn.querySelectorAll("svg") : [];
+        for (var j = 0; j < svgs.length; j++) { try { if (svgs[j].style) svgs[j].style.display = ""; } catch (e) {} }
+      } catch (e) {}
+      try { btn.disabled = false; } catch (e) {}
+      try { if (btn.removeAttribute) btn.removeAttribute("data-lx-static-added"); } catch (e) {}
+      try { btn.className = LX_STATIC_ADD_CLASS; } catch (e) {}
+    } catch (e) {}
+  }
+  function lxStaticRemember(key, title, itemId) {
+    try {
+      if (!key) return;
+      if (!(key in LX_STATIC_ADDED)) {
+        LX_STATIC_ADDED_ORDER.push(key);
+        if (LX_STATIC_ADDED_ORDER.length > 50) { var old = LX_STATIC_ADDED_ORDER.shift(); delete LX_STATIC_ADDED[old]; }
+      }
+      LX_STATIC_ADDED[key] = { at: Date.now(), title: title, itemId: itemId || null };
+    } catch (e) {}
+  }
+  function lxStaticRemark() {
+    /* Reaplica a marca nas linhas que a camada já adicionou, se o
+       React as redesenhou antes de a invalidação pousar (a linha volta
+       a mostrar "Adicionar" com o estado velho). Quando a linha já
+       convergiu para o botão nativo ("já está no seu catálogo"), a
+       chave sai do mapa — a marca da camada não é mais necessária.
+       Chaves com mais de 120 s expiram (a folha já fechou). */
+    try {
+      if (!document.querySelectorAll) return;
+      var keys = Object.keys(LX_STATIC_ADDED);
+      if (!keys.length) return;
+      var now = Date.now();
+      for (var k = 0; k < keys.length; k++) {
+        var ent = LX_STATIC_ADDED[keys[k]];
+        if (!ent || now - ent.at > 120000) delete LX_STATIC_ADDED[keys[k]];
+      }
+      if (!Object.keys(LX_STATIC_ADDED).length) return;
+      var rows = document.querySelectorAll("li.tile-press");
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var key = lxStaticRowKey(lxStaticRowTitle(row), lxStaticRowYear(row));
+        if (!key || !(key in LX_STATIC_ADDED)) continue;
+        var doneBtn = null, addBtn = null;
+        try {
+          var btns = row.querySelectorAll ? row.querySelectorAll("button") : [];
+          for (var b = 0; b < btns.length; b++) {
+            var al = "";
+            try { al = btns[b].getAttribute ? btns[b].getAttribute("aria-label") || "" : ""; } catch (e) { al = ""; }
+            if (al.indexOf("já está no seu catálogo") >= 0) doneBtn = btns[b];
+            if (al.indexOf("Adicionar ") === 0) addBtn = btns[b];
+          }
+        } catch (e) {}
+        if (doneBtn) { delete LX_STATIC_ADDED[key]; continue; }
+        if (addBtn) lxStaticMarkButton(addBtn, " ✓ No catálogo", true);
+      }
+    } catch (e) {}
+  }
+  function lxStaticTryAdd(ev, row, addBtn) {
+    /* O clique em Adicionar da lista de busca: engole o evento (o
+       React nunca vê o clique — sem onAdded, sem desmontar a folha,
+       sem abrir o detalhe) e adiciona pela camada, chamando a ação
+       direto (lxCall vive num bloco da camada da Web e não está no
+       alcance daqui; a chamada direta passa pelos mesmos envoltórios
+       — tipo e classificação BR — que o transporte usaria). Devolve
+       false quando a estática não se aplica — o ouvinte cai no caminho
+       antigo (arma a supressão e deixa o React adicionar). */
+    try {
+      if (addBtn.getAttribute && addBtn.getAttribute("data-lx-static-added")) {
+        var cover = row.querySelector ? row.querySelector('button[aria-label^="Ver detalhes"]') : null;
+        if (cover) { try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {} cover.click(); }
+        return true;
+      }
+      /* Ocupado (adição da camada em voo, ou o app com a mutação
+         pendente): engole sem readicionar. */
+      if (addBtn.disabled) return true;
+      var sug = lxStaticSuggestionForRow(row);
+      if (!sug) return false;
+      try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+      var key = lxStaticRowKey(lxStaticRowTitle(row), lxStaticRowYear(row));
+      lxStaticMarkButton(addBtn, " Adicionando…", false);
+      lxCallAddFromSearch({ kind: sug.kind, imdbId: sug.imdbId, tvmazeId: sug.tvmazeId, displayTitle: lxStaticKl(sug) })
+        .then(function (res) {
+          var item = res && res.item;
+          lxStaticRemember(key, lxStaticDisplayTitle(sug), item && item.id);
+          LX_STATIC_LAST = { at: Date.now(), key: key, itemId: item && item.id, ok: true };
+          lxStaticMarkButton(addBtn, " ✓ No catálogo", true);
+          try { lxInvalidateAppState(); } catch (e) {}
+          try { lxStaticRemark(); } catch (e) {}
+        })
+        .catch(function (err) {
+          LX_STATIC_LAST = { at: Date.now(), key: key, ok: false, error: String(err && err.message || err) };
+          lxStaticRestoreButton(addBtn);
+        });
+      return true;
+    } catch (e) { return false; }
+  }
+  function lxCallAddFromSearch(args) {
+    try {
+      var p = ACTIONS.addFromSearch(args);
+      return (p && typeof p.then === "function") ? p : Promise.resolve(p);
+    } catch (e) { return Promise.reject(e); }
+  }
+  /* ---- Classificação BR ao adicionar (13ª rodada, Dev Mode) ----
+     Causa raiz: o item nasce com ageRatingBr null / ageRatingState null
+     (newItem/finishInsert) e nada no fluxo de adição resolve a
+     classificação — o TMDB/JustWatch só rodam no passe em lote da
+     abertura (fillMissingBrRatings, até 30) ou pelo botão manual
+     "Buscar classificação BR". Agora o onSuccess do add (busca e
+     manual) dispara a busca em segundo plano, sem travar a abertura do
+     detalhe: o selo aparece no detalhe já aberto pela invalidação (o
+     detalhe rende o item do estado — App.tsx: o item vem de
+     F.items.find(id) — o mesmo caminho do botão manual, que invalida
+     depois de buscar). Para o lote, a Opção B como complemento: rajada
+     de adições (importação em massa, filmografia) roda fillMissingBrRatings
+     uma só vez ao fim, em vez de N buscas — detectada pela bandeira
+     LX_BULK_ACTIVE ou por 3+ adições em 8 s.
+     Ressalva OBRIGATÓRIA: a busca silenciosa NÃO carimba N/C (notfound)
+     por falta de rede — usa a semântica do passe (não carimba nada
+     quando null). Só carimba quando uma fonte responde com um valor;
+     sem resposta, o selo fica para o passe da próxima abertura ou para
+     o botão manual. Por isso NÃO se usa ACTIONS.fetchBrRating aqui
+     (ela carimba notfound quando multiBrRating volta null). */
+  var LX_BR_QUIET = { calls: 0, filled: 0, skipped: 0, fills: 0, last: null };
+  var LX_BR_ADD_TIMES = [];
+  var LX_BR_FILL_TIMER = null;
+  var LX_BR_FILL_PENDING = false;
+  function lxBrQuietFetch(itemId) {
+    LX_BR_QUIET.calls++;
+    try {
+      var item = findItem(itemId);
+      if (!item) { LX_BR_QUIET.skipped++; return; }
+      if (item.ageRatingBr !== null) { LX_BR_QUIET.skipped++; return; }
+      multiBrRating(item).then(function (found) {
+        if (found === null) {
+          LX_BR_QUIET.last = { at: Date.now(), itemId: itemId, found: false };
+          return;
+        }
+        try {
+          item.ageRatingBr = found.rating;
+          item.ageRatingState = "ok";
+          lxBrMark(item, found.rating, found.source);
+          saveDb();
+        } catch (e) {}
+        LX_BR_QUIET.filled++;
+        LX_BR_QUIET.last = { at: Date.now(), itemId: itemId, found: true, rating: found.rating, source: found.source };
+        try { lxInvalidateAppState(); } catch (e) {}
+      }).catch(function () { /* sem rede: nada é carimbado */ });
+    } catch (e) {}
+  }
+  function lxBrFillOnce() {
+    try {
+      LX_BR_QUIET.fills++;
+      return Promise.resolve().then(function () { return ACTIONS.fillMissingBrRatings(); }).then(function () {
+        try { lxInvalidateAppState(); } catch (e) {}
+        return true;
+      }).catch(function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+  function lxBrFlush() {
+    try {
+      if (LX_BR_FILL_TIMER) { try { clearTimeout(LX_BR_FILL_TIMER); } catch (e) {} LX_BR_FILL_TIMER = null; }
+      if (!LX_BR_FILL_PENDING) return Promise.resolve(false);
+      LX_BR_FILL_PENDING = false;
+      return lxBrFillOnce();
+    } catch (e) { return Promise.resolve(false); }
+  }
+  function lxBrAfterAdd(itemId) {
+    try {
+      if (!itemId) return;
+      var now = Date.now();
+      LX_BR_ADD_TIMES.push(now);
+      while (LX_BR_ADD_TIMES.length && now - LX_BR_ADD_TIMES[0] > 8000) LX_BR_ADD_TIMES.shift();
+      var bulk = false;
+      try { bulk = !!LX_BULK_ACTIVE; } catch (e) { bulk = false; }
+      if (!bulk && LX_BR_ADD_TIMES.length >= 3) bulk = true;
+      if (bulk) {
+        LX_BR_FILL_PENDING = true;
+        if (LX_BR_FILL_TIMER) { try { clearTimeout(LX_BR_FILL_TIMER); } catch (e) {} LX_BR_FILL_TIMER = null; }
+        LX_BR_FILL_TIMER = setTimeout(function () {
+          LX_BR_FILL_TIMER = null; LX_BR_FILL_PENDING = false;
+          lxBrFillOnce();
+        }, 5000);
+        return;
+      }
+      lxBrQuietFetch(itemId);
+    } catch (e) {}
+  }
+  var lxOrigAddFromSearchBr = null;
+  try {
+    lxOrigAddFromSearchBr = ACTIONS.addFromSearch;
+    if (typeof lxOrigAddFromSearchBr === "function" && !ACTIONS.addFromSearch.__lxBr) {
+      var lxWrappedAddFromSearchBr = function (args) {
+        return Promise.resolve().then(function () { return lxOrigAddFromSearchBr(args); }).then(function (res) {
+          try { if (res && res.item && res.item.id) lxBrAfterAdd(res.item.id); } catch (e) {}
+          return res;
+        });
+      };
+      lxWrappedAddFromSearchBr.__lxBr = true;
+      ACTIONS.addFromSearch = lxWrappedAddFromSearchBr;
+    }
+  } catch (e) { /* sem o envoltório, o selo fica para o passe da abertura */ }
+  var lxOrigAddManualBr = null;
+  try {
+    lxOrigAddManualBr = ACTIONS.addManual;
+    if (typeof lxOrigAddManualBr === "function" && !ACTIONS.addManual.__lxBr) {
+      var lxWrappedAddManualBr = function (args) {
+        var res = lxOrigAddManualBr(args);
+        try { if (res && res.item && res.item.id) lxBrAfterAdd(res.item.id); } catch (e) {}
+        return res;
+      };
+      lxWrappedAddManualBr.__lxBr = true;
+      ACTIONS.addManual = lxWrappedAddManualBr;
+    }
+  } catch (e) { /* sem o envoltório, o selo fica para o passe da abertura */ }
+  window.__lxBr = { quiet: lxBrQuietFetch, afterAdd: lxBrAfterAdd, flush: lxBrFlush, fillOnce: lxBrFillOnce,
+    counts: function () { return LX_BR_QUIET; }, pendingFill: function () { return LX_BR_FILL_PENDING; },
+    resetWindow: function () { try { LX_BR_ADD_TIMES.length = 0; } catch (e) {} } };
   try {
     if (typeof document !== "undefined" && document.addEventListener) {
       document.addEventListener("click", function (ev) {
@@ -5638,6 +6453,10 @@
           if (!row) return;
           var addBtn = t.closest('button[aria-label^="Adicionar "]');
           if (addBtn) {
+            /* 13ª rodada — busca estática (Opção A): a camada adiciona
+               e engole o clique; só cai no caminho antigo quando a
+               estática não resolve a sugestão da linha. */
+            if (lxStaticTryAdd(ev, row, addBtn)) return;
             lxSearchArm();
             return;
           }
@@ -5655,14 +6474,19 @@
       lxSearchObs.observe(document.body, { childList: true, subtree: true });
     }
   } catch (e) {}
-  try { setInterval(function () { lxSearchSuppressCheck(); lxSearchFixTags(); }, 400); } catch (e) {}
-  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SUPPRESS_SEEN = false; LX_SEARCH_RESTORED = false; },
+  try { setInterval(function () { lxSearchSuppressCheck(); lxSearchFixTags(); lxStaticRemark(); }, 400); } catch (e) {}
+  window.__lxSearch = { arm: function () { LX_SUPPRESS_DETAIL_UNTIL = Date.now() + 30000; LX_SUPPRESS_CLOSED = false; LX_SUPPRESS_SEEN = false; LX_SEARCH_RESTORED = false; lxSearchQuietOn(); },
     suppressCheck: lxSearchSuppressCheck, seenDetail: function () { return LX_SUPPRESS_SEEN; },
     isArmed: function () { return Date.now() <= LX_SUPPRESS_DETAIL_UNTIL && !LX_SUPPRESS_CLOSED; },
+    quiet: function () { try { return !!(document && document.body && document.body.classList && document.body.classList.contains("lx-search-quiet")); } catch (e) { return false; } },
     closeDetail: lxCloseCatalogDetail, isCatalogDetail: lxSearchIsCatalogDetail, detailPresent: lxSearchDetailPresent,
     fixTags: lxSearchFixTags, setTrueKind: lxSearchTrueKindPut, restore: lxSearchRestore, retype: lxSearchRetypeQuery,
     query: function () { return LX_SEARCH_QUERY; }, kind: function () { return LX_SEARCH_KIND; },
-    trueKinds: function () { return LX_SEARCH_TRUE_KIND; } };
+    trueKinds: function () { return LX_SEARCH_TRUE_KIND; },
+    staticAdd: lxStaticTryAdd, staticAdded: function () { return LX_STATIC_ADDED; },
+    staticLast: function () { return LX_STATIC_LAST; },
+    staticSuggestions: function () { return LX_STATIC_LAST_SUGGESTIONS; },
+    remark: lxStaticRemark, markButton: lxStaticMarkButton, restoreButton: lxStaticRestoreButton }; 
 
   /* ---- Notificações de cima: 1,5 s, listrinha dourada, entrada e saída fluidas (2026-12-09)
      Daniel: em vez de 6 segundos, 1 no máximo, com uma transiçãozinha
@@ -6407,9 +7231,16 @@
   }
   function lxCollViewSave(v) { try { lxApkSet("collView", v); } catch (e) {} }
   function lxCollAutoState() {
+    /* 14ª rodada Dev (2026-12-11): "approved" foi apagado como
+       estado. Era só uma flag que o ✓ da filmografia gravava sem
+       nenhum efeito — a coleção só nascia de verdade no ✎, e o
+       Daniel lia o ✓ como "não clicável". Agora o ✓ é o aceitar de
+       verdade (lxCollAccept: materializa na hora); estados antigos
+       que ainda trazem "approved" guardado são ignorados, e a
+       próxima gravação já o descarta. */
     var o = lxApkGet("autoCollState");
-    if (!isRecord(o)) return { approved: {}, disapproved: {}, deleted: [], materialized: {} };
-    return { approved: isRecord(o.approved) ? o.approved : {}, disapproved: isRecord(o.disapproved) ? o.disapproved : {},
+    if (!isRecord(o)) return { disapproved: {}, deleted: [], materialized: {} };
+    return { disapproved: isRecord(o.disapproved) ? o.disapproved : {},
       deleted: Array.isArray(o.deleted) ? o.deleted : [], materialized: isRecord(o.materialized) ? o.materialized : {} };
   }
   function lxCollAutoSave(s) { try { lxApkSet("autoCollState", s); } catch (e) {} }
@@ -6570,7 +7401,7 @@
       var st = lxCollAutoState();
       /* Já existe como coleção de verdade (ou acabou de ser criada):
          marca como materializada do mesmo jeito — senão o cartão
-         automático ficava na tela para sempre e o toque no ✎ parecia
+         automático ficava na tela para sempre e o toque no ✓ parecia
          não fazer nada (2026-12-09, 5ª rodada). */
       if (ex) { st.materialized[lxCollKey(type, name)] = ex.coll.id; lxCollAutoSave(st); return ex.coll.id; }
       var res = ACTIONS.createCollection({ name: name, kind: kind, itemIds: itemIds || [] });
@@ -6578,6 +7409,42 @@
       lxCollAutoSave(st);
       return res && res.id;
     } catch (e) { return null; }
+  }
+  function lxCollAccept(type, name, kind, itemIds, opts) {
+    /* 14ª rodada Dev (2026-12-11) — Opção A: pendente = só OK + X,
+       e OK = aceitar de verdade. Os dois handlers de OK da aba
+       Coleções (o ✓ da filmografia e o ✓ Manter dos cartões de
+       sugestão) eram diferentes e nenhum dos dois aceitava de
+       verdade na hora: o da filmografia só gravava a flag
+       "approved" sem efeito (o verdadeiro OK era o ✎, que agora
+       não existe mais), e o da sugestão materializava mas sem
+       invalidar o estado — a guardada só aparecia no próximo
+       refetch. Agora os dois passam por aqui: materializar (com a
+       chave materialized como guarda contra duplicata — dois toques
+       rápidos devolvem a mesma coleção, nunca duas), esconder o
+       pendente na hora (otimista, sem esperar o refetch), avisar
+       com o nome certo da seção (Filmografias para filmografia,
+       Minhas coleções para saga e demais tipos) e invalidar o
+       estado do app para a guardada aparecer. O botão já nasce
+       desativado no toque, para o duplo toque não duplicar. */
+    opts = opts || {};
+    var key = lxCollKey(type, name);
+    var btn = opts.button || null;
+    try { if (btn) btn.disabled = true; } catch (e) {}
+    var id = lxCollMaterialize(type, name, kind, itemIds);
+    /* Otimista e imediato: o pendente some na hora; a invalidação
+       abaixo refaz o getState e o React desenha a guardada, e a
+       varredura confirma depois. Sem isto, o OK parecia não fazer
+       nada até o refetch. */
+    try { if (typeof opts.hide === "function") opts.hide(); } catch (e) {}
+    var where = (type === "filmografia" || kind === "filmography") ? "Filmografias" : "Minhas coleções";
+    try { lxLpToast(id ? "Coleção guardada em " + where + " — toque nela para editar o nome." : "Não consegui guardar a coleção — tente de novo.", { tab: "collections" }); } catch (e) {}
+    try { lxInvalidateAppState().catch(function () {}); } catch (e) {}
+    lxRefreshApp();
+    try { lxCollBuildNetSuggestions(); } catch (e) {}
+    try { lxCollScan(); } catch (e) {}
+    setTimeout(function () { try { lxCollScan(); } catch (e) {} }, 800);
+    return id;
   }
   function lxCollPosterOf(itemId) {
     try {
@@ -7150,18 +8017,15 @@
             var ctrl = lxEl("div", "lx-autocoll-ctrl");
             var okB = lxEl("button", "lx-ok", "✓");
             okB.type = "button"; okB.setAttribute("aria-label", "Manter a coleção " + name);
-            okB.setAttribute("aria-pressed", st.approved[key] ? "true" : "false");
             okB.addEventListener("click", function (ev) {
               ev.stopPropagation();
-              /* Antes o toque só salvava e re-escaneava — mas o botão
-                 não era recriado, então nada mudava na tela e parecia
-                 que o ✓ não era clicável (2026-12-09, 5ª rodada).
-                 Agora o anel dourado acende na hora e o aviso
-                 confirma; o tamanho e o lugar não mudam. */
-              var s2 = lxCollAutoState(); s2.approved[key] = true; lxCollAutoSave(s2);
-              try { okB.setAttribute("aria-pressed", "true"); } catch (e) {}
-              try { lxLpToast("Coleção mantida.", { tab: "collections" }); } catch (e) {}
-              lxCollScan();
+              /* 14ª rodada Dev: o ✓ era só a flag "approved" sem
+                 efeito — parecia não clicável, e o verdadeiro OK era
+                 o ✎ (que não existe mais). Agora o ✓ é o aceitar de
+                 verdade (lxCollAccept): materializa, esconde o
+                 pendente na hora e invalida o estado. */
+              lxCollAccept("filmografia", name, "filmography", lxCollAutoItemIds(name),
+                { button: okB, hide: function () { try { card.style.display = "none"; } catch (e) {} } });
             });
             var noB = lxEl("button", null, "✕");
             noB.type = "button"; noB.setAttribute("aria-label", "Dispensar a coleção " + name);
@@ -7169,31 +8033,14 @@
               ev.stopPropagation();
               var s2 = lxCollAutoState();
               s2.disapproved[key] = { type: "filmografia", name: name, kind: "filmography", itemIds: lxCollAutoItemIds(name), at: Date.now() };
-              delete s2.approved[key];
               lxCollAutoSave(s2); lxCollScan();
             });
-            var edB = lxEl("button", null, "✎");
-            edB.type = "button"; edB.setAttribute("aria-label", "Editar a coleção " + name);
-            edB.addEventListener("click", function (ev) {
-              ev.stopPropagation();
-              /* Antes o toque criava a coleção de verdade mas o cartão
-                 automático ficava na tela, sem mudar nada visível —
-                 parecia que o ✎ não era clicável (2026-12-09, 5ª
-                 rodada). Agora o cartão automático some (virou
-                 coleção em Minhas coleções, onde dá para editar o
-                 nome) e o aviso diz onde ela foi parar; se falhar,
-                 avisa em vez de ficar em silêncio. */
-              var createdId = lxCollMaterialize("filmografia", name, "filmography", lxCollAutoItemIds(name));
-              try { lxLpToast(createdId ? "Coleção criada em Minhas coleções — toque nela para editar o nome." : "Não consegui criar a coleção — tente de novo.", { tab: "collections" }); } catch (e) {}
-              /* Invalida a consulta do app para a coleção guardada
-                 aparecer em Minhas coleções na hora, sem reload (6ª
-                 rodada); sem o QueryClient, cai no refresh antigo. */
-              try { lxInvalidateAppState().catch(function () {}); } catch (e) {}
-              lxRefreshApp();
-              lxCollScan();
-              setTimeout(function () { lxCollScan(); }, 800);
-            });
-            ctrl.appendChild(okB); ctrl.appendChild(noB); ctrl.appendChild(edB);
+            /* 14ª rodada Dev: o ✎ "editar" da camada foi removido —
+               ele era o verdadeiro OK disfarçado, e confundia com o
+               lápis original do cartão guardado. Pendente = só OK +
+               X; editar volta a ser só o lápis original do cartão
+               guardado (renomear). */
+            ctrl.appendChild(okB); ctrl.appendChild(noB);
             ctrl.style.position = "relative"; ctrl.style.zIndex = "5";
             /* Se o cabeçalho estiver dentro de algum botão (o React
                remontou o cartão de outro jeito), o controle vai para
@@ -7334,9 +8181,13 @@
           var ok2 = lxEl("button", "lx-coll-chip", "✓ Manter");
           ok2.type = "button";
           ok2.addEventListener("click", function () {
-            lxCollMaterialize(s.type, s.name, s.kind || "saga", s.itemIds);
-            lxRefreshApp();
-            setTimeout(function () { lxCollBuildNetSuggestions(); lxCollScan(); }, 800);
+            /* 14ª rodada Dev: antes materializava mas sem invalidar
+               o estado — a guardada só aparecia no próximo refetch.
+               Agora é o mesmo aceitar de verdade da filmografia
+               (lxCollAccept): materializa, esconde o cartão na hora
+               e invalida. */
+            lxCollAccept(s.type, s.name, s.kind || "saga", s.itemIds,
+              { button: ok2, hide: function () { try { if (card2.parentElement) card2.parentElement.removeChild(card2); } catch (e) {} } });
           });
           var no2 = lxEl("button", "lx-coll-chip", "✕");
           no2.type = "button";
@@ -7514,7 +8365,7 @@
   window.__lxColl = { types: lxCollTypesState, view: lxCollViewState, suggestions: function () { return LX_COLL_SUGGESTIONS; },
     localSuggestions: lxCollSuggestionsLocal, switchLayout: lxCollSwitchLayout, switchSize: lxCollSwitchSize,
     scan: lxCollScan, compute: lxCollBuildNetSuggestions, restoreList: lxCollRestoreList,
-    autoState: lxCollAutoState, netTick: lxCollNetTick, materialize: lxCollMaterialize };
+    autoState: lxCollAutoState, netTick: lxCollNetTick, materialize: lxCollMaterialize, accept: lxCollAccept };
   var LX_COLL_SCAN_PENDING = false;
   function lxCollScanSoon() {
     if (LX_COLL_SCAN_PENDING) return;

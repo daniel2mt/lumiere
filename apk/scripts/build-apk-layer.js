@@ -208,7 +208,7 @@ src = cut(src,
 // Checagens finais: nada só-da-Web pode sobreviver.
 ["lx-ext", "lu-updates", "luFetchLatest", "luAutoCheck", "lumiere-web-db-v1",
   "precisa da versão com servidor", "não está ligado nesta versão",
-  "Identificar pela câmera\"]{display:none", "Nesta versão web"].forEach(function (bad) {
+  "Identificar pela câmera\"]{display:none", "Nesta versão web", "P3216"].forEach(function (bad) {
   must(!src.includes(bad), "resíduo só-da-Web sobreviveu: " + bad);
 });
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
@@ -216,7 +216,9 @@ src = cut(src,
   "luHideInstall", "getExternalSuggestions", "LxSpeechRecognition",
   "lxHandleSystemBack", "__lxInstallBackButton", "lx-mic-listening", "__lxMicUi", "microfone.mp3",
   "__lxSounds", "lxPlaySound", "lxHaptic", "intro-projetor.mp3", "adicionar.mp3",
-  "assistido.mp3", "favorito.mp3", "roleta.mp3", "__lxHero", "lx-hero-clone"].forEach(function (good) {
+  "assistido.mp3", "favorito.mp3", "roleta.mp3", "__lxHero", "lx-hero-clone",
+  "__lxResetNav", "lxResetWriteZeroedCache", "lxResetClickFilmAtReset",
+  "lxResetNavPrePaint", "lx-reset-veil"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");

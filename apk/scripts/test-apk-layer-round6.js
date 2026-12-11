@@ -365,7 +365,7 @@ function mkEl(tag, cls, text) { const el = new El(tag); if (cls) el.className = 
   global.document.body.appendChild(section);
   global.__lxColl.scan();
   await sleep(20);
-  check("coleções: cartão automático ganha os botões ✓/✕/✎", !!cardA.querySelector(".lx-autocoll-ctrl"), null);
+  check("coleções: cartão automático ganha os botões ✓/✕ (14ª rodada: sem ✎)", !!cardA.querySelector(".lx-autocoll-ctrl"), null);
   check("coleções: cartão ganha a classe da camada", cardA.className.indexOf("lx-coll-card") >= 0, cardA.className);
   const renameForm = mkEl("form", "flex flex-1 flex-wrap items-center gap-2");
   const renameInput = mkEl("input", "min-w-0 flex-1 rounded-lg bg-[var(--surface2)] px-2.5 py-1.5 text-sm text-[var(--text)] outline-none");
@@ -410,18 +410,21 @@ function mkEl(tag, cls, text) { const el = new El(tag); if (cls) el.className = 
   const ctrlA = cardA.querySelector(".lx-autocoll-ctrl");
   check("coleções: controle do cartão automático existe", !!ctrlA, null);
   if (ctrlA) {
-    ctrlA.children[0].click(); // ✓
-    check("coleções: ✓ marca aprovado e acende o anel dourado", global.__lxColl.autoState().approved["filmografia:quentin tarantino"] === true && ctrlA.children[0].getAttribute("aria-pressed") === "true", null);
-    global.__lxColl.scan();
-    check("coleções: ✓ não esconde o cartão", cardA.style.display === "", cardA.style.display);
-    ctrlA.children[2].click(); // ✎
-    await sleep(150);
+    check("coleções: pendente tem só OK + X (14ª rodada: sem ✎ — editar é o lápis do cartão guardado)",
+      ctrlA.children.length === 2, ctrlA.children.length);
+    const callsBefore = fakeClient.calls.length;
+    ctrlA.children[0].click(); // ✓ — 14ª rodada: aceitar de verdade
     const st6 = await callAction("getState", {});
-    check("coleções: ✎ cria a coleção guardada", st6.data.collections.some((c) => c.name === "Quentin Tarantino" && c.kind === "filmography"), st6.data.collections.map((c) => c.name));
-    check("coleções: ✎ invalida a consulta ['lumiere-state'] do React Query", fakeClient.calls.some((a) => a && Array.isArray(a.queryKey) && a.queryKey[0] === "lumiere-state"), fakeClient.calls);
+    check("coleções: ✓ cria a coleção guardada (filmografia)", st6.data.collections.some((c) => c.name === "Quentin Tarantino" && c.kind === "filmography"), st6.data.collections.map((c) => c.name));
+    check("coleções: ✓ marca materializada (guarda contra duplicata)", !!global.__lxColl.autoState().materialized["filmografia:quentin tarantino"], global.__lxColl.autoState().materialized);
+    check("coleções: ✓ não grava mais 'approved' (flag sem efeito, apagada)", global.__lxColl.autoState().approved === undefined, global.__lxColl.autoState());
+    check("coleções: ✓ esconde o cartão na hora (otimista)", cardA.style.display === "none", cardA.style.display);
+    check("coleções: ✓ invalida a consulta ['lumiere-state'] do React Query", fakeClient.calls.length > callsBefore && fakeClient.calls.some((a) => a && Array.isArray(a.queryKey) && a.queryKey[0] === "lumiere-state"), fakeClient.calls);
     check("coleções: invalidador achou o QueryClient", global.__lxInvalidate.last().found === true, global.__lxInvalidate.last());
     global.__lxColl.scan();
-    check("coleções: ✎ esconde o cartão automático (virou coleção guardada)", cardA.style.display === "none", cardA.style.display);
+    check("coleções: cartão aceito continua escondido depois da varredura", cardA.style.display === "none", cardA.style.display);
+    const created6 = st6.data.collections.find((c) => c.name === "Quentin Tarantino");
+    if (created6) await callAction("deleteCollection", { id: created6.id });
   }
 
   console.log("== herói: encenação da ida (sem flick preto) ==");

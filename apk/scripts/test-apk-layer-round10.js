@@ -507,7 +507,14 @@ function mkBanner(text, withDismiss) {
   check("aquecimento: clone fora da tela removido depois do quadro", !global.document.body.querySelector(".lx-hero-clone"), null);
   global.document.body.removeChild(grid);
 
-  console.log("== 4. TMDB discreto no seletor de pôster/fundo ==");
+  console.log("== 4. TMDB no seletor: cartão NATIVO no App.tsx (build #54) — a camada NÃO injeta nada ==");
+  // O cartão dourado "Conectar TMDB" agora é nativo no App.tsx e o
+  // paliativo da camada (lxTmdb, .lx-tmdb-pill, CSS :has() que escondia
+  // o painel) foi REMOVIDO da camada portada. A camada não cria cartão
+  // nem esconde painel nenhum — nem no seletor, nem em Ajustes.
+  check("tmdb: camada não expõe __lxTmdb", global.__lxTmdb === undefined, typeof global.__lxTmdb);
+  check("tmdb: texto da camada não contém lx-tmdb-pill", layerSrc.indexOf("lx-tmdb-pill") < 0, null);
+  check("tmdb: texto da camada não contém a regra :has() que escondia o painel", layerSrc.indexOf(":not(.lx-tmdb-open)") < 0, null);
   // O seletor ("Escolher imagem") com o painel do TMDB inteiro,
   // como o React monta quando não há sync.
   const picker = mkEl("div", "fixed inset-0 z-[90] flex items-end justify-center bg-black/70");
@@ -532,26 +539,12 @@ function mkBanner(text, withDismiss) {
   await sleep(600);
   global.__lxImport.scan();
   await sleep(50);
-  const pill = global.document.body.querySelector(".lx-tmdb-pill");
-  check("tmdb: seletor ganha botãozinho 'Conectar TMDB'", !!pill && String(pill.textContent || "").indexOf("Conectar TMDB") >= 0, pill && pill.textContent);
-  check("tmdb: painel grande some da vista (display none)", tmdbPanel.style.display === "none", tmdbPanel.style.display);
-  check("tmdb: botãozinho é discreto, no cantinho (à direita)", !!pill && String(pill.className || "").indexOf("lx-tmdb-pill") >= 0, pill && pill.className);
-  // Tocar no botãozinho abre o painel completo para colar a chave.
-  if (pill) pill.click();
-  check("tmdb: tocar no botãozinho abre o painel", tmdbPanel.style.display !== "none" && pill.getAttribute("aria-expanded") === "true", { display: tmdbPanel.style.display, expanded: pill.getAttribute("aria-expanded") });
-  // Tocar de novo recolhe.
-  if (pill) pill.click();
-  check("tmdb: tocar de novo recolhe o painel", tmdbPanel.style.display === "none" && pill.getAttribute("aria-expanded") === "false", tmdbPanel.style.display);
-  // Depois de sincronizado, o React desmonta o painel: o botãozinho some junto.
-  tmdbWrap.removeChild(tmdbPanel);
-  await sleep(600);
-  global.__lxImport.scan();
-  await sleep(50);
-  check("tmdb: sem painel (sincronizado), o botãozinho some do seletor", !global.document.body.querySelector(".lx-tmdb-pill"), null);
+  check("tmdb: camada não injeta cartão no seletor", !global.document.body.querySelector(".lx-tmdb-pill"), null);
+  check("tmdb: painel do seletor não é escondido pela camada (display intacto)", tmdbPanel.style.display !== "none", tmdbPanel.style.display);
   global.document.body.removeChild(picker);
   global.__lxImport.scan();
   // AJUSTES FICA DO JEITO QUE ESTÁ: o mesmo painel fora do seletor
-  // não é tocado — nem escondido, nem com botãozinho.
+  // não é tocado — nem escondido, nem com cartão.
   const settingsRoot = mkEl("div", "");
   const settingsPanel = mkEl("div", "rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3");
   settingsPanel.appendChild(mkEl("p", "text-sm font-semibold", "TMDB para mais pôsteres e fundos"));
@@ -565,10 +558,11 @@ function mkBanner(text, withDismiss) {
   await sleep(600);
   global.__lxImport.scan();
   await sleep(50);
-  check("tmdb: Ajustes NÃO ganha botãozinho", !global.document.body.querySelector(".lx-tmdb-pill"), null);
+  check("tmdb: Ajustes NÃO ganha cartão", !global.document.body.querySelector(".lx-tmdb-pill"), null);
   check("tmdb: painel de Ajustes continua visível", settingsPanel.style.display !== "none", settingsPanel.style.display);
   global.document.body.removeChild(settingsRoot);
   global.__lxImport.scan();
+
 
   console.log("== regressão: dispensar item 'found' continua funcionando ==");
   const impRoot2 = mkEl("div", "");
