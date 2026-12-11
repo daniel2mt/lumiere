@@ -48,6 +48,10 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
   confere o manifesto e copia os pacotes para `www/assets/db/`
   (gerado, fora do Git) antes do `cap sync`. Dataset atual:
   `lumiere-db-v1-101884+108`, 104.070 títulos e 20.077 bios.
+  O pacote de bios (~10 MB) vive no repositório em três partes
+  (`lumiere-db-v1-bios.json.part1` a `.part3`, limite de tamanho do
+  push) e o build o remonta byte a byte, conferindo o hash do
+  manifesto antes de copiar para `www/assets/db/`.
 - `www/` — o dist original vai **versionado** (ele não pode ser refeito
   no GitHub Actions). Só a camada local e os vendors são gerados no CI
   (`node scripts/build-apk-layer.js` + `node scripts/build-vendor.js`).

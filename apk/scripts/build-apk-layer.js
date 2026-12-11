@@ -263,8 +263,23 @@ var crypto = require("crypto");
 fs.mkdirSync(dbOutDir, { recursive: true });
 LX_DB_PACKS.forEach(function (f) {
   var srcPack = path.join(dbSrcDir, f);
-  must(fs.existsSync(srcPack), "pacote do banco não encontrado: assets/db/" + f);
-  var text = fs.readFileSync(srcPack, "utf8");
+  var text;
+  if (fs.existsSync(srcPack)) {
+    text = fs.readFileSync(srcPack, "utf8");
+  } else {
+    /* Pacote grande demais para um push só (bios, ~10 MB: o snapshot
+       do GitHub recusa o corpo da requisição): no repositório ele
+       vive em partes .part1/.part2/… e é remontado aqui, byte a
+       byte — a conferência de tamanho e hash do manifesto, logo
+       abaixo, prova que a remontagem é o pacote aprovado. Local,
+       com o arquivo inteiro presente, as partes nem são lidas. */
+    var parts = [];
+    for (var pi = 1; fs.existsSync(srcPack + ".part" + pi); pi++) {
+      parts.push(fs.readFileSync(srcPack + ".part" + pi, "utf8"));
+    }
+    must(parts.length > 0, "pacote do banco não encontrado: assets/db/" + f);
+    text = parts.join("");
+  }
   var key = f.replace("lumiere-db-v1-", "").replace(".json", "");
   var entry = dbManifest.pacotes && dbManifest.pacotes[key];
   if (entry) {
