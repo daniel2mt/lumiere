@@ -2288,6 +2288,10 @@ function AddSheet({
   const [listening, setListening] = useState(false);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<Suggestion | null>(null);
+  // Títulos adicionados A PARTIR desta lista de sugestões: a folha
+  // não fecha ao adicionar — a linha só vira "✓ No catálogo" no
+  // lugar, com a busca, os resultados e a rolagem intactos.
+  const [addedKeys, setAddedKeys] = useState<Set<string>>(new Set());
   // Posters fill in the background after the names (see fillPosters
   // below); this set remembers which covers were already requested
   // so the batch never asks twice for the same title.
@@ -2402,9 +2406,19 @@ function AddSheet({
         tvmazeId: s.tvmazeId,
         displayTitle: s.kind !== "anime" && s.titleLocal && s.titleLocal.toLowerCase() !== s.title.toLowerCase() ? s.titleLocal : null,
       }),
-    onSuccess: (r) => {
+    onSuccess: (_r, s) => {
       invalidate();
-      onAdded(r.item);
+      // Só a via da lista de sugestões muda: nada de onAdded aqui —
+      // a folha fica parada e a linha é marcada como no catálogo.
+      // (Prévia e cadastro manual continuam abrindo o detalhe.)
+      setAddedKeys((prev) => new Set(prev).add(s.sourceKey));
+    },
+    onError: (_e, s) => {
+      setAddedKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(s.sourceKey);
+        return next;
+      });
     },
   });
   const existingOf = (s: Suggestion): Item | null =>
@@ -3342,8 +3356,8 @@ function AddSheet({
                     <SuggestionRow
                       key={s.sourceKey}
                       s={s}
-                      busy={addMut.isPending}
-                      inCatalog={existingOf(s) !== null}
+                      busy={addMut.isPending && addMut.variables?.sourceKey === s.sourceKey}
+                      inCatalog={existingOf(s) !== null || addedKeys.has(s.sourceKey)}
                       onAdd={() => addMut.mutate(s)}
                       onPreview={() => openPreview(s)}
                     />
@@ -4588,6 +4602,13 @@ function ItemDetail({
   // "Enviar local" sits on top; below it, the posters/backdrops the
   // databases themselves suggest, already stored server-side.
   const [artPicker, setArtPicker] = useState<"poster" | "backdrop" | null>(null);
+  // O painel completo do TMDB não nasce aberto no seletor de
+  // imagem: primeiro só o cartão dourado "Conectar TMDB"; o painel
+  // abre ao toque — e volta a fechar junto com o seletor.
+  const [tmdbPanelOpen, setTmdbPanelOpen] = useState(false);
+  useEffect(() => {
+    if (artPicker === null) setTmdbPanelOpen(false);
+  }, [artPicker]);
   const artQ = useQuery({
     queryKey: ["art-options", item.id],
     queryFn: () => api.getArtOptions({ itemId: item.id }),
@@ -5225,16 +5246,40 @@ function ItemDetail({
                         so a synced app just searches — no bar, ever. */}
                     {!(settings.tmdbKeySet && settings.tmdbSyncedAt > 0) && (
                       <div className="mt-4">
-                        <TmdbLinkPanel
-                          lang={lang}
-                          tmdbKeySet={settings.tmdbKeySet}
-                          tmdbSyncedAt={settings.tmdbSyncedAt}
-                          onSynced={() => {
-                            void queryClient.invalidateQueries({ queryKey: ["art-options", item.id] });
-                            void queryClient.invalidateQueries({ queryKey: ["backdrop", item.id] });
-                            void queryClient.invalidateQueries({ queryKey: ["title-media", item.id, lang] });
-                          }}
-                        />
+                        {tmdbPanelOpen ? (
+                          <TmdbLinkPanel
+                            lang={lang}
+                            tmdbKeySet={settings.tmdbKeySet}
+                            tmdbSyncedAt={settings.tmdbSyncedAt}
+                            onSynced={() => {
+                              void queryClient.invalidateQueries({ queryKey: ["art-options", item.id] });
+                              void queryClient.invalidateQueries({ queryKey: ["backdrop", item.id] });
+                              void queryClient.invalidateQueries({ queryKey: ["title-media", item.id, lang] });
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setTmdbPanelOpen(true)}
+                            aria-label={lang === "en" ? "Connect TMDB" : "Conectar TMDB"}
+                            className="flex w-full items-center gap-3 rounded-2xl border border-[var(--gold)]/50 bg-[var(--gold)]/10 px-4 py-3 text-left"
+                          >
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--gold)]" aria-hidden />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm font-bold text-[var(--text)]">
+                                {lang === "en" ? "Connect TMDB" : "Conectar TMDB"}
+                              </span>
+                              <span className="block text-xs text-[var(--dim)]">
+                                {lang === "en"
+                                  ? "Connect to get more posters and backdrops"
+                                  : "Conecte-se para ter mais pôsteres e fundos"}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-lg leading-none text-[var(--gold)]" aria-hidden>
+                              ›
+                            </span>
+                          </button>
+                        )}
                       </div>
                     )}
                     <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
@@ -7261,6 +7306,35 @@ function WrappedView({ onClose }: { onClose: () => void }) {
   );
 }
 
+// ---------------- APK mode (Capacitor) ----------------
+// The same app also ships wrapped as an Android APK (Capacitor).
+// Inside the APK there is nothing to "add to the home screen" —
+// the app IS installed — so the install button, the install
+// tutorial and the install banner all disappear, and the update
+// check (Ajustes → Atualizações + the automatic daily one) looks
+// for newer APK builds. Detection is exactly the two signals the
+// wrapper provides: Capacitor's own isNativePlatform() or the
+// __LUMIERE_APK__ flag stamped by the wrapper. In a normal browser
+// neither exists and everything stays exactly as it was.
+type LumiereWindow = Window & {
+  Capacitor?: { isNativePlatform?: () => boolean };
+  __LUMIERE_APK__?: boolean;
+};
+
+function isApkMode(): boolean {
+  try {
+    const w = window as LumiereWindow;
+    if (w.__LUMIERE_APK__ === true) return true;
+    return typeof w.Capacitor?.isNativePlatform === "function" && w.Capacitor.isNativePlatform() === true;
+  } catch {
+    return false;
+  }
+}
+
+// The running app's version — the APK update check compares the
+// newest GitHub release (tag lumiere-apk-vX) against this.
+const APP_VERSION_LABEL = "1.0";
+
 // ---------------- Install ("Adicionar à tela de início") ----------------
 // Shared by the welcome screen, the home banner and Ajustes: on
 // Android/Chrome the browser offers a real install prompt
@@ -7340,7 +7414,8 @@ function InstallTutorial() {
 
 function InstallButton({ variant = "gold" }: { variant?: "gold" | "outline" }) {
   const { installEvent, installHelp, isStandalone, runInstall } = useInstall();
-  if (isStandalone) return null;
+  // Inside the APK the app is already installed: no button, no tutorial.
+  if (isStandalone || isApkMode()) return null;
   return (
     <div>
       <button
@@ -7581,7 +7656,95 @@ function TmdbLinkPanel({
   );
 }
 
-function SettingsView({ state }: { state: State }) {
+// ---------------- Updates (Atualizações) ----------------
+// Ajustes → Atualizações: "Buscar atualização" asks the server to
+// check the GitHub releases of daniel2mt/lumiere (tags
+// lumiere-apk-vX) for a newer APK than the running version (1.0).
+// A newer build shows its version and the download link for the
+// release's .apk; otherwise the answer is simply "Você está na
+// versão mais recente". The same check also runs automatically
+// when the app opens — at most once a day, only online, silent
+// when there is nothing new (see the App shell below).
+type ApkUpdateResult = Awaited<ReturnType<typeof api.checkApkUpdate>>;
+
+function UpdatesSection({ lang }: { lang: "pt" | "en" }) {
+  const en = lang === "en";
+  const [phase, setPhase] = useState<"idle" | "checking" | "done" | "error">("idle");
+  const [result, setResult] = useState<ApkUpdateResult | null>(null);
+  const check = async () => {
+    setPhase("checking");
+    try {
+      const r = await api.checkApkUpdate({});
+      if (!r.ok) {
+        setPhase("error");
+        return;
+      }
+      setResult(r);
+      setPhase("done");
+      // A manual check also counts as today's automatic one.
+      try {
+        window.localStorage.setItem("lumiere-apk-check-at", String(Date.now()));
+      } catch {
+        // storage unavailable: the automatic check just runs again
+      }
+    } catch {
+      setPhase("error");
+    }
+  };
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+        {en ? "Updates" : "Atualizações"}
+      </h3>
+      <p className="mb-3 text-sm leading-relaxed text-[var(--dim)]">
+        {en
+          ? `You are running version ${APP_VERSION_LABEL}. New APK builds are published on GitHub — check whether one is waiting.`
+          : `Você está na versão ${APP_VERSION_LABEL}. As novas versões do APK são publicadas no GitHub — verifique se há uma esperando.`}
+      </p>
+      <button
+        type="button"
+        disabled={phase === "checking"}
+        onClick={() => void check()}
+        className="flex items-center gap-1.5 rounded-full bg-[var(--gold)] px-4 py-2 text-sm font-bold text-[#171205] disabled:opacity-50"
+      >
+        <Download size={15} aria-hidden />{" "}
+        {phase === "checking" ? (en ? "Checking…" : "Buscando…") : en ? "Check for updates" : "Buscar atualização"}
+      </button>
+      {phase === "done" && result && result.updateAvailable && (
+        <div className="mt-3 rounded-xl bg-[var(--surface)] p-3">
+          <p className="text-sm font-semibold text-[var(--text)]">
+            {en ? `New version available: ${result.latestVersion}` : `Nova versão disponível: ${result.latestVersion}`}
+          </p>
+          {result.downloadUrl && (
+            <a
+              href={result.downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[var(--gold)] px-4 py-2 text-sm font-bold text-[#171205]"
+            >
+              <Download size={15} aria-hidden /> {en ? "Download the APK" : "Baixar o APK"}
+            </a>
+          )}
+        </div>
+      )}
+      {phase === "done" && result && !result.updateAvailable && (
+        <p className="mt-3 flex items-center gap-1.5 text-sm text-[var(--text)]" role="status">
+          <Check size={15} className="text-[var(--gold)]" aria-hidden />
+          {en ? "You're on the latest version" : "Você está na versão mais recente"}
+        </p>
+      )}
+      {phase === "error" && (
+        <p className="mt-3 text-sm text-[var(--dim)]" role="status">
+          {en
+            ? "Couldn't check right now — check your connection and try again in a moment."
+            : "Não consegui verificar agora — confira sua conexão e tente de novo em instantes."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SettingsView({ state, onResetDone }: { state: State; onResetDone: () => void }) {
   const queryClient = useQueryClient();
   const s = state.settings;
   const update = useMutation({
@@ -7671,6 +7834,11 @@ function SettingsView({ state }: { state: State }) {
     mutationFn: async () => await api.resetApp({}),
     onSuccess: () => {
       setResetConfirm(false);
+      // A navegação zera JUNTO com os dados: a raiz leva a aba de
+      // volta para Filmes e fecha tudo o que estava aberto, para o
+      // app renascer como na primeira abertura — sem passar por
+      // Ajustes depois do onboarding.
+      onResetDone();
       // Settings are factory defaults again (interests empty), so
       // refetching the state hands the screen back to the first-run
       // welcome/onboarding flow by itself.
@@ -8432,6 +8600,9 @@ function SettingsView({ state }: { state: State }) {
         {cacheMsg && <p className="mt-2 rounded-xl bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">{cacheMsg}</p>}
       </div>
 
+      <UpdatesSection lang={s.language === "en" ? "en" : "pt"} />
+
+      {!isApkMode() && (
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">Instalar o app</h3>
         {isStandalone ? (
@@ -8452,6 +8623,7 @@ function SettingsView({ state }: { state: State }) {
           </>
         )}
       </div>
+      )}
 
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
@@ -8658,12 +8830,14 @@ function Onboarding() {
         >
           Começar
         </button>
-        <div className="relative z-10 mt-5 flex max-w-xs flex-col items-center">
-          <InstallButton variant="outline" />
-          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
-            Sem instalar o aplicativo: o Lumière vira um ícone na sua tela de início e abre como um app.
-          </p>
-        </div>
+        {!isApkMode() && (
+          <div className="relative z-10 mt-5 flex max-w-xs flex-col items-center">
+            <InstallButton variant="outline" />
+            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+              Sem instalar o aplicativo: o Lumière vira um ícone na sua tela de início e abre como um app.
+            </p>
+          </div>
+        )}
       </div>
     );
   }
@@ -8869,13 +9043,6 @@ export function App() {
     );
     if (a.status === "done") setBgSearchSeen(false);
   }, []);
-  // Switching tabs is leaving the search behind: the "search
-  // ready" bar goes with it instead of following the person
-  // around the app. (The auto-dismiss timer above is the other
-  // half — the bar never outlives a few seconds either way.)
-  useEffect(() => {
-    setBgSearchSeen(true);
-  }, [tab]);
   const openAddSheet = (k: Kind) => {
     setSheetSession((s) => s + 1);
     setSearchRestore(null);
@@ -8951,6 +9118,64 @@ export function App() {
       // storage unavailable: the banner just returns next opening
     }
   };
+
+  // Automatic APK update check (APK mode only): when the app
+  // opens, at most once a day, and only when there is internet,
+  // it quietly asks GitHub whether a newer APK exists. Silent in
+  // every outcome — no update, no connection, a failed check —
+  // except one: a newer version raises this discreet notice,
+  // which stays dismissed for that version once closed. The
+  // manual check lives in Ajustes → Atualizações and refreshes
+  // the same once-a-day stamp.
+  const [apkUpdate, setApkUpdate] = useState<{ version: string; downloadUrl: string | null } | null>(null);
+  const [apkNoticeOff, setApkNoticeOff] = useState(false);
+  const dismissApkNotice = () => {
+    setApkNoticeOff(true);
+    if (apkUpdate) {
+      try {
+        window.localStorage.setItem("lumiere-apk-notice-off", apkUpdate.version);
+      } catch {
+        // storage unavailable: the notice just returns next opening
+      }
+    }
+  };
+  useEffect(() => {
+    if (!isApkMode()) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    let last = 0;
+    try {
+      last = Number(window.localStorage.getItem("lumiere-apk-check-at") ?? 0) || 0;
+    } catch {
+      return;
+    }
+    if (Date.now() - last < 24 * 60 * 60 * 1000) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await api.checkApkUpdate({});
+        if (cancelled || !r.ok) return;
+        try {
+          window.localStorage.setItem("lumiere-apk-check-at", String(Date.now()));
+        } catch {
+          // storage unavailable: the check just runs again next open
+        }
+        if (r.updateAvailable && r.latestVersion) {
+          let off = false;
+          try {
+            off = window.localStorage.getItem("lumiere-apk-notice-off") === r.latestVersion;
+          } catch {
+            off = false;
+          }
+          if (!off) setApkUpdate({ version: r.latestVersion, downloadUrl: r.downloadUrl });
+        }
+      } catch {
+        // silent by design: the automatic check never complains
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const state = useQuery({ queryKey: ["lumiere-state"], queryFn: () => api.getState({}) });
 
@@ -9154,7 +9379,18 @@ export function App() {
     const found = snap.lines.filter((l) => l.state === "found" || l.state === "added").length;
     return { total, resolved, added, found };
   };
-  type TopNotice = { text: string; busy: boolean; progress?: number | null; onTap?: () => void; onDismiss?: () => void; autoDismissMs?: number; onAutoDismiss?: () => void };
+  type TopNotice = {
+    text: string;
+    busy: boolean;
+    progress?: number | null;
+    onTap?: () => void;
+    onDismiss?: () => void;
+    // Finished announcements (never the busy ones) carry an identity
+    // and a gentle self-dismissal: the bar puts itself away after 6
+    // seconds without deleting anything (see the timer below).
+    autoKey?: string;
+    onAutoHide?: () => void;
+  };
   const topNotice: TopNotice | null = (() => {
     if (sheetVisible || !data) return null;
     if (savedJob && !savedJobDismissed) {
@@ -9211,17 +9447,6 @@ export function App() {
       if (bulkJob.phase === "detected") {
         return {
           busy: false,
-          autoDismissMs: 6000,
-          onAutoDismiss: () => {
-            // The bar leaves on its own, but the found titles are
-            // NOT thrown away: the job is parked as a saved job, so
-            // the review is still offered back on the next opening.
-            setSavedJob(bulkJob);
-            setSavedJobDismissed(true);
-            setBulkJob(null);
-            setAddKind(null);
-            setSheetHidden(false);
-          },
           text:
             lang === "en"
               ? `Search ready: ${c.found} titles found — tap to review`
@@ -9236,11 +9461,23 @@ export function App() {
             setAddKind(null);
             setSheetHidden(false);
           },
+          autoKey: `bulk-detected:${bulkJob.jobId}`,
+          onAutoHide: () => {
+            // Away on its own — but nothing is lost: the job is
+            // parked exactly like a sheet closed after finishing
+            // (only quieter: no second bar), and its snapshot also
+            // lives server-side, so the review of the found titles
+            // is offered again on the next open.
+            setSavedJob(bulkJob);
+            setSavedJobDismissed(true);
+            setBulkJob(null);
+            setAddKind(null);
+            setSheetHidden(false);
+          },
         };
       }
       return {
         busy: false,
-        autoDismissMs: 6000,
         text:
           lang === "en"
             ? `Import finished: ${c.added} added${c.total - c.added > 0 ? `, ${c.total - c.added} did not come in` : ""} — tap to review`
@@ -9251,6 +9488,16 @@ export function App() {
         },
         onDismiss: () => {
           void api.deleteJob({ id: bulkJob.jobId }).catch(() => undefined);
+          setBulkJob(null);
+          setAddKind(null);
+          setSheetHidden(false);
+        },
+        autoKey: `bulk-added:${bulkJob.jobId}`,
+        onAutoHide: () => {
+          // Same parking as the finished search above: the bar goes
+          // away, the import's review stays available for later.
+          setSavedJob(bulkJob);
+          setSavedJobDismissed(true);
           setBulkJob(null);
           setAddKind(null);
           setSheetHidden(false);
@@ -9276,7 +9523,6 @@ export function App() {
     if (bgSearch && bgSearch.status === "done" && !bgSearchSeen) {
       return {
         busy: false,
-        autoDismissMs: 6000,
         text:
           lang === "en"
             ? `Search ready: ${bgSearch.count} results for “${bgSearch.query}” — tap to see`
@@ -9289,6 +9535,8 @@ export function App() {
           setBgSearchSeen(true);
         },
         onDismiss: () => setBgSearchSeen(true),
+        autoKey: `search-done:${bgSearch.kind}:${bgSearch.query}`,
+        onAutoHide: () => setBgSearchSeen(true),
       };
     }
     if (backupDueNow) {
@@ -9308,22 +9556,23 @@ export function App() {
     return null;
   })();
 
-  // Completion notices are announcements, not fixtures: a finished
-  // search or import says its piece and leaves on its own after a
-  // few seconds (the X, or a tap, still dismisses it sooner).
-  // Notices that wait for a decision — an import left for review,
-  // a backup to send — carry no autoDismissMs and never leave
-  // on their own. The timer keys off the notice text so it is not
-  // reset by every render (topNotice is rebuilt each render).
-  const topNoticeKey = topNotice?.autoDismissMs ? topNotice.text : null;
+  // A finished announcement puts itself away after 6 seconds: the
+  // bar is a courtesy, not a fixture — it used to linger across tabs
+  // until tapped or dismissed by hand (Daniel's complaint). The
+  // timer follows the notice's identity (autoKey), so switching tabs
+  // neither restarts nor extends it; a notice replaced by another
+  // one, or covered by the add sheet, simply has no running timer.
+  // Busy notices (work still running) never auto-hide.
+  const noticeAutoHideRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!topNotice || !topNotice.autoDismissMs || !topNoticeKey) return;
-    const dismiss = topNotice.onAutoDismiss ?? topNotice.onDismiss;
-    if (!dismiss) return;
-    const id = window.setTimeout(dismiss, topNotice.autoDismissMs);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topNoticeKey]);
+    noticeAutoHideRef.current = topNotice?.onAutoHide ?? null;
+  });
+  const noticeAutoKey = topNotice?.autoKey ?? null;
+  useEffect(() => {
+    if (!noticeAutoKey) return;
+    const t = setTimeout(() => noticeAutoHideRef.current?.(), 6000);
+    return () => clearTimeout(t);
+  }, [noticeAutoKey]);
 
   // Onboarding gate + interest tabs: until the profile question is
   // answered (settings.interests empty) the app shows the welcome
@@ -9514,7 +9763,40 @@ export function App() {
           </div>
         )}
 
-        {data && !isStandalone && !installBannerOff && effTab !== "settings" && (
+        {data && apkUpdate && !apkNoticeOff && effTab !== "settings" && (
+          <div className="mb-3 flex items-start gap-2 rounded-2xl border border-[var(--gold)]/50 bg-[var(--surface)] px-3.5 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-[var(--text)]">
+                {lang === "en" ? `New version available: ${apkUpdate.version}` : `Nova versão disponível: ${apkUpdate.version}`}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+                {lang === "en"
+                  ? "A newer Lumière APK is ready — download it and install over this one; your catalog stays untouched."
+                  : "Um novo APK do Lumière está pronto — baixe e instale por cima deste; seu catálogo fica intacto."}
+              </p>
+              {apkUpdate.downloadUrl && (
+                <a
+                  href={apkUpdate.downloadUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[var(--gold)] px-4 py-2 text-[13px] font-bold text-[#171205]"
+                >
+                  <Download size={14} aria-hidden /> {lang === "en" ? "Download the APK" : "Baixar o APK"}
+                </a>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={dismissApkNotice}
+              aria-label={lang === "en" ? "Dismiss the update notice" : "Dispensar o aviso de atualização"}
+              className="shrink-0 rounded-full p-1.5 text-[var(--dim)]"
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+        )}
+
+        {data && !isApkMode() && !isStandalone && !installBannerOff && effTab !== "settings" && (
           <div className="mb-3 flex items-start gap-2 rounded-2xl border border-[var(--gold)]/50 bg-[var(--surface)] px-3.5 py-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-[var(--text)]">Lumière na sua tela de início</p>
@@ -9563,7 +9845,25 @@ export function App() {
           <CatalogView kind="series" strand={effTab} items={data.items} settings={data.settings} lang={lang} offline={offline} onOpen={openItem} />
         )}
         {data && effTab === "collections" && <CollectionsView state={data} onOpen={openItem} />}
-        {data && effTab === "settings" && <SettingsView state={data} />}
+        {data && effTab === "settings" && (
+          <SettingsView
+            state={data}
+            onResetDone={() => {
+              setTab("film");
+              setViewStack([]);
+              setRouletteOpen(false);
+              setStatsOpen(false);
+              setWrappedOpen(false);
+              setAddKind(null);
+              setSheetHidden(false);
+              setSearchRestore(null);
+              setBgSearchSeen(true);
+              setBulkJob(null);
+              setSavedJob(null);
+              setRestoreJob(null);
+            }}
+          />
+        )}
       </main>
 
       <nav aria-label="Navegação principal" className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 pb-safe backdrop-blur">

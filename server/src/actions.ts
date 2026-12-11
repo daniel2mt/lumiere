@@ -2449,7 +2449,93 @@ async function tvmazeArtwork(item: ArtItem): Promise<ArtSet> {
   return out;
 }
 
-// Deep Brazilian age-rating research, in up to three passes:
+// TMDB's own Brazilian certification — the FIRST source for the
+// Classificação Indicativa (Daniel's ruling): TMDB carries the
+// official Brazilian certification itself, in the BR line of
+// release_dates for films and of content_ratings for series/anime.
+// When that line states a rating, it IS the rating — no web research
+// runs. Only when TMDB has no BR line (or no key is synced, or TMDB
+// does not resolve the work) does the deep web research below
+// decide, and N/C stays possible only when no verified source
+// anywhere states a Brazilian rating. Answered passes (hit or
+// confirmed no-BR-line) are cached 30 days; a failed fetch is never
+// cached, so a network failure cannot stick as "no rating".
+function parseTmdbCert(raw: unknown): number | null {
+  const s = str(raw)?.trim().toUpperCase();
+  if (!s) return null;
+  if (s === "L" || s === "LIVRE") return 0;
+  const n = Number(s);
+  if (Number.isInteger(n) && [0, 6, 10, 12, 14, 16, 18].includes(n)) return n;
+  return null;
+}
+
+async function tmdbBrCertification(
+  ctx: Ctx,
+  item: { kind?: "film" | "series" | "anime"; imdbId?: string | null; title: string; originalTitle: string | null; year: number | null },
+): Promise<number | null> {
+  const { tmdb: key } = await artworkKeys(ctx);
+  if (!key) return null;
+  const ref = await tmdbResolveRef(ctx, item.kind ?? "film", item.imdbId ?? null, item.originalTitle ?? item.title, item.year);
+  if (!ref) return null;
+  const cacheKey = `tmdbbrcert:${ref.media}:${ref.id}`;
+  const cached = await kvGet(ctx, cacheKey, 30 * 24 * 60 * 60 * 1000);
+  if (cached !== null) {
+    try {
+      const parsed = JSON.parse(cached) as { rating?: number | null };
+      return typeof parsed.rating === "number" ? parsed.rating : null;
+    } catch {
+      // broken cache entry: resolve live below
+    }
+  }
+  let rating: number | null = null;
+  let answered = false;
+  try {
+    if (ref.media === "movie") {
+      const d = await fetchJson(
+        `https://api.themoviedb.org/3/movie/${ref.id}/release_dates?api_key=${encodeURIComponent(key)}`,
+        9000,
+      );
+      if (isRecord(d) && Array.isArray(d["results"])) {
+        answered = true;
+        const br = d["results"].find((r) => isRecord(r) && r["iso_3166_1"] === "BR");
+        if (isRecord(br) && Array.isArray(br["release_dates"])) {
+          const entries = br["release_dates"].filter(isRecord);
+          // The theatrical line (type 3) is the headline Brazilian
+          // certification; other release types follow in API order.
+          const ordered = [
+            ...entries.filter((e) => num(e["type"]) === 3),
+            ...entries.filter((e) => num(e["type"]) !== 3),
+          ];
+          for (const e of ordered) {
+            const r = parseTmdbCert(e["certification"]);
+            if (r !== null) {
+              rating = r;
+              break;
+            }
+          }
+        }
+      }
+    } else {
+      const d = await fetchJson(
+        `https://api.themoviedb.org/3/tv/${ref.id}/content_ratings?api_key=${encodeURIComponent(key)}`,
+        9000,
+      );
+      if (isRecord(d) && Array.isArray(d["results"])) {
+        answered = true;
+        const br = d["results"].find((r) => isRecord(r) && r["iso_3166_1"] === "BR");
+        if (isRecord(br)) rating = parseTmdbCert(br["rating"]);
+      }
+    }
+  } catch {
+    // TMDB unreachable: not cached — the deep research below decides
+  }
+  if (answered) await kvPut(ctx, cacheKey, JSON.stringify({ rating }));
+  return rating;
+}
+
+// Deep Brazilian age-rating research: TMDB's own Brazilian
+// certification line is consulted FIRST (see tmdbBrCertification
+// above); the passes below run only when TMDB states no BR rating:
 // 1) standard phrasings over the Portuguese and original titles
 //    (rating guides, AdoroCinema, Filmow, official programme pages);
 // 2) a tiebreaker pass with different methods — re-release/remaster
@@ -2514,85 +2600,20 @@ async function extractBrCandidates(
   }
 }
 
-// TMDB carries the Brazilian certification itself — release_dates
-// for films, content_ratings for series — a deterministic first
-// source for the Classificação Indicativa, before any web-search
-// guessing. "L" = Livre (0); anything else must be one of
-// 10/12/14/16/18. For films the most recent Brazilian release
-// wins (a re-release supersedes the original run — the same rule
-// the deep search already applies to conflicting sources).
-// Needs the user's synced TMDB key; without one it answers null
-// and the deep search runs as before.
-function parseBrCert(raw: unknown): number | null {
-  const s = typeof raw === "string" ? raw.trim().toUpperCase() : "";
-  if (s === "L" || s === "LIVRE") return 0;
-  if (s === "10" || s === "12" || s === "14" || s === "16" || s === "18") return Number(s);
-  return null;
-}
-
-async function tmdbBrRating(
-  ctx: Ctx,
-  item: { kind: string; imdbId: string | null; title: string; originalTitle: string | null; year: number | null },
-): Promise<number | null> {
-  const { tmdb: key } = await artworkKeys(ctx);
-  if (!key) return null;
-  const ref = await tmdbResolveRef(
-    ctx,
-    item.kind as "film" | "series" | "anime",
-    item.imdbId,
-    item.originalTitle ?? item.title,
-    item.year,
-  );
-  if (!ref) return null;
-  try {
-    if (ref.media === "movie") {
-      const d = await fetchJson(
-        `https://api.themoviedb.org/3/movie/${ref.id}/release_dates?api_key=${key}`,
-        9000,
-      );
-      if (!isRecord(d) || !Array.isArray(d["results"])) return null;
-      const br = d["results"].find(
-        (r): r is Record<string, unknown> => isRecord(r) && r["iso_3166_1"] === "BR",
-      );
-      if (!br || !Array.isArray(br["release_dates"])) return null;
-      const dated = br["release_dates"]
-        .filter((r): r is Record<string, unknown> => isRecord(r))
-        .map((r) => ({
-          date: typeof r["release_date"] === "string" ? r["release_date"] : "",
-          cert: parseBrCert(r["certification"]),
-        }))
-        .filter((r): r is { date: string; cert: number } => r.cert !== null)
-        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-      return dated[0]?.cert ?? null;
-    }
-    const d = await fetchJson(
-      `https://api.themoviedb.org/3/tv/${ref.id}/content_ratings?api_key=${key}`,
-      9000,
-    );
-    if (!isRecord(d) || !Array.isArray(d["results"])) return null;
-    const br = d["results"].find(
-      (r): r is Record<string, unknown> => isRecord(r) && r["iso_3166_1"] === "BR",
-    );
-    return br ? parseBrCert(br["rating"]) : null;
-  } catch {
-    return null;
-  }
-}
-
 async function lookupBrRatingDeep(
   ctx: Ctx,
-  item: { title: string; originalTitle: string | null; year: number | null; kind: string; imdbId: string | null },
+  item: { title: string; originalTitle: string | null; year: number | null; kind?: "film" | "series" | "anime"; imdbId?: string | null },
   skipTmdb = false,
 ): Promise<{ rating: number | null; state: BrRatingState }> {
-  // TMDB first: the Brazilian certification straight from the
-  // source (release_dates for films, content_ratings for series),
-  // no guessing — this is what fixes famous titles the web search
-  // kept missing and stamping N/C (O Senhor dos Anéis and friends).
-  // skipTmdb is only for callers that already tried TMDB for this
-  // title in the same pass.
+  // Pass 0 — TMDB first: its BR certification line is the official
+  // Brazilian rating, so a hit settles the question as "ok" and the
+  // web research below never runs. (This is what keeps famous,
+  // plainly classified works — Senhor dos Anéis and many others —
+  // from ever landing on a wrong N/C.) skipTmdb is only for callers
+  // that already tried TMDB for this title in the same pass.
   if (!skipTmdb) {
-    const tmdb = await tmdbBrRating(ctx, item);
-    if (tmdb !== null) return { rating: tmdb, state: "ok" };
+    const tmdbRating = await tmdbBrCertification(ctx, item);
+    if (tmdbRating !== null) return { rating: tmdbRating, state: "ok" };
   }
   const names = [...new Set([item.title, item.originalTitle].filter((x): x is string => !!x))];
   const queries: string[] = [];
@@ -4540,6 +4561,87 @@ async function enrichPersonWorks(
 // The app version stamped into every backup's info.txt.
 const APP_VERSION = "1.0";
 
+// ---- APK update check (GitHub releases) ----
+// The APK builds are published as GitHub releases on
+// daniel2mt/lumiere with tags "lumiere-apk-vX" (X = the APK's
+// version, e.g. lumiere-apk-v1.1) and the .apk file attached as a
+// release asset. The check compares the newest such tag against
+// the running APP_VERSION. Only releases carrying that exact tag
+// prefix count — ordinary repo tags/releases are not APK builds.
+const APK_RELEASE_TAG = /^lumiere-apk-v(\d+(?:\.\d+)*)$/;
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number(n) || 0);
+  const pb = b.split(".").map((n) => Number(n) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+type ApkUpdateInfo = {
+  ok: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  downloadUrl: string | null;
+  releaseUrl: string | null;
+};
+
+async function fetchApkUpdate(): Promise<ApkUpdateInfo> {
+  const base: ApkUpdateInfo = {
+    ok: false,
+    currentVersion: APP_VERSION,
+    latestVersion: null,
+    updateAvailable: false,
+    downloadUrl: null,
+    releaseUrl: null,
+  };
+  try {
+    const raw = await fetchJsonRetry(
+      "https://api.github.com/repos/daniel2mt/lumiere/releases?per_page=50",
+      9000,
+      2,
+    );
+    if (!Array.isArray(raw)) return base;
+    let best: { version: string; downloadUrl: string | null; releaseUrl: string | null } | null = null;
+    for (const rel of raw as Array<Record<string, unknown>>) {
+      if (rel.draft === true) continue;
+      const tag = typeof rel.tag_name === "string" ? rel.tag_name : "";
+      const m = APK_RELEASE_TAG.exec(tag);
+      if (!m || !m[1]) continue;
+      const version = m[1];
+      if (best && compareVersions(version, best.version) <= 0) continue;
+      // The download link points at the release's .apk asset when
+      // one is attached; otherwise at the release page itself.
+      let downloadUrl: string | null = null;
+      const assets = Array.isArray(rel.assets) ? (rel.assets as Array<Record<string, unknown>>) : [];
+      for (const a of assets) {
+        const name = typeof a.name === "string" ? a.name.toLowerCase() : "";
+        if (name.endsWith(".apk") && typeof a.browser_download_url === "string") {
+          downloadUrl = a.browser_download_url;
+          break;
+        }
+      }
+      const releaseUrl = typeof rel.html_url === "string" ? rel.html_url : null;
+      best = { version, downloadUrl: downloadUrl ?? releaseUrl, releaseUrl };
+    }
+    if (!best) return { ...base, ok: true };
+    return {
+      ok: true,
+      currentVersion: APP_VERSION,
+      latestVersion: best.version,
+      updateAvailable: compareVersions(best.version, APP_VERSION) > 0,
+      downloadUrl: best.downloadUrl,
+      releaseUrl: best.releaseUrl,
+    };
+  } catch {
+    return base;
+  }
+}
+
 // Builds the three files that always travel together inside the
 // "Lumiere Backup" folder: the TXT list, the complete JSON, and
 // info.txt (backup date, app version, film count). Shared by the
@@ -6003,7 +6105,7 @@ export const Actions = {
   }),
 
   fetchBrRating: defineAction({
-    description: "Researches the real Brazilian age rating (Classificação Indicativa) for a title: multi-query deep search, a tiebreaker pass when sources conflict or stay silent (most recent Brazilian edition wins), and a confidence state — ok, doubt, unreleased (certain N/C) or notfound.",
+    description: "Researches the real Brazilian age rating (Classificação Indicativa) for a title: TMDB's official Brazilian certification line first (release_dates for films, content_ratings for series), then a multi-query deep search with a tiebreaker pass when sources conflict or stay silent (most recent Brazilian edition wins), and a confidence state — ok, doubt, unreleased (certain N/C) or notfound. N/C remains only when no verified source states a Brazilian rating.",
     request: z.object({ itemId: z.number().int().positive() }),
     response: z.object({ rating: z.number().nullable(), state: z.string() }),
     async handler(ctx, args) {
@@ -6022,7 +6124,7 @@ export const Actions = {
   }),
 
   fillMissingBrRatings: defineAction({
-    description: "Deep-searches the real Brazilian age rating for every catalog title that still has none, storing the rating and its confidence state so N/C only remains where it is earned. Runs a cheap deterministic TMDB pass first (which also re-checks titles wrongly stamped as never released in Brazil), then the deep web search for the rest.",
+    description: "Resolves the real Brazilian age rating for every catalog title that still has none, in two passes: first a cheap deterministic pass over TMDB's official Brazilian certification line for up to 30 titles (which also re-checks titles wrongly stamped as never released in Brazil or not found), then the deep web search for up to 15 of the rest (skipping titles confirmed as never released in Brazil, and not repeating the TMDB check already done in the first pass), storing the rating and its confidence state so N/C only remains where it is earned.",
     request: z.object({}),
     response: z.object({ filled: z.number(), tried: z.number() }),
     async handler(ctx) {
@@ -6037,7 +6139,7 @@ export const Actions = {
       let filled = 0;
       for (const item of missing.slice(0, 30)) {
         tmdbTried.add(item.id);
-        const t = await tmdbBrRating(ctx, item);
+        const t = await tmdbBrCertification(ctx, item);
         if (t !== null) {
           filled++;
           tmdbFixed.add(item.id);
@@ -8498,6 +8600,22 @@ export const Actions = {
       };
 
       return { week, month, year, allTime, genresMost, genresLeast, directorsMostLiked, directorsLeastLiked, topRated, profile, wrapped };
+    },
+  }),
+
+  checkApkUpdate: defineAction({
+    description: "Checks the daniel2mt/lumiere GitHub releases (tags lumiere-apk-vX) for a newer APK than the running version (1.0): returns the newest APK version found, whether it is newer, and the direct .apk download URL from that release (falling back to the release page). Used by Ajustes → Atualizações (the manual 'Buscar atualização' button) and by the silent once-a-day automatic check when the app opens. Never throws: a failed lookup comes back as ok:false so the automatic check can stay silent.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.boolean(),
+      currentVersion: z.string(),
+      latestVersion: z.string().nullable(),
+      updateAvailable: z.boolean(),
+      downloadUrl: z.string().nullable(),
+      releaseUrl: z.string().nullable(),
+    }),
+    async handler(): Promise<ApkUpdateInfo> {
+      return fetchApkUpdate();
     },
   }),
 
