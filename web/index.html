@@ -5,19 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="color-scheme" content="light dark" />
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-         lives outside the space's routes and fails auth. -->
+         lives outside the space's routes and fails auth. The app itself
+         installs its real icon (lumiere-icon-*.jpg) once it boots. -->
     <link rel="icon" href="data:," />
     <title>Lumière</title>
-    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v18.css" />
+    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v20.css" />
   </head>
   <body>
     <div data-generated-space-root=""></div>
-    <!-- Lumière Web: o app é o código original da Lumière 1.0, sem
-         nenhuma alteração. O único acréscimo é a camada local abaixo,
-         carregada antes dele: ela responde no navegador às mesmas
-         chamadas que antes iam para o servidor (catálogo, coleções,
-         ajustes e buscas), para o app funcionar como página web. -->
-    <script src="./assets/lumiere-local-v18.js"></script>
-    <script src="./assets/lumiere-app-v18.js"></script>
+    <!-- Lumière Web v20: porte da build #54 do APK, SEM servidor.
+         O app (lumiere-app-v20.js) é o bundle da #54 byte a byte, sem
+         nenhuma alteração. Quem responde no navegador às chamadas que
+         antes iam para o servidor é a camada local
+         (lumiere-local-v20.js: catálogo em localStorage, buscas diretas
+         às fontes públicas, sons embutidos), gerada por
+         scripts/build-web-layer.js a partir das fontes do APK.
+         Depois dela entra lumiere-local-web-v20.js, só-da-Web:
+         classificação BR pelo Wikidata (P3216) como terceiro canal
+         depois de TMDB/JustWatch, a notinha do TMDB e o diagnóstico
+         com repetição. A bandeira __LUMIERE_WEB__ precisa estar posta
+         ANTES das camadas — é a guarda que separa Web de APK.
+         Buracos honestos da Web (sem servidor, sem fingir): sem
+         identificação por foto/vídeo (câmera escondida), sem leitura
+         de PDF/CBR/CBZ (TXT funciona), sem backup automático em
+         pasta/Drive (backup é baixar/importar arquivo) e sem o canal
+         JustWatch fora da origem https://localhost (CORS). -->
+    <script>window.__LUMIERE_WEB__ = true;</script>
+    <script src="./assets/lumiere-local-v20.js"></script>
+    <script src="./assets/lumiere-local-web-v20.js"></script>
+    <script src="./assets/lumiere-app-v20.js"></script>
   </body>
 </html>
