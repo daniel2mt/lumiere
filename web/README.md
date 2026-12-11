@@ -1,11 +1,11 @@
-# Lumière Web — v20 (navegador, sem servidor)
+# Lumière Web — v21 (navegador, sem servidor)
 
 Versão de navegador do catálogo pessoal Lumière, para iPhone e qualquer
 navegador, sem instalar nada: é só abrir o `index.html` (ou servir esta
-pasta) e usar. A v20 é o **porte completo da build #54 do APK** para a
-Web, sempre **serverless**: nenhum servidor, nenhum banco, nenhum
-proxy — só arquivos estáticos e chamadas diretas do navegador às
-fontes públicas.
+pasta) e usar. A v21 é o **porte completo da build #54 do APK + o
+banco de dados** (dev59/dev60, já oficial no APK 1.0) para a Web,
+sempre **serverless**: nenhum servidor, nenhum proxy — só arquivos
+estáticos e chamadas diretas do navegador às fontes públicas.
 
 > **Lumière** é "luz" em francês — e o sobrenome dos irmãos Lumière,
 > inventores do cinema.
@@ -14,28 +14,43 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
 
 ## Como ela é montada
 
-- `assets/lumiere-app-v20.js` / `lumiere-app-v20.css` — o bundle da
+- `assets/lumiere-app-v21.js` / `lumiere-app-v21.css` — o bundle da
   build #54, **byte a byte**, sem nenhuma alteração.
-- `assets/lumiere-local-v20.js` — a camada local: responde no
+- `assets/lumiere-local-v21.js` — a camada local: responde no
   navegador às mesmas chamadas que antes iam para o servidor
-  (catálogo, coleções, ajustes, buscas). Gerada por
+  (catálogo, coleções, ajustes, buscas, banco de dados). Gerada por
   `scripts/build-web-layer.js` a partir das fontes do APK
-  (`apk/scripts/lumiere-local-v19.js` + `apk-layer-extra.js` da #54),
-  com os cortes só-APK documentados no gerador. Os 6 sons V6 vão
-  **embutidos em data URI** dentro dela.
-- `assets/lumiere-local-web-v20.js` — só-da-Web: classificação BR pelo
-  Wikidata como terceiro canal, notinha do TMDB e diagnóstico com
-  repetição. Só roda com `window.__LUMIERE_WEB__ = true` (posto pelo
-  `index.html` antes das camadas) e nunca no APK.
+  (`apk/scripts/lumiere-local-v19.js` + `apk-layer-extra.js`, #54 +
+  banco), com os cortes só-APK documentados no gerador. Os 6 sons V6
+  vão **embutidos em data URI** dentro dela.
+- `assets/db/lumiere-db-v1-*.json` — os pacotes do banco de dados
+  (104.070 títulos + 20.077 biografias), **os mesmos bytes do APK**
+  (hashes em `lumiere-db-v1-manifest.json`). São arquivos estáticos
+  deste site, baixados só depois da ativação; as bios (cerca de
+  10 MB) viajam em 3 partes (`...bios.json.part1..3`, fatias exatas)
+  remontadas no navegador, porque o push tem limite de tamanho.
+- `assets/lumiere-local-web-v21.js` — só-da-Web: classificação BR pelo
+  Wikidata como terceiro canal, notinha do TMDB, diagnóstico com
+  repetição e a remoção da seção "Atualizações". Só roda com
+  `window.__LUMIERE_WEB__ = true` (posto pelo `index.html` antes das
+  camadas) e nunca no APK.
 
 Quem já usava a Web **não perde nada**: o catálogo continua na mesma
 chave de sempre (`lumiere-web-db-v1` no localStorage).
 
-## O que tem nesta versão (tudo da #54 que roda no navegador)
+## O que tem nesta versão (tudo da #54 + banco que roda no navegador)
 
 - Abas Filmes, Séries, Animes e categorias opcionais (novelas e
   doramas, curtas, animação, documentários, reality, stand-up,
   infantil), onboarding, temas e modos claro/escuro/sistema.
+- **Banco de dados opcional** (o mesmo do APK): balão no início e
+  cartão em Ajustes → Banco de dados (★ cerca de 20 MB baixados para
+  este navegador; sem ativar, nenhum pacote é buscado e a busca
+  inteligente continua exatamente como antes, encontrando também o
+  que não está no banco). Ativado, a busca ganha a fase rápida
+  catálogo+banco e as bios offline; offline com a página aberta, a
+  busca normal roda sobre o banco em todas as abas, com o cadastro
+  manual para o que não estiver nele.
 - Busca em português por similaridade e busca estática/quiet da #54
   (adicionar sem sair da lista, título/capa abrem a prévia), tipo da
   obra reconhecido, importação em massa com não detectados e dúvidas
@@ -55,9 +70,10 @@ chave de sempre (`lumiere-web-db-v1` no localStorage).
   estatísticas por abas, notificações com posição/duração/clique
   configuráveis, sons V6 + intro + musiquinha ao resetar, cartão de
   Sons/Feedback tátil/Duração em Ajustes, microfone do navegador
-  (busca por voz e ditado), "Atualizações" nativa (consulta as
-  releases do GitHub direto do navegador) e tutorial de "Adicionar à
-  tela inicial" (Android/iOS).
+  (busca por voz e ditado) e tutorial de "Adicionar à tela inicial"
+  (Android/iOS). A seção "Atualizações" / botão "Buscar atualização"
+  **não existe na Web** — só no app/APK; quem quer o APK usa o botão
+  de instalar.
 - O app abre vazio, na tela de boas-vindas, sem nenhum filme de
   exemplo. "Redefinir o app" em Ajustes apaga tudo deste navegador e
   volta para Filmes.
@@ -81,6 +97,11 @@ chave de sempre (`lumiere-web-db-v1` no localStorage).
   tem reconhecimento de voz.
 - **Sem sincronização** entre aparelhos: os dados vivem só neste
   navegador (localStorage).
+- **Sem abertura offline da página fechada**: sem service worker
+  (ideia para depois), a página precisa de internet para abrir; com
+  ela aberta, a busca offline sobre o banco funciona (pacotes na
+  memória/cache do navegador). O banco baixado pode ser limpo pelo
+  navegador junto com o cache — ativar de novo baixa outra vez.
 
 ## Chaves pessoais (de cada usuário)
 
@@ -115,19 +136,23 @@ node web/scripts/build-web-layer.js
 web/
   index.html                      # entrada: __LUMIERE_WEB__ + camadas + app
   assets/
-    lumiere-app-v20.js            # app da build #54 (byte a byte)
-    lumiere-app-v20.css           # estilos da build #54
-    lumiere-local-v20.js          # camada local (gerada; sons embutidos)
-    lumiere-local-web-v20.js      # só-da-Web: P3216 + notinha + diag/retry
+    lumiere-app-v21.js            # app da build #54 (byte a byte)
+    lumiere-app-v21.css           # estilos da build #54
+    lumiere-local-v21.js          # camada local (gerada; sons embutidos)
+    lumiere-local-web-v21.js      # só-da-Web: P3216 + notinha + diag/retry
+                                  #   + sem "Atualizações"
+    db/lumiere-db-v1-*.json       # pacotes do banco (mesmos bytes do APK)
+    db/lumiere-db-v1-bios.json.part1..3  # bios em 3 partes (remontadas)
     lumiere-icon-cut-*.png        # ícone do app (tela de boas-vindas)
     lumiere-icon-*.jpg            # ícone / favicon
   scripts/
-    build-web-layer.js            # gera lumiere-local-v20.js das fontes do APK
+    build-web-layer.js            # gera lumiere-local-v21.js das fontes do APK
   README.md                       # este arquivo
   .gitignore
 ```
 
-Os arquivos da v18 (`lumiere-app-v18.*`, `lumiere-local-v18.js`,
-`index-nh4wyfw5.js`, `index-xj5yvjpt.css`, `local-backend.js`) não são
-mais carregados pelo `index.html` — nomes novos a cada versão, para o
-cache do navegador nunca servir a camada velha.
+Os arquivos das versões anteriores (v20, v18, `index-nh4wyfw5.js`,
+`index-xj5yvjpt.css`, `local-backend.js`) não são mais carregados pelo
+`index.html` — nomes novos a cada versão, para o cache do navegador
+nunca servir a camada velha. Os pacotes do banco mantêm o nome
+`lumiere-db-v1-*` (versão do banco, a mesma do APK).

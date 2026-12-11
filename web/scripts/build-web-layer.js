@@ -1,12 +1,37 @@
-// Gera web/assets/lumiere-local-v20.js — a camada local da Lumière Web
-// v20 (porte da build #54 do APK, 2026-12-11), SEM servidor.
+// Gera web/assets/lumiere-local-v21.js — a camada local da Lumière Web
+// v21 (porte da build #54 do APK + banco de dados dev59/dev60 já
+// oficial no APK 1.0, 2026-12-11), SEM servidor.
 //
 // Fontes (as mesmas da build #54, nunca uma cópia adaptada):
 //   apk/scripts/lumiere-local-v19.js  — transporte local + ações
+//                                       (com o banco de dados local)
 //   apk/scripts/apk-layer-extra.js    — acréscimos da build #54
+//                                       (+ balão/cartão do banco e
+//                                       busca offline sobre o banco)
 //   apk/assets/sounds/*.mp3           — sons V6, embutidos em data URI
 //                                       (binário não viaja no push;
 //                                       embutido, o som vai no JS)
+//
+// Banco de dados na Web (v21): os pacotes são arquivos estáticos do
+// próprio site (web/assets/db/lumiere-db-v1-*.json, os mesmos bytes
+// do APK — hashes no manifesto ao lado deles), buscados pelo
+// navegador só depois da ativação (balão do início / cartão em
+// Ajustes, os mesmos do APK). Sem ativar, nenhum pacote é buscado.
+// As bios (9.998.548 bytes) viajam em 3 partes de texto
+// (lumiere-db-v1-bios.json.part1..3, fatias exatas do arquivo, como
+// no repositório do APK) porque o push tem limite real de ~5 MB por
+// lote; aqui quem remonta é o navegador, concatenando as 3 partes e
+// parseando o JSON inteiro — byte a byte o mesmo pacote. Os textos
+// do cartão/balão dizem a verdade da Web: cerca de 20 MB baixados
+// para este navegador (no APK o banco já vai dentro do app).
+// Buraco honesto: sem service worker (ideia futura do Daniel), a
+// página fechada não abre offline; com a página aberta, a busca
+// offline sobre o banco funciona como no APK (pacotes em memória /
+// cache HTTP do navegador). A seção "Atualizações" / botão "Buscar
+// atualização" NÃO existe na Web (pedido do Daniel, 2026-12-11): ela
+// é escondida e a ação neutralizada em lumiere-local-web-v21.js —
+// quem quer o APK usa o botão de instalar/baixar; no APK a seção
+// continua igual.
 //
 // O que a Web mantém do extra #54 (tudo que é portátil): agendador
 // coalescido, som/estado do microfone, transições do onboarding,
@@ -49,7 +74,7 @@
 // https://localhost (a do APK). Fora dela, jwFindTitle devolve null
 // SEM fetch — sem CORS morto nem spam no console. Na Web, a
 // classificação BR vem do TMDB (com a chave do usuário) e, como
-// terceiro canal, do Wikidata P3216 em lumiere-local-web-v20.js.
+// terceiro canal, do Wikidata P3216 em lumiere-local-web-v21.js.
 //
 // Cada corte usa marcadores com must(): se a fonte mudar e um
 // marcador sumir, o build PARA em vez de gerar uma camada quebrada.
@@ -76,7 +101,7 @@ if (!apkDir) {
     + "apk/scripts/lumiere-local-v19.js + apk-layer-extra.js ao lado de "
     + "web/ (ou LUMIERE_APK_DIR apontando para a pasta apk/).");
 }
-const outPath = path.join(webDir, "assets", "lumiere-local-v20.js");
+const outPath = path.join(webDir, "assets", "lumiere-local-v21.js");
 
 function must(cond, msg) { if (!cond) throw new Error("build-web-layer: " + msg); }
 function cut(src, startMarker, endMarker, label) {
@@ -98,13 +123,13 @@ function replaceAllMust(src, from, to, label) {
 /* ================= v19: transporte + ações ================= */
 let src = fs.readFileSync(path.join(apkDir, "scripts", "lumiere-local-v19.js"), "utf8");
 
-// 1) Cabeçalho v20.
+// 1) Cabeçalho v21.
 const headEnd = src.indexOf("*/");
 must(src.startsWith("/*") && headEnd > 0, "cabeçalho da v19 não encontrado");
 src = "/* =====================================================================\n"
-  + "   Lumière Web v20 — camada local (substitui SOMENTE o transporte/servidor)\n"
+  + "   Lumière Web v21 — camada local (substitui SOMENTE o transporte/servidor)\n"
   + "\n"
-  + "   O app é o bundle da build #54 (lumiere-app-v20.js), byte a byte,\n"
+  + "   O app é o bundle da build #54 (lumiere-app-v21.js), byte a byte,\n"
   + "   sem nenhuma alteração: ele conversa com o servidor chamando ações\n"
   + "   por POST em \"./actions\" com {action, args} e lendo {data}/{error}.\n"
   + "   Aqui esse contrato é atendido dentro do navegador, SEM servidor:\n"
@@ -112,9 +137,12 @@ src = "/* =====================================================================\
   + "   \"lumiere-web-db-v1\", a mesma de sempre — nada se perde na troca\n"
   + "   de versão) e buscas direto às fontes públicas com CORS aberto.\n"
   + "   Gerado por web/scripts/build-web-layer.js a partir de\n"
-  + "   apk/scripts/lumiere-local-v19.js + apk-layer-extra.js (#54), com\n"
-  + "   os cortes só-APK documentados no gerador. O terceiro canal da\n"
-  + "   classificação BR (Wikidata) vive em lumiere-local-web-v20.js.\n"
+  + "   apk/scripts/lumiere-local-v19.js + apk-layer-extra.js (#54 +\n"
+  + "   banco dev59/dev60), com os cortes só-APK documentados no\n"
+  + "   gerador. Os pacotes do banco são arquivos estáticos em\n"
+  + "   assets/db/ (bios em 3 partes remontadas aqui). O terceiro\n"
+  + "   canal da classificação BR (Wikidata) e a remoção da seção\n"
+  + "   Atualizações vivem em lumiere-local-web-v21.js.\n"
   + "   ===================================================================== */"
   + src.slice(headEnd + 2);
 
@@ -130,7 +158,7 @@ src = replaceMust(src,
   + "       morreria no CORS e sujaria o console a cada título — então\n"
   + "       fora dessa origem nem tenta: devolve null sem rede. Na Web a\n"
   + "       classificação vem do TMDB e do terceiro canal (Wikidata, em\n"
-  + "       lumiere-local-web-v20.js); \"onde assistir\" sem chave fica\n"
+  + "       lumiere-local-web-v21.js); \"onde assistir\" sem chave fica\n"
   + "       sem o canal JustWatch (buraco honesto, nada inventado). */\n"
   + "    try {\n"
   + "      if (!window.location || window.location.origin !== \"https://localhost\") return Promise.resolve(null);\n"
@@ -166,14 +194,37 @@ src = cut(src,
   "  /* Barrinha \"Busca pronta\" some sozinha",
   "seção Atualizações injetada da v19");
 
-// 6b) Comentários herdados que diziam "só no APK" onde a Web v20
+// 6a) Bios em 3 partes (v21): o pacote de bios tem 9.998.548 bytes
+//     e o push real aguenta ~5 MB por lote, então ele viaja como
+//     lumiere-db-v1-bios.json.part1..3 (fatias exatas, como no
+//     repositório do APK, onde o CI remonta). Na Web, sem servidor
+//     nem CI, quem remonta é o navegador: busca as 3 partes como
+//     texto, concatena na ordem e parseia — o mesmo JSON, byte a
+//     byte. Os outros pacotes vão inteiros, como no APK.
+src = replaceMust(src,
+  "    st.promise = realFetch(LX_DB_FILES[kind])\n"
+  + "      .then(function (r) { if (!r.ok) throw new Error(\"http \" + r.status); return r.json(); })",
+  "    /* Web v21: bios em 3 partes de texto (limite do push),\n"
+  + "       remontadas aqui byte a byte; os demais pacotes, inteiros. */\n"
+  + "    var lxDbFetchRows = (kind === \"bios\")\n"
+  + "      ? Promise.all([1, 2, 3].map(function (n) {\n"
+  + "          return realFetch(LX_DB_FILES.bios + \".part\" + n).then(function (r) {\n"
+  + "            if (!r.ok) throw new Error(\"http \" + r.status); return r.text();\n"
+  + "          });\n"
+  + "        })).then(function (parts) { return JSON.parse(parts.join(\"\")); })\n"
+  + "      : realFetch(LX_DB_FILES[kind])\n"
+  + "          .then(function (r) { if (!r.ok) throw new Error(\"http \" + r.status); return r.json(); });\n"
+  + "    st.promise = lxDbFetchRows",
+  "bios em partes no lxDbLoad");
+
+// 6b) Comentários herdados que diziam "só no APK" onde a Web v21
 //     agora também roda o mesmo caminho.
 src = replaceMust(src,
   "  /* Classificação brasileira multi-fonte (só no APK — a original tem a\n"
   + "     pesquisa profunda do servidor, e a Web só tem o TMDB):",
   "  /* Classificação brasileira multi-fonte (na Web: TMDB como canal\n"
   + "     principal, JustWatch só em https://localhost, e o terceiro\n"
-  + "     canal Wikidata em lumiere-local-web-v20.js):",
+  + "     canal Wikidata em lumiere-local-web-v21.js):",
   "comentário da classificação multi-fonte");
 src = replaceMust(src,
   "      /* APK: a chave acabou de chegar, então a classificação brasileira",
@@ -193,9 +244,10 @@ let extra = fs.readFileSync(path.join(apkDir, "scripts", "apk-layer-extra.js"), 
 const extraHeadEnd = extra.indexOf("*/");
 must(extra.startsWith("  /*") && extraHeadEnd > 0, "cabeçalho do extra não encontrado");
 extra = "  /* =====================================================================\n"
-  + "     Web v20 — acréscimos portados da build #54 (parte portátil)\n"
+  + "     Web v21 — acréscimos portados da build #54 + banco (parte portátil)\n"
   + "     ---------------------------------------------------------------------\n"
-  + "     Fonte: apk/scripts/apk-layer-extra.js (#54), com os cortes\n"
+  + "     Fonte: apk/scripts/apk-layer-extra.js (#54 + banco\n"
+  + "     dev59/dev60), com os cortes\n"
   + "     só-APK do gerador (web/scripts/build-web-layer.js): sem plugin\n"
   + "     de microfone, sem Gemini/foto/arquivo no aparelho, sem backup\n"
   + "     em pasta nativa, sem Drive OAuth (e sem nenhum client ID),\n"
@@ -439,6 +491,41 @@ extra = replaceMust(extra,
   "setInterval(function () { try { lxWebScanSettings(); } catch (e) { /* os Ajustes seguem sem os cartões */ } }, 700);",
   "scanner dos Ajustes sem Drive/backup");
 
+// 13b) Textos do banco de dados: a verdade da Web. No APK o banco
+//      já vai dentro do app ("guardado no aparelho", estrela de
+//      ~38 MB do dataset de origem); na Web os pacotes são baixados
+//      do próprio site depois da ativação (cerca de 20 MB no total:
+//      títulos ~10,3 MB no pré-carregamento, bios ~10 MB só ao
+//      abrir uma bio) e ficam na memória/cache deste navegador.
+extra = replaceMust(extra,
+  '        dbStar: "★ Cerca de 38 MB",',
+  '        dbStar: "★ Cerca de 20 MB",',
+  "estrela do banco (pt)");
+extra = replaceMust(extra,
+  '        dbText: "Um banco guardado no aparelho, com títulos e biografias, para a busca responder bem mais rápido. Sem ele, o app fica mais leve e a busca continua funcionando do mesmo jeito, só um pouco mais devagar. Você pode mudar quando quiser.",',
+  '        dbText: "Um banco com títulos e biografias, baixado para este navegador, para a busca responder bem mais rápido. Sem ele, a página fica mais leve e a busca continua funcionando do mesmo jeito, só um pouco mais devagar. Você pode mudar quando quiser.",',
+  "texto do banco (pt)");
+extra = replaceMust(extra,
+  '        dbNote: "Agora a Lumière pode guardar um banco de dados no aparelho (★ cerca de 38 MB, títulos e biografias juntos) para a busca responder bem mais rápido.',
+  '        dbNote: "Agora a Lumière pode baixar um banco de dados para este navegador (★ cerca de 20 MB, títulos e biografias juntos) para a busca responder bem mais rápido.',
+  "nota do banco (pt)");
+extra = replaceMust(extra,
+  '        dbStar: "★ About 38 MB",',
+  '        dbStar: "★ About 20 MB",',
+  "estrela do banco (en)");
+extra = replaceMust(extra,
+  '        dbText: "A database kept on the device, with titles and biographies, so search answers much faster. Without it, the app stays lighter and search keeps working the same way, just a little slower. You can change this whenever you like.",',
+  '        dbText: "A database with titles and biographies, downloaded to this browser, so search answers much faster. Without it, the page stays lighter and search keeps working the same way, just a little slower. You can change this whenever you like.",',
+  "texto do banco (en)");
+extra = replaceMust(extra,
+  '        dbNote: "Lumière can now keep a database on the device (★ about 38 MB, titles and biographies together) so search answers much faster.',
+  '        dbNote: "Lumière can now download a database to this browser (★ about 20 MB, titles and biographies together) so search answers much faster.',
+  "nota do banco (en)");
+extra = replaceMust(extra,
+  "a busca usa o banco de dados guardado neste aparelho, e o cadastro manual continua aqui para o que não estiver nele.",
+  "a busca usa o banco de dados guardado neste navegador, e o cadastro manual continua aqui para o que não estiver nele.",
+  "aviso offline do banco (Web)");
+
 // 14) Comentários que ainda diziam APK onde a Web é o assunto.
 extra = replaceAllMust(extra,
   "Sem chave do TMDB sincronizada no APK, a",
@@ -468,7 +555,8 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
 /* ================= checagens finais ================= */
 ["P3216", "apps.googleusercontent.com", "Capacitor", "lumiere-apk-db",
   "lumiere-apk-v1", "lxApk", "LX_APK", "geminiApiKey", "lxGemini",
-  "LX_DRIVE", "lxDrive", "lxOffline", "lx-offline", "lx-ext",
+  "LX_DRIVE", "lxDrive", "lxOfflineFolder", "lxOfflineBackup",
+  "lx-offline-done", "lx-offline-last", "lx-offline-folder", "lx-ext",
   "lu-updates", "luFetchLatest", "luAutoCheck", "LxSpeechRecognition",
   "lxSpeechPlugin", "__lxInstallBackButton", "backButton", "exitApp",
   "lxHapticsPlugin", "offlineBackupFolder"].forEach(function (bad) {
@@ -481,6 +569,9 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
   "__lxResetNav", "__lxSounds", "LX_SOUND_DATA", "lxPlaySound",
   "lxHaptic", "navigator.vibrate", "lxSoundsCard", "lxToastDurationCard",
   "lxHandleSystemBack", "VoiceSession", "getDriveStatus",
+  "lxDbCard", "lxDbBalloonScan", "lxDbOfflineSearch", "lxOfflineNow",
+  "databaseEnabled", "assets/db/lumiere-db-v1-film.json",
+  "lumiere-db-v1-bios.json", ".part", "★ Cerca de 20 MB",
   "extractTitlesFromFile", "identifyFromPhoto",
   'button[aria-label^="Identificar pela câmera"]',
   "getExternalSuggestions", "__lxColl", "lxCollAccept",
