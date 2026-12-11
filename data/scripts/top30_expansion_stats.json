@@ -1,0 +1,174 @@
+{
+  "novela:Brasil": {
+    "novos": 0,
+    "já_tinham": 80
+  },
+  "novela:Turquia": {
+    "novos": 3,
+    "já_tinham": 12
+  },
+  "novela:México": {
+    "novos": 0,
+    "já_tinham": 80
+  },
+  "novela:Colômbia": {
+    "novos": 39,
+    "já_tinham": 41
+  },
+  "novela:Argentina": {
+    "novos": 35,
+    "já_tinham": 45
+  },
+  "novela:Espanha": {
+    "novos": 43,
+    "já_tinham": 11
+  },
+  "novela:Portugal": {
+    "novos": 54,
+    "já_tinham": 13
+  },
+  "drama:Coreia do Sul": {
+    "novos": 12,
+    "já_tinham": 68
+  },
+  "drama:Japão": {
+    "novos": 69,
+    "já_tinham": 11
+  },
+  "drama:Tailândia": {
+    "novos": 41,
+    "já_tinham": 39
+  },
+  "drama:China": {
+    "novos": 29,
+    "já_tinham": 51
+  },
+  "drama:Taiwan": {
+    "novos": 43,
+    "já_tinham": 37
+  },
+  "série:Estados Unidos": {
+    "novos": 4,
+    "já_tinham": 76
+  },
+  "série:Brasil": {
+    "novos": 48,
+    "já_tinham": 32
+  },
+  "série:Japão": {
+    "novos": 0,
+    "já_tinham": 80
+  },
+  "série:França": {
+    "novos": 30,
+    "já_tinham": 50
+  },
+  "série:Coreia do Sul": {
+    "novos": 0,
+    "já_tinham": 80
+  },
+  "série:Índia": {
+    "novos": 53,
+    "já_tinham": 27
+  },
+  "série:Reino Unido": {
+    "novos": 5,
+    "já_tinham": 75
+  },
+  "série:China": {
+    "novos": 0,
+    "já_tinham": 80
+  },
+  "série:Alemanha": {
+    "novos": 19,
+    "já_tinham": 61
+  },
+  "série:Itália": {
+    "novos": 30,
+    "já_tinham": 50
+  },
+  "série:Argentina": {
+    "novos": 57,
+    "já_tinham": 23
+  },
+  "série:Espanha": {
+    "novos": 20,
+    "já_tinham": 60
+  },
+  "série:México": {
+    "novos": 52,
+    "já_tinham": 28
+  },
+  "série:Canadá": {
+    "novos": 8,
+    "já_tinham": 72
+  },
+  "série:Austrália": {
+    "novos": 18,
+    "já_tinham": 62
+  },
+  "série:Rússia": {
+    "novos": 33,
+    "já_tinham": 47
+  },
+  "série:Turquia": {
+    "novos": 15,
+    "já_tinham": 65
+  },
+  "série:Irã": {
+    "novos": 76,
+    "já_tinham": 4
+  },
+  "série:Tailândia": {
+    "novos": 3,
+    "já_tinham": 77
+  },
+  "série:Nigéria": {
+    "novos": 66,
+    "já_tinham": 1
+  },
+  "série:Egito": {
+    "novos": 62,
+    "já_tinham": 2
+  },
+  "série:Suécia": {
+    "novos": 34,
+    "já_tinham": 46
+  },
+  "série:Dinamarca": {
+    "novos": 34,
+    "já_tinham": 46
+  },
+  "série:Holanda": {
+    "novos": 47,
+    "já_tinham": 33
+  },
+  "série:Bélgica": {
+    "novos": 30,
+    "já_tinham": 50
+  },
+  "série:Suíça": {
+    "novos": 58,
+    "já_tinham": 22
+  },
+  "série:Polônia": {
+    "novos": 44,
+    "já_tinham": 36
+  },
+  "série:República Tcheca": {
+    "novos": 52,
+    "já_tinham": 28
+  },
+  "série:Hungria": {
+    "novos": 45,
+    "já_tinham": 35
+  },
+  "série:Grécia": {
+    "novos": 72,
+    "já_tinham": 8
+  },
+  "anime:top1000": {
+    "novos": 0,
+    "já_tinham": 1014
+  }
+}

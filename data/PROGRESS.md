@@ -189,9 +189,16 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
 
 ## Estado atual (pós-rechecagem, 2026-12-09)
 
-- **Total: 101.884 títulos únicos** — lotes 1–107, 2026-12-09.
-  (Era 103.317; −1.779 duplicatas série×anime removidas na rechecagem,
-  +346 novelas do lote 107.)
+- **Total: 104.070 títulos únicos** — lotes 1–108, 2026-12-09.
+  (Era 101.884 pós-rechecagem; +2.186 do lote 108, expansão top-30,
+  ver seção "Lote 108 — expansão top-30" abaixo.)
+  - Filmes: 48.904 (48.133 + 771 do lote 108)
+  - Séries: 47.912 (46.897 + 1.015 do lote 108)
+  - Anime: 6.508 (sem mudança — os 1.000 mais populares do Kitsu já estavam)
+  - Novelas: 552 (346 + 206 do lote 108)
+  - Dramas (doramas, tipo novo): 194 (todos do lote 108)
+  - Verificação do lote 108: 104.070 linhas, 104.070 `id`s únicos,
+    0 duplicatas, 0 sem original.
   - Filmes: 48.133 (Wikidata), com `pt_br` 3.283 (só rótulos pt/pt-br
     reais — 11.824 falsos removidos na rechecagem) e `popularity`
     (sitelinks) em todos.
@@ -231,6 +238,83 @@ posso aumentar a meu critério, registrando o novo limite e o motivo aqui.
   nos lotes mais fundos (lotes 50–60 com ~40–50% pt), porque as pessoas
   menos conhecidas raramente têm artigo na Wikipédia pt — é estrutural,
   confirmado na rechecagem.
+
+## Lote 108 — expansão top-30 (2026-12-09, pedido do Daniel)
+
+**Critério dos 30 países:** os cinemas mais populares/relevantes do mundo,
+por tamanho do mercado, volume de produção e relevância cultural:
+Estados Unidos, Brasil, Japão, França, Coreia do Sul, Índia, Reino Unido,
+China, Alemanha, Itália, Argentina, Espanha, México, Canadá, Austrália,
+Rússia, Turquia, Irã, Tailândia, Nigéria, Egito, Suécia, Dinamarca,
+Holanda, Bélgica, Suíça, Polônia, República Tcheca, Hungria, Grécia.
+
+**Critério de popularidade por país:** filmes/séries do país de origem
+(P495 no Wikidata), ordenados por nº de sitelinks DESC (mesma medida
+`popularity` já usada no banco). Para os 10 países da pesquisa de top 10
+(EUA, Brasil, Japão, França, Coreia do Sul, Índia, Reino Unido, China,
+Alemanha, Itália), os 10 campeões de bilheteria/ingressos no mercado
+local entram primeiro na lista (fontes: The Numbers, FilmeB/CinePOP,
+Wikipedia — listas de maior bilheteria, KOBIS). Não são listas de
+críticos. Script: `data/scripts/fetch_top30_expansion.py`;
+estatísticas por país em `data/scripts/top30_expansion_stats.json`.
+
+**Arquivos (só local, nada no GitHub nem no app ainda):**
+`data/titles/0108-films-top30.jsonl` (771 novos),
+`0108-series-top30.jsonl` (1.015), `0108-novelas-origens.jsonl` (206),
+`0108-dramas-origens.jsonl` (194), `0108-anime-top1000.jsonl` (0 —
+vazio, os 1.000 animes mais populares do Kitsu já estavam todos no banco).
+**Total do lote 108: +2.186 títulos novos.**
+
+- **Filmes — 80 por país, 771 novos.** Já estavam na lista: EUA 71/80,
+  Brasil 45, Japão 64, França 69, Coreia 40, Índia 56, Reino Unido 72,
+  China 37, Alemanha 76, Itália 73, Argentina 48, Espanha 64, México 55,
+  Canadá 59, Austrália 63, Rússia 44, Turquia 48, Irã 54, Tailândia 43,
+  Nigéria 3, Egito 30, Suécia 58, Dinamarca 60, Holanda 59, Bélgica 50,
+  Suíça 66, Polônia 59, Tcheca 53, Hungria 58, Grécia 52. Maiores
+  lacunas antes: Nigéria (77 novos), Egito (50), China (43), Coreia (40).
+- **Séries — 80 por país, 1.015 novas.** Já estavam: EUA 76/80, Brasil 32,
+  Japão 80, França 50, Coreia 80, Índia 27, Reino Unido 75, China 80,
+  Alemanha 61, Itália 50, Argentina 23, Espanha 60, México 28, Canadá 72,
+  Austrália 62, Rússia 47, Turquia 65, Irã 4, Tailândia 77, Nigéria 1,
+  Egito 2, Suécia 46, Dinamarca 46, Holanda 33, Bélgica 50, Suíça 22,
+  Polônia 36, Tcheca 28, Hungria 35, Grécia 8. Japão, Coreia e China com
+  0 novas porque as séries deles já tinham entrado como dramas (abaixo)
+  ou já estavam no TVMaze.
+- **Novelas por origem — 206 novas.** Brasil 0 novas e México 0 novas
+  (as 80 melhores já estavam no lote 107); Turquia 3 pela tag de
+  telenovela (só 15 candidatas com a tag) + 32 complementadas como
+  novela a partir das séries de TV turcas mais notórias; Colômbia 39,
+  Argentina 35, Espanha 43 (só 54 candidatas com a tag), Portugal 54
+  (só 67 candidatas com a tag). Limitação: a tag de telenovela (P136)
+  no Wikidata é incompleta — Espanha e Portugal não chegam a 80
+  candidatas, e a Turquia precisou de complemento por séries de TV.
+- **Dramas por origem — 194 novos (tipo `drama`, novo no banco).**
+  K-drama (Coreia) 12 novos, J-drama (Japão) 69, tailandês 41, C-drama
+  (China) 29, taiwanês 43. Dramas foram processados antes das séries
+  para a classificação ficar certa; o que já era drama não voltou
+  como série.
+- **Animes — top 1.000, 0 novos.** Os 1.000 animes mais populares do
+  Kitsu (por userCount) já estavam todos no banco; nada a adicionar.
+  Não foi preciso ir até 2.000.
+
+**Limitações conhecidas do lote 108 (para a rechecagem final):**
+1. O top 80 por país usa sitelinks como medida de notoriedade, não a
+   bilheteria de cada país para todos os 80 — só os 10 primeiros dos
+   10 países pesquisados vêm de bilheteria/ingressos. Listas de
+   bilheteria top 80 por país não existem de forma uniforme para os
+   30 países.
+2. Novelas da Turquia/Espanha/Portugal abaixo de 80 candidatas pela
+   tag P136 (ver acima).
+3. Dramas com `original` em escrita nativa (ex.: coreano/japonês) e
+   `en_us`/`pt_br` com o nome em inglês — o nome original é o oficial
+   da fonte, sem tradução por IA.
+4. O lote 108 ainda não foi enviado ao GitHub: por decisão do Daniel
+   (2026-12-09), a ampliação fica em segundo plano e só vai para o
+   GitHub como armazenamento depois que todos os bugs estiverem
+   corrigidos; não vai para o app nem para original/Web/APK por enquanto.
+   Tamanho atual de `data/`: 38 MB (títulos 21 MB + bios) — o balão
+   da opção de banco de dados (onboarding/Settings) citava ~38 MB
+   antes do lote 108; conferir o tamanho de novo quando for aplicar.
 
 ## Última posição (para retomar — ver também `data/scripts/state.json`)
 
