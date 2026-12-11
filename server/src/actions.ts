@@ -94,6 +94,9 @@ const settingsSchema = z.object({
   // panel shows it as the "synced" confirmation with the OK mark.
   tmdbSyncedAt: z.number(),
   fanartKeySet: z.boolean(),
+  // Optional title database choice: null = never asked,
+  // true = activated, false = declined.
+  databaseEnabled: z.boolean().nullable(),
 });
 
 function parseArr(raw: string): string[] {
@@ -948,6 +951,9 @@ const suggestionSchema = z.object({
   imdbId: z.string().nullable(),
   tvmazeId: z.number().nullable(),
   via: z.string(),
+  // Database subtype for series rows: a novela/dorama found in
+  // the database is born in its own tab, not as a plain series.
+  dramaKind: z.enum(["novela", "dorama"]).nullable().optional(),
 });
 
 // Localized titles from Wikidata: an IMDb ID (property P345) finds
@@ -2937,6 +2943,278 @@ function filterRelevant(query: string, list: Suggestion[]): Suggestion[] {
   });
 }
 
+
+// ---------- optional title database (server-side) ----------
+// Daniel's option 1 for the original Lumière: the SERVER reads
+// the same approved packages the APK/Web carry (merged dataset
+// lumiere-db-v1-101884+108 — 104,070 titles + 20,077 bios, lot
+// 108 included). Nothing is downloaded to the phone/browser and
+// no package is embedded in this bundle: each package is fetched
+// lazily, only after the person activates the database in the
+// balloon/card, from the already-published static copies, then
+// validated against the manifest (byte size + SHA-256 + record
+// count) and kept in memory for the life of the server isolate.
+// The database is ONE MORE SOURCE inside collectSuggestions —
+// the same merge, dedupe, ranking and cache as every other
+// source. It never replaces the intelligent search: a title
+// outside the database is still found live, in Portuguese or
+// English, with the same typo tolerance. Any failure here (no
+// network, a bad package, a hash mismatch) simply means this
+// source does not contribute; the live search carries on.
+const LUMIERE_DB_BASE = "https://daniel2mt.github.io/lumiere/web/assets/db/";
+const LUMIERE_DB_DATASET = "lumiere-db-v1-101884+108";
+const LUMIERE_DB_PACKAGES = {
+  film: { files: ["lumiere-db-v1-film.json"], bytes: 4710043, count: 48904, sha256: "f4b2b7ec3bde7c10a6d2ff1f2415b867bb1d449d215c9ddd10efedbc4e9c39d5" },
+  series: { files: ["lumiere-db-v1-series.json"], bytes: 4218593, count: 48658, sha256: "b926f06798c2be35c6be7708efbbf36d8e86239374c0ec227bc1b9771d28529c" },
+  anime: { files: ["lumiere-db-v1-anime.json"], bytes: 1373652, count: 6508, sha256: "dd9e4866b500032d8f6db8999481906aa97278d6bcf9776ecf75c0e37f1b125a" },
+  bios: {
+    files: ["lumiere-db-v1-bios.json.part1", "lumiere-db-v1-bios.json.part2", "lumiere-db-v1-bios.json.part3"],
+    bytes: 9998548, count: 20077, sha256: "28c56aac9f3b4cba20296cbdc263e1ad895e3643fd870252f3c49587daaae379",
+  },
+} as const;
+type LumiereDbKind = keyof typeof LUMIERE_DB_PACKAGES;
+
+async function databaseEnabled(ctx: Ctx): Promise<boolean> {
+  try {
+    const db = ctx.db<typeof schema>();
+    const rows = await db.select().from(schema.settings);
+    return rows[0]?.databaseEnabled === 1;
+  } catch {
+    return false;
+  }
+}
+
+const lumiereDbCache = new Map<LumiereDbKind, Promise<unknown[]>>();
+
+async function sha256Hex(buf: ArrayBuffer): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function loadLumiereDbPackage(kind: LumiereDbKind): Promise<unknown[]> {
+  const hit = lumiereDbCache.get(kind);
+  if (hit) return hit;
+  const spec = LUMIERE_DB_PACKAGES[kind];
+  const job = (async (): Promise<unknown[]> => {
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    for (const file of spec.files) {
+      const res = await fetch(`${LUMIERE_DB_BASE}${file}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Lumiere/1.0)" },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) throw new Error(`database package ${file}: ${res.status}`);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      parts.push(buf);
+      total += buf.byteLength;
+    }
+    if (total !== spec.bytes) throw new Error(`database package ${kind}: ${total} bytes, expected ${spec.bytes}`);
+    const whole = new Uint8Array(total);
+    let at = 0;
+    for (const part of parts) {
+      whole.set(part, at);
+      at += part.byteLength;
+    }
+    if ((await sha256Hex(whole.buffer as ArrayBuffer)) !== spec.sha256) {
+      throw new Error(`database package ${kind} (${LUMIERE_DB_DATASET}): hash mismatch`);
+    }
+    const parsed = JSON.parse(new TextDecoder().decode(whole)) as unknown;
+    if (!Array.isArray(parsed) || parsed.length !== spec.count) {
+      throw new Error(`database package ${kind}: record count mismatch`);
+    }
+    return parsed;
+  })();
+  lumiereDbCache.set(kind, job);
+  // A failed load must not poison the isolate forever: the next
+  // search tries again (the live sources cover the gap meanwhile).
+  job.catch(() => {
+    if (lumiereDbCache.get(kind) === job) lumiereDbCache.delete(kind);
+  });
+  return job;
+}
+
+interface DatabaseHit {
+  title: string;
+  titleLocal: string | null;
+  year: number | null;
+  imdbId: string | null;
+  tvmazeId: number | null;
+  dramaKind: "novela" | "dorama" | null;
+  score: number;
+  // Names the live sources can be seeded with when this row has
+  // no usable id of its own (an anime known only to Kitsu).
+  seedTitles: string[];
+}
+
+// QID → IMDb id, resolved in one batch per search and remembered
+// for the isolate's life (a work's IMDb id does not change).
+const lumiereDbImdbByQid = new Map<string, string | null>();
+
+async function resolveDatabaseImdbIds(qids: string[]): Promise<void> {
+  const missing = [...new Set(qids)].filter((q) => !lumiereDbImdbByQid.has(q)).slice(0, 50);
+  if (missing.length === 0) return;
+  try {
+    const d = await fetchJson(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${missing.join("|")}&props=claims&format=json`,
+      9000,
+    );
+    const entities = isRecord(d) && isRecord(d["entities"]) ? d["entities"] : {};
+    for (const qid of missing) {
+      const ent = entities[qid];
+      const claims = isRecord(ent) && isRecord(ent["claims"]) ? ent["claims"] : {};
+      const arr = claims["P345"];
+      const first = Array.isArray(arr) ? arr[0] : null;
+      const snak = isRecord(first) && isRecord(first["mainsnak"]) ? first["mainsnak"] : null;
+      const dv = snak && isRecord(snak["datavalue"]) ? snak["datavalue"] : null;
+      const value = dv ? str(dv["value"]) : null;
+      lumiereDbImdbByQid.set(qid, value && /^tt\d+$/.test(value) ? value : null);
+    }
+  } catch {
+    // Unresolved rows simply do not become suggestions this time;
+    // nothing is cached, so a later search may resolve them.
+  }
+}
+
+// Search one package. Row shape (build-lumiere-db.js):
+// [id, title, titlePt, titleEn, titleJp, year, popularity,
+//  subtype?, normalizedNames] — normalizedNames joins every
+// attested name, already normalized, with \x01.
+async function databaseHits(
+  ctx: Ctx,
+  query: string,
+  kind: "film" | "series" | "anime",
+  lang: string,
+  yearHint: number | null,
+  full: boolean,
+): Promise<DatabaseHit[]> {
+  if (!(await databaseEnabled(ctx))) return [];
+  let rows: unknown[];
+  try {
+    rows = await loadLumiereDbPackage(kind);
+  } catch {
+    return [];
+  }
+  const qn = normTitle(query);
+  if (qn.length < 2) return [];
+  const qc = stripLeadArticle(qn);
+  const qTokens = new Set(qn.split(" "));
+  interface Scored { row: unknown[]; score: number; pop: number }
+  const scored: Scored[] = [];
+  for (const raw of rows) {
+    if (!Array.isArray(raw) || raw.length < 8) continue;
+    const normsRaw = raw[raw.length - 1];
+    if (typeof normsRaw !== "string") continue;
+    let best = 0;
+    for (const name of normsRaw.split("\x01")) {
+      if (!name) continue;
+      if (name === qn) { best = 1; break; }
+      const nc = stripLeadArticle(name);
+      if (qc && nc === qc) best = Math.max(best, 0.99);
+      else if (qn.length >= 4 && (name.includes(qn) || (qc.length >= 4 && nc.includes(qc)))) best = Math.max(best, 0.93);
+      else if (qn.length >= 3 && name.startsWith(qn)) best = Math.max(best, 0.9);
+      else {
+        const tokens = name.split(" ");
+        let inter = 0;
+        for (const t of tokens) if (qTokens.has(t)) inter++;
+        if (inter > 0) best = Math.max(best, inter / (tokens.length + qTokens.size - inter));
+      }
+    }
+    // Typo tolerance lives in the full phase only — the fast
+    // phase stays conservative, exactly as in the Dev Modes.
+    if (full && best < 0.82 && qn.length >= 4) {
+      for (const name of normsRaw.split("\x01")) {
+        if (name && fuzzyTitleHit(qn, name)) { best = Math.max(best, 0.82); break; }
+      }
+    }
+    const year = typeof raw[5] === "number" ? raw[5] : null;
+    if (yearHint !== null && year !== null) {
+      if (year === yearHint) best = Math.min(1, best + 0.03);
+      else if (Math.abs(year - yearHint) > 1) best -= 0.15;
+    }
+    const threshold = full ? 0.62 : 0.9;
+    if (best >= threshold) {
+      scored.push({ row: raw, score: best, pop: typeof raw[6] === "number" ? raw[6] : 0 });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || b.pop - a.pop);
+  const top = scored.slice(0, 16);
+  const qids: string[] = [];
+  for (const { row } of top) {
+    const id = typeof row[0] === "string" ? row[0] : "";
+    if (id.startsWith("wd:")) qids.push(id.slice(3));
+  }
+  if (qids.length > 0) await resolveDatabaseImdbIds(qids);
+  const hits: DatabaseHit[] = [];
+  for (const { row, score } of top) {
+    const id = typeof row[0] === "string" ? row[0] : "";
+    const title = typeof row[1] === "string" ? row[1] : "";
+    if (!title) continue;
+    const titlePt = typeof row[2] === "string" && row[2] ? row[2] : null;
+    const titleEn = typeof row[3] === "string" && row[3] ? row[3] : null;
+    const titleJp = typeof row[4] === "string" && row[4] ? row[4] : null;
+    const subtype = row.length > 8 && typeof row[7] === "string" ? row[7] : null;
+    const imdbId = id.startsWith("wd:") ? (lumiereDbImdbByQid.get(id.slice(3)) ?? null) : null;
+    const tvmazeId = id.startsWith("tvmaze:") ? Number(id.slice(7)) || null : null;
+    hits.push({
+      title,
+      titleLocal:
+        lang === "pt" && titlePt && normTitle(titlePt) !== normTitle(title) ? titlePt : null,
+      year: typeof row[5] === "number" ? row[5] : null,
+      imdbId,
+      tvmazeId,
+      dramaKind: subtype === "n" ? "novela" : subtype === "d" ? "dorama" : null,
+      score,
+      seedTitles: [...new Set([titleEn, title, titleJp].filter((t): t is string => !!t))],
+    });
+  }
+  return hits;
+}
+
+// Database bio fallback for the person mini-bio: text and
+// occupation ONLY, and only when the live sources came back
+// empty — photo and highlights stay live, as in the Dev Modes.
+// Row shape: [id, name, namePt, nameEn, bioText, bioLang,
+//  occupationPt, occupationEn, birthYear, popularity, normName].
+async function databaseBio(
+  ctx: Ctx,
+  name: string,
+  lang: string,
+): Promise<{ bioText: string | null; bioLang: "pt" | "en" | null; occupation: string | null } | null> {
+  if (!(await databaseEnabled(ctx))) return null;
+  let rows: unknown[];
+  try {
+    rows = await loadLumiereDbPackage("bios");
+  } catch {
+    return null;
+  }
+  const qn = normTitle(name);
+  if (!qn) return null;
+  let best: unknown[] | null = null;
+  let bestScore = 0;
+  for (const raw of rows) {
+    if (!Array.isArray(raw) || raw.length < 11) continue;
+    const norm = typeof raw[10] === "string" ? raw[10] : "";
+    const score = norm === qn ? 1 : titleSimilarity(name, typeof raw[1] === "string" ? raw[1] : "");
+    if (score > bestScore) {
+      bestScore = score;
+      best = raw;
+    }
+  }
+  if (!best || bestScore < 0.92) return null;
+  const bioText = typeof best[4] === "string" && best[4] ? best[4] : null;
+  const bioLangRaw = typeof best[5] === "string" ? best[5] : null;
+  const occupation =
+    lang === "pt"
+      ? (typeof best[6] === "string" && best[6] ? best[6] : null)
+      : (typeof best[7] === "string" && best[7] ? best[7] : null);
+  if (!bioText && !occupation) return null;
+  return {
+    bioText: bioText && bioText.length > 1200 ? `${bioText.slice(0, 1200).replace(/\s+\S*$/, "")}…` : bioText,
+    bioLang: bioLangRaw === "pt" || bioLangRaw === "en" ? bioLangRaw : null,
+    occupation,
+  };
+}
+
 // The poster blob key a suggestion's cover lives under, derived
 // from its source key — the same hints the push helpers use.
 function posterHintForSourceKey(sourceKey: string): string | null {
@@ -3116,7 +3394,8 @@ async function collectSuggestions(
   // old key still held the impoverished results of the era when
   // everything depended on OMDb, and they are abandoned at once
   // instead of expiring over ten minutes.
-  const searchCacheKey = `search2:${kind}:${lang}:${rawQ.toLowerCase()}`;
+  const dbOn = await databaseEnabled(ctx);
+  const searchCacheKey = `search3:${kind}:${lang}:${dbOn ? "db1" : "db0"}:${rawQ.toLowerCase()}`;
   if (!opts?.firstPhase) {
     const cachedSearch = await kvGet(ctx, searchCacheKey, 10 * 60 * 1000);
     if (cachedSearch !== null) {
@@ -3147,6 +3426,8 @@ async function collectSuggestions(
     imdbId: string | null;
     tvmazeId: number | null;
     via: string;
+    dramaKind?: "novela" | "dorama" | null;
+    fromDatabase?: boolean;
     prio: number;
     wd: number;
     seq: number;
@@ -3204,6 +3485,26 @@ async function collectSuggestions(
     });
   };
 
+  // Database rows enter through the same door as every other
+  // source. Online, a row only becomes a suggestion with a
+  // usable id (IMDb resolved from its QID, or its TVMaze id) —
+  // never a dead row. A row without one (an anime known only to
+  // Kitsu) seeds the live sources with its attested names
+  // instead, in the full phase below.
+  const addDatabase = (hits: DatabaseHit[], prio: number) => {
+    for (const h of hits) {
+      if (!h.imdbId && !h.tvmazeId) continue;
+      entries.push({
+        sourceKey: h.imdbId ? `imdb:${h.imdbId}` : `maze:${h.tvmazeId}`,
+        kind, title: h.title, titleLocal: h.titleLocal, year: h.year,
+        posterRemote: null,
+        posterHint: h.imdbId ? `posters/${h.imdbId}.jpg` : `sugg/tvmaze-${h.tvmazeId}.jpg`,
+        imdbId: h.imdbId, tvmazeId: h.tvmazeId, via: rawQ,
+        dramaKind: h.dramaKind, fromDatabase: true, prio, wd: 0, seq: seq++,
+      });
+    }
+  };
+
   // NAMES FIRST assembly (shared by both phases): a suggestion
   // leaves with its poster only when the cover already sits in
   // local storage; otherwise a background poster job is left
@@ -3231,6 +3532,7 @@ async function collectSuggestions(
           imdbId: p.imdbId,
           tvmazeId: p.tvmazeId,
           via: p.via,
+          dramaKind: p.dramaKind ?? null,
         } as Suggestion;
       }),
     );
@@ -3253,6 +3555,7 @@ async function collectSuggestions(
   // provisional, and the background refinement of the same query
   // must not be answered by them.
   if (opts?.firstPhase) {
+    const dbHitsP = dbOn ? databaseHits(ctx, titleQ, kind, lang, yearHint, false) : Promise.resolve([]);
     if (kind === "film") {
       addOmdb(await omdbSearch(titleQ, "movie"), 1, rawQ);
       if (entries.length === 0) {
@@ -3266,6 +3569,7 @@ async function collectSuggestions(
     } else {
       addMaze(await tvmazeSearch(titleQ), 1, rawQ);
     }
+    addDatabase(await dbHitsP, 1);
     entries.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
     return refreshPosterUrls(ctx, mergeLocalFirst(await assemble(entries)));
   }
@@ -3338,6 +3642,37 @@ async function collectSuggestions(
   // understand. It is the difference between "searching for
   // Clube da Luta in an English index" and "knowing it is Fight
   // Club and searching for Fight Club".
+  if (dbOn) {
+    jobs.push(
+      databaseHits(ctx, titleQ, kind, lang, yearHint, true).then(async (hits) => {
+        addDatabase(hits, 1);
+        // A clean database hit by its Portuguese (or Japanese)
+        // name seeds the English-indexed sources with the
+        // original name — the same favour the identifier does —
+        // and a row with no usable id of its own (Kitsu-only
+        // anime) reaches the list through those sources.
+        const clean = hits.find((h) => h.score >= 0.93);
+        const seed = clean?.seedTitles.find((t) => normTitle(t) !== normTitle(titleQ));
+        if (!clean || !seed) return;
+        const subs: Array<Promise<unknown>> = [];
+        if (kind === "film") {
+          subs.push(omdbSearch(seed, "movie").then((rows) => addOmdb(rows, 1, seed)));
+          subs.push(tmdbSearchTitles(ctx, seed, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+        } else if (kind === "series") {
+          subs.push(tvmazeSearch(seed).then((rows) => addMaze(rows, 1, seed)));
+          subs.push(tmdbSearchTitles(ctx, seed, kind, lang, yearHint).then((rows) => addTmdb(rows, 1)));
+        } else {
+          subs.push(
+            tvmazeSearch(seed).then((rows) =>
+              addMaze(rows.filter((x) => x.type === "Animation" || x.genres.includes("Anime")), 1, seed),
+            ),
+          );
+          subs.push(tmdbSearchTitles(ctx, seed, kind, lang, yearHint).then((rows) => addTmdb(rows, 2)));
+        }
+        await Promise.all(subs);
+      }).catch(() => undefined),
+    );
+  }
   const identifyP = identifyPtTitle(ctx, titleQ, kind, lang, yearHint);
   jobs.push(
     identifyP.then(async (rec) => {
@@ -3576,6 +3911,8 @@ async function collectSuggestions(
       }
       if (!k.tvmazeId && e.tvmazeId) k.tvmazeId = e.tvmazeId;
       if (!k.titleLocal && e.titleLocal) k.titleLocal = e.titleLocal;
+      if (!k.dramaKind && e.dramaKind) k.dramaKind = e.dramaKind;
+      k.fromDatabase = !!(k.fromDatabase && e.fromDatabase);
       if (k.year === null && e.year) k.year = e.year;
       sv.exact = Math.max(sv.exact, r.exact);
       sv.partial = Math.max(sv.partial, r.partial);
@@ -3615,7 +3952,7 @@ async function collectSuggestions(
     // only mine appears; with the O everything appears": the text
     // with the O was another cache key and searched live.
     const isLocalRow = local.suggestions.some((s) => s.sourceKey === sv.e.sourceKey);
-    if (!isLocalRow && (sv.exact || sv.partial || sv.e.wd || sv.fuzzy || sv.sim >= 0.8)) strong = true;
+    if (!isLocalRow && !sv.e.fromDatabase && (sv.exact || sv.partial || sv.e.wd || sv.fuzzy || sv.sim >= 0.8)) strong = true;
     // In a film search, TVMaze (a series database) is only the
     // last resort: it enters as a new suggestion only when the
     // cinema sources found almost nothing — never to pad a good
@@ -3695,6 +4032,7 @@ async function insertFromSources(
     imdbId: string | null;
     tvmazeId: number | null;
     displayTitle?: string | null;
+    dramaKind?: "novela" | "dorama" | null;
     ageRatingBr?: number | null;
   },
 ): Promise<z.infer<typeof itemSchema>> {
@@ -3781,6 +4119,7 @@ async function insertFromSources(
   // Novelas/Doramas tab on (onboarding / Ajustes).
   const dramaKind = ((): "novela" | "dorama" | null => {
     if (args.kind !== "series") return null;
+    if (args.dramaKind) return args.dramaKind;
     const gs = (omdb?.genres.length ? omdb.genres : (maze?.genres ?? [])).map((g) => g.toLowerCase());
     if (gs.includes("soap")) return "novela";
     const cs = omdb?.countries.length ? omdb.countries : maze?.countryCode ? [maze.countryCode] : [];
@@ -4768,13 +5107,14 @@ export const Actions = {
               tmdbKeySet: s.tmdbApiKey.length > 0,
               tmdbSyncedAt: s.tmdbSyncedAt,
               fanartKeySet: s.fanartApiKey.length > 0,
+              databaseEnabled: s.databaseEnabled < 0 ? null : s.databaseEnabled === 1,
               interests: parseArr(s.interests).filter(
                 (x): x is "film" | "series" | "anime" | "novela" | "docs" | "reality" | "standup" | "kids" | "shorts" | "anim" =>
                   x === "film" || x === "series" || x === "anime" || x === "novela" || x === "docs" ||
                   x === "reality" || x === "standup" || x === "kids" || x === "shorts" || x === "anim",
               ),
             }
-          : { theme: "system", language: "pt", badgeCorner: "tl", displayMode: "poster", displaySize: "medium", sortBy: "added", backupLocation: "", backupSchedule: "off", backupTime: "21:00", backupDue: false, backupLastAt: 0, animeTitleLang: "en", transitionsEnabled: true, gradientEnabled: true, forceOffline: false, colorTheme: "projector", showRoulette: true, showCollections: true, cacheLimitMb: schema.CACHE_LIMIT_DEFAULT_MB, tmdbKeySet: false, tmdbSyncedAt: 0, fanartKeySet: false, interests: [] },
+          : { theme: "system", language: "pt", badgeCorner: "tl", displayMode: "poster", displaySize: "medium", sortBy: "added", backupLocation: "", backupSchedule: "off", backupTime: "21:00", backupDue: false, backupLastAt: 0, animeTitleLang: "en", transitionsEnabled: true, gradientEnabled: true, forceOffline: false, colorTheme: "projector", showRoulette: true, showCollections: true, cacheLimitMb: schema.CACHE_LIMIT_DEFAULT_MB, tmdbKeySet: false, tmdbSyncedAt: 0, fanartKeySet: false, databaseEnabled: null, interests: [] },
       };
     },
   }),
@@ -5439,7 +5779,8 @@ export const Actions = {
       // a day; a cache hit answers in milliseconds. (The age is
       // still computed by the client from the birth date, so it
       // never goes stale inside the cached payload.)
-      const bioCacheKey = `bio:${hashStr(`${args.name.trim().toLowerCase()}|${args.lang}`)}`;
+      const bioDbOn = await databaseEnabled(ctx);
+      const bioCacheKey = `bio:${hashStr(`${args.name.trim().toLowerCase()}|${args.lang}|${bioDbOn ? "db1" : "db0"}`)}`;
       const cachedBio = await kvGet(ctx, bioCacheKey, 24 * 60 * 60 * 1000);
       if (cachedBio !== null) {
         try {
@@ -5569,6 +5910,18 @@ export const Actions = {
         ...s.w,
         posterRemote: s.w.posterRemote ?? (s.w.imdbId ? (omdbByWork.get(s.w.imdbId)?.poster ?? null) : null),
       }));
+      // Database bios fill text/occupation only when the live
+      // sources came back empty; photo and highlights stay live.
+      if (bioDbOn && (!bioText || !occupation)) {
+        const dbBio = await databaseBio(ctx, args.name, args.lang);
+        if (dbBio) {
+          if (!bioText && dbBio.bioText) {
+            bioText = dbBio.bioText;
+            bioLang = dbBio.bioLang;
+          }
+          if (!occupation && dbBio.occupation) occupation = dbBio.occupation;
+        }
+      }
       const highlights = await enrichPersonWorks(ctx, top, args.lang, () => 0);
       const result = {
         photoUrl: photoKey ? await ctx.blobs.getUrl(photoKey) : null,
@@ -5595,6 +5948,7 @@ export const Actions = {
       // the original kept alongside — the same shape the seeded
       // titles use.
       displayTitle: z.string().trim().min(1).max(200).nullable().optional(),
+      dramaKind: z.enum(["novela", "dorama"]).nullable().optional(),
     }),
     response: z.object({ item: itemSchema }),
     async handler(ctx, args) {
@@ -5603,6 +5957,7 @@ export const Actions = {
         imdbId: args.imdbId,
         tvmazeId: args.tvmazeId,
         displayTitle: args.kind === "anime" ? null : (args.displayTitle ?? null),
+        dramaKind: args.kind === "series" ? (args.dramaKind ?? null) : null,
       });
       return { item };
     },
@@ -7885,6 +8240,7 @@ export const Actions = {
       cacheLimitMb: z.number().int().min(20).max(300).optional(),
       tmdbApiKey: z.string().max(256).optional(),
       fanartApiKey: z.string().max(256).optional(),
+      databaseEnabled: z.boolean().optional(),
       interests: z.array(z.enum(["film", "series", "anime", "novela", "docs", "reality", "standup", "kids", "shorts", "anim"])).min(1).max(10).optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
@@ -7915,6 +8271,7 @@ export const Actions = {
         if (patch.tmdbApiKey === "") patch.tmdbSyncedAt = 0;
       }
       if (args.fanartApiKey !== undefined) patch.fanartApiKey = args.fanartApiKey.trim();
+      if (args.databaseEnabled !== undefined) patch.databaseEnabled = args.databaseEnabled ? 1 : 0;
       if (args.interests !== undefined) patch.interests = JSON.stringify(args.interests);
       await db.update(schema.settings).set(patch).where(eq(schema.settings.id, 1));
       ctx.invalidateQueries();
@@ -8663,6 +9020,7 @@ export const Actions = {
         tmdbApiKey: "",
         tmdbSyncedAt: 0,
         fanartApiKey: "",
+        databaseEnabled: -1,
       };
       const sRows = await db.select().from(schema.settings);
       if (sRows[0]) {

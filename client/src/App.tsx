@@ -1988,6 +1988,7 @@ function SuggestionPreview({
         imdbId: s.imdbId,
         tvmazeId: s.tvmazeId,
         displayTitle: s.kind !== "anime" && s.titleLocal && s.titleLocal.toLowerCase() !== s.title.toLowerCase() ? s.titleLocal : null,
+        dramaKind: s.dramaKind ?? null,
       }),
     onSuccess: (r) => {
       void queryClient.invalidateQueries({ queryKey: ["lumiere-state"] });
@@ -2405,6 +2406,7 @@ function AddSheet({
         imdbId: s.imdbId,
         tvmazeId: s.tvmazeId,
         displayTitle: s.kind !== "anime" && s.titleLocal && s.titleLocal.toLowerCase() !== s.title.toLowerCase() ? s.titleLocal : null,
+        dramaKind: s.dramaKind ?? null,
       }),
     onSuccess: (_r, s) => {
       invalidate();
@@ -2954,7 +2956,7 @@ function AddSheet({
     if (!line || line.state !== "found" || !line.suggestion) return;
     setBulkBusy(true);
     try {
-      await api.addFromSearch({ kind: line.suggestion.kind, imdbId: line.suggestion.imdbId, tvmazeId: line.suggestion.tvmazeId, displayTitle: suggestionLocalTitle(line.suggestion) });
+      await api.addFromSearch({ kind: line.suggestion.kind, imdbId: line.suggestion.imdbId, tvmazeId: line.suggestion.tvmazeId, displayTitle: suggestionLocalTitle(line.suggestion), dramaKind: line.suggestion.dramaKind ?? null });
       const next = bulkLines.map((l, j) => (j === i ? { ...l, state: "added" as const } : l));
       setBulkLines(next);
       if (jobIdRef.current) reportJob(next, jobPhaseRef.current);
@@ -2974,7 +2976,7 @@ function AddSheet({
       const line = source[i];
       if (!line || !line.include || line.state !== "found" || !line.suggestion) continue;
       try {
-        await api.addFromSearch({ kind: line.suggestion.kind, imdbId: line.suggestion.imdbId, tvmazeId: line.suggestion.tvmazeId, displayTitle: suggestionLocalTitle(line.suggestion) });
+        await api.addFromSearch({ kind: line.suggestion.kind, imdbId: line.suggestion.imdbId, tvmazeId: line.suggestion.tvmazeId, displayTitle: suggestionLocalTitle(line.suggestion), dramaKind: line.suggestion.dramaKind ?? null });
         current = current.map((l, j) => (j === i ? { ...l, state: "added" as const } : l));
         setBulkLines(current);
         if (jobIdRef.current || from) reportJob(current, "adding");
@@ -7749,7 +7751,14 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
   const s = state.settings;
   const update = useMutation({
     mutationFn: async (args: Parameters<typeof api.updateSettings>[0]) => await api.updateSettings(args),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["lumiere-state"] }),
+    onSuccess: (_data, args) => {
+      queryClient.invalidateQueries({ queryKey: ["lumiere-state"] });
+      if (args.databaseEnabled !== undefined) {
+        queryClient.invalidateQueries({ queryKey: ["title-search-fast"] });
+        queryClient.invalidateQueries({ queryKey: ["title-search-refine"] });
+        queryClient.invalidateQueries({ queryKey: ["person-bio"] });
+      }
+    },
   });
   const [themesOpen, setThemesOpen] = useState(false);
   const { installEvent, installHelp, isStandalone, runInstall } = useInstall();
@@ -7988,6 +7997,32 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
 
   return (
     <section aria-label="Ajustes" className="mx-auto max-w-xl space-y-6">
+      <div className="rounded-3xl border border-[var(--gold)]/50 bg-[var(--surface)] p-4">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+          <Star size={14} className="text-[var(--gold)]" fill="currentColor" aria-hidden />
+          {s.language === "en" ? "Database" : "Banco de dados"}
+        </h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
+          {s.language === "en"
+            ? "104,070 titles and 20,077 bios, read on the server — nothing downloads to your device. Search answers from it first, in Portuguese or English, and the live sources keep completing the list. Database 1.0."
+            : "104.070 títulos e 20.077 bios, lidos no servidor — nada baixa no seu aparelho. A busca responde dele primeiro, em português ou inglês, e as fontes ao vivo continuam completando a lista. Banco 1.0."}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={s.language === "en" ? "Database" : "Banco de dados"}>
+          <button type="button" aria-pressed={s.databaseEnabled === true} onClick={() => update.mutate({ databaseEnabled: true })} className={`${seg} ${s.databaseEnabled === true ? segOn : segOff}`}>
+            {s.language === "en" ? "Activate" : "Ativar"}
+          </button>
+          <button type="button" aria-pressed={s.databaseEnabled === false} onClick={() => update.mutate({ databaseEnabled: false })} className={`${seg} ${s.databaseEnabled === false ? segOn : segOff}`}>
+            {s.language === "en" ? "Deactivate" : "Desativar"}
+          </button>
+          <span className="text-xs text-[var(--dim)]" role="status">
+            {s.databaseEnabled === true
+              ? s.language === "en" ? "Activated" : "Ativado"
+              : s.databaseEnabled === false
+                ? s.language === "en" ? "Deactivated" : "Desativado"
+                : s.language === "en" ? "Not decided yet" : "Ainda não decidido"}
+          </span>
+        </div>
+      </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">Tema</h3>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tema">
@@ -8686,6 +8721,71 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
   );
 }
 
+// Optional title database balloon (original Lumière): the server
+// reads the packages, so nothing downloads to this device — the
+// copy says exactly that, never the APK's 38 MB or the Web's
+// 20 MB. Shown from the second onboarding step, or on the main
+// screen for whoever already uses the app and was never asked;
+// never over Ajustes or the search sheet. "Decidir depois"
+// silences it for this session only; the Ajustes card always
+// carries the choice.
+function DatabaseBalloon({
+  lang,
+  busy,
+  onChoose,
+  onLater,
+}: {
+  lang: Lang;
+  busy: boolean;
+  onChoose: (enabled: boolean) => void;
+  onLater: () => void;
+}) {
+  const en = lang === "en";
+  return (
+    <div
+      role="dialog"
+      aria-label={en ? "Title database" : "Banco de dados de títulos"}
+      className="fixed inset-x-3 bottom-24 z-40 mx-auto max-w-md rounded-3xl border border-[var(--gold)]/60 bg-[var(--surface)] p-4 shadow-2xl"
+    >
+      <p className="flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]">
+        <Star size={15} className="shrink-0 text-[var(--gold)]" fill="currentColor" aria-hidden />
+        {en ? "Want a faster search?" : "Quer a busca mais rápida?"}
+      </p>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
+        {en
+          ? "The database holds 104,070 titles and 20,077 bios, read on the server — nothing downloads to your device. Search answers from it first, in Portuguese or English, and the live sources keep completing the list."
+          : "O banco guarda 104.070 títulos e 20.077 bios, lidos no servidor — nada baixa no seu aparelho. A busca responde dele primeiro, em português ou inglês, e as fontes ao vivo continuam completando a lista."}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onChoose(true)}
+          className="rounded-full bg-[var(--gold)] px-4 py-2 text-[13px] font-bold text-[#171205] disabled:opacity-50"
+        >
+          {en ? "Activate" : "Ativar"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onChoose(false)}
+          className="rounded-full bg-[var(--surface2)] px-4 py-2 text-[13px] font-medium text-[var(--text)] disabled:opacity-50"
+        >
+          {en ? "Don't activate" : "Não ativar"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onLater}
+          className="rounded-full px-3 py-2 text-[13px] font-medium text-[var(--dim)] disabled:opacity-50"
+        >
+          {en ? "Decide later" : "Decidir depois"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------- Onboarding ----------------
 // First opening only: a welcome screen with the app icon breathing in
 // a soft golden glow (Daniel's own icon art, 768787_1_6nr8.png), then a profile question — what do you
@@ -8695,7 +8795,7 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
 // onboarding has not happened yet).
 type OnbKey = Interest;
 
-function Onboarding() {
+function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   // Welcome symbol: Daniel chose the CUT-OUT presentation for
@@ -8712,6 +8812,14 @@ function Onboarding() {
   // after the tab choices. Both come marked; the user can unmark
   // either, and change them later in Ajustes → Extras.
   const [extras, setExtras] = useState({ collections: true, roulette: true });
+  const [dbLater, setDbLater] = useState(false);
+  const dbChoose = useMutation({
+    mutationFn: async (enabled: boolean) => await api.updateSettings({ databaseEnabled: enabled }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["lumiere-state"] }),
+  });
+  const dbBalloon = databaseEnabled === null && !dbLater ? (
+    <DatabaseBalloon lang="pt" busy={dbChoose.isPending} onChoose={(v) => dbChoose.mutate(v)} onLater={() => setDbLater(true)} />
+  ) : null;
   // Films and series come pre-marked (and can be unmarked); every
   // other category is optional and starts unmarked. Each optional
   // category carries a short balloon explaining its effect — each
@@ -8843,6 +8951,8 @@ function Onboarding() {
   }
   if (step === 3) {
     return (
+      <>
+      {dbBalloon}
       <OnboardingExtras
         extras={extras}
         setExtras={setExtras}
@@ -8856,10 +8966,12 @@ function Onboarding() {
           })
         }
       />
+      </>
     );
   }
   return (
     <div className="view-enter mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
+      {dbBalloon}
       <h2 className="font-display text-[26px] leading-tight text-[var(--text)]">O que você gosta de assistir?</h2>
       <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
         Filmes e séries já vêm marcados, mas você pode desmarcar. As outras categorias são opcionais — o balãozinho de cada uma explica rapidinho o que acontece se você marcar. Dá para mudar tudo depois, em Ajustes.
@@ -9031,6 +9143,7 @@ export function App() {
   const [bgSearchSeen, setBgSearchSeen] = useState(true);
   const [searchRestore, setSearchRestore] = useState<{ kind: Kind; query: string } | null>(null);
   const [autoBackupSeen, setAutoBackupSeen] = useState(false);
+  const [dbBalloonLater, setDbBalloonLater] = useState(false);
   const onBulkActivity = useCallback((snap: BulkSnapshot | null) => {
     setBulkJob(snap);
   }, []);
@@ -9671,7 +9784,7 @@ export function App() {
   return (
     <div className="min-h-dvh bg-[var(--bg)] pb-24 text-[var(--text)]" data-theme={themeAttr} data-look={COLOR_THEMES.some((c) => c.id === data?.settings.colorTheme) ? data?.settings.colorTheme : "projector"} data-transitions={data?.settings.transitionsEnabled === false ? "off" : "on"}>
       {data && !onboarded ? (
-        <Onboarding />
+        <Onboarding databaseEnabled={data.settings.databaseEnabled} />
       ) : (
         <>
       <main className="mx-auto max-w-5xl px-4 pt-safe">
@@ -9948,6 +10061,18 @@ export function App() {
         </div>
       )}
 
+      {data && onboarded && data.settings.databaseEnabled === null && !dbBalloonLater &&
+        effTab !== "settings" && addKind === null && viewStack.length === 0 &&
+        !statsOpen && !rouletteOpen && !wrappedOpen && (
+          <DatabaseBalloon
+            lang={lang}
+            busy={false}
+            onChoose={(enabled) => {
+              void api.updateSettings({ databaseEnabled: enabled }).then(() => state.refetch()).catch(() => undefined);
+            }}
+            onLater={() => setDbBalloonLater(true)}
+          />
+        )}
       {addKind && data && (
         <div style={sheetHidden ? { display: "none" } : undefined}>
           <AddSheet
@@ -9955,7 +10080,7 @@ export function App() {
             kind={addKind}
             lang={lang}
             items={data.items}
-            offline={offline}
+            offline={!online || (forcedOffline && data.settings.databaseEnabled !== true)}
             onClose={closeSheet}
             onAdded={(item) => {
               if (bulkJob && (bulkJob.phase === "detecting" || bulkJob.phase === "adding")) {

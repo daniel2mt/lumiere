@@ -125,6 +125,11 @@ export const settings = sqliteTable("settings", {
   tmdbApiKey: text("tmdb_api_key").notNull().default(""),
   tmdbSyncedAt: integer("tmdb_synced_at").notNull().default(0),
   fanartApiKey: text("fanart_api_key").notNull().default(""),
+  // Optional title database (104,070 titles + 20,077 bios):
+  // -1 = never asked (balloon may appear), 1 = activated,
+  // 0 = declined. The packages live on the server side; this
+  // flag only records the person's choice.
+  databaseEnabled: integer("database_enabled").notNull().default(-1),
 });
 
 export const watchCache = sqliteTable("watch_cache", {

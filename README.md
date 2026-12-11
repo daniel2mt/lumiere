@@ -13,6 +13,9 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
 
 - Abas Filmes, Séries, Animes e categorias opcionais (novelas e doramas,
   curtas, animação, documentários, reality, stand-up, infantil).
+- Banco de dados opcional de 104.070 títulos + 20.077 bios, lido pelo
+  servidor (nada baixa no aparelho): balão na abertura e cartão
+  "Banco de dados" em Ajustes para ativar/desativar.
 - Busca com sugestões ao vivo, tolerância a erros de digitação, ano ao lado
   de cada título e identificação por câmera (foto ou vídeo curto, ao vivo
   ou envio local) — tudo numa única câmera na busca.

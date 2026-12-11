@@ -25,6 +25,48 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 
 ---
 
+## Lumière original 1.0 — 2026-12-11 (banco de dados no servidor)
+
+O banco de dados chegou também ao Lumière original (a versão do
+Muse / código normal do repositório), do jeito escolhido pelo
+Daniel: **o servidor lê os pacotes** — nada baixa no aparelho.
+A versão continua **1.0** nesta entrada.
+
+### Novidades
+
+- Banco de dados opcional: 104.070 títulos (48.904 filmes,
+  47.912 séries, 6.508 animes, 552 novelas e 194 dramas/doramas)
+  e 20.077 biografias — os mesmos pacotes aprovados no APK e na
+  Web, lidos pelo servidor e conferidos por tamanho, contagem e
+  hash antes de entrar na busca. Na abertura (a partir da segunda
+  tela do onboarding, ou na tela principal para quem já usa), um
+  balãozinho pergunta se quer ativar; em Ajustes, o cartão
+  "Banco de dados" permite ativar ou desativar quando quiser.
+  Sem ativar, nada muda.
+- Busca com o banco como mais uma fonte, nas duas fases: a
+  rápida responde do catálogo + banco junto da fonte mais veloz;
+  a completa roda a busca inteligente inteira do mesmo jeito,
+  inclusive encontrando o que não está no banco, em português ou
+  inglês, com tolerância a erro de digitação. Acerto limpo pelo
+  nome em português consulta as fontes que só indexam inglês
+  pelo nome original; anime conhecido só pelo Kitsu entra por
+  essas fontes. Novela/dorama do banco nasce na aba dele.
+- Biografias do banco preenchem texto e ocupação da mini-bio
+  quando as fontes ao vivo não têm; foto e destaques continuam
+  ao vivo.
+
+### Alterações
+
+- Nova preferência `databaseEnabled` (migração 0023): nunca
+  perguntado / ativado / recusado. Redefinir o app volta a
+  perguntar no onboarding.
+- Cache da busca renovado (`search3`, com o estado do banco na
+  chave); acerto só do banco não congela a busca online.
+- Offline no original: sem internet de verdade o cliente não
+  alcança o servidor, então a busca do banco não promete o que
+  não pode — o manual continua. No modo offline forçado com o
+  banco ativado, a aba Buscar fica aberta e busca no servidor.
+
 ## Lumière APK 1.0 — 2026-12-11 (banco de dados local)
 
 Entrada do banco de dados local no APK oficial, aprovada pelo Daniel
