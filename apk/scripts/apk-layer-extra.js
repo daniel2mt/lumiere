@@ -407,6 +407,10 @@
   function lxObScan() {
     try {
       if (typeof document === "undefined" || !document.querySelectorAll) return;
+      /* Balão do banco de dados: mesma passada do onboarding, sem
+         scanner novo (a função mora no bloco dos cartões, abaixo). */
+      try { if (window.__lxDbBalloonScan) window.__lxDbBalloonScan(); } catch (e) {}
+      try { if (window.__lxOfflineDbScan) window.__lxOfflineDbScan(); } catch (e) {}
       lxObCss();
       var nodes = document.querySelectorAll(".view-enter");
       for (var i = 0; i < nodes.length; i++) {
@@ -3370,7 +3374,18 @@
         hapticsTitle: "Feedback tátil",
         hapticsText: "Uma vibração curtinha só nos momentos importantes: adicionar, assistido, favorito, confirmar nota, resultado da roleta, ligar/desligar um ajuste, erro/aviso e microfone. Nada em abrir detalhe, trocar de aba, rolar ou digitar.",
         toastDurationTitle: "Duração da notificação",
-        toastDurationText: "Quanto tempo o aviso fica na tela: de meio segundo a 4 segundos. Vale para os avisos do app e para os avisos da camada (toque longo, coleção, favorito). O padrão é 2,5 s."
+        toastDurationText: "Quanto tempo o aviso fica na tela: de meio segundo a 4 segundos. Vale para os avisos do app e para os avisos da camada (toque longo, coleção, favorito). O padrão é 2,5 s.",
+        dbTitle: "Banco de dados",
+        dbStar: "★ Cerca de 38 MB",
+        dbText: "Um banco guardado no aparelho, com títulos e biografias, para a busca responder bem mais rápido. Sem ele, o app fica mais leve e a busca continua funcionando do mesmo jeito, só um pouco mais devagar. Você pode mudar quando quiser.",
+        dbOn: "Banco ativado — a busca fica mais rápida.",
+        dbOff: "Banco desativado — o app fica mais leve.",
+        dbActivate: "Ativar",
+        dbDeactivate: "Não ativar",
+        dbLater: "Decidir depois",
+        dbBalloonTitle: "Quer a busca mais rápida?",
+        dbNoteTitle: "Novidade desta versão",
+        dbNote: "Agora a Lumière pode guardar um banco de dados no aparelho (★ cerca de 38 MB, títulos e biografias juntos) para a busca responder bem mais rápido. É opcional: sem ele, o app fica mais leve e a busca inteligente continua exatamente como antes, encontrando também o que não está no banco. Ative ou não no início ou em Ajustes, e mude quando quiser."
       },
       en: {
         geminiTitle: "Photo & video identification (APK)",
@@ -3400,7 +3415,18 @@
         hapticsTitle: "Haptic feedback",
         hapticsText: "One short vibration only at the moments that matter: adding, watched, favorite, confirming a rating, roulette result, switching a setting on/off, error/warning, and microphone. Nothing when opening a detail, switching tabs, scrolling or typing.",
         toastDurationTitle: "Notification duration",
-        toastDurationText: "How long a notice stays on screen: from half a second to 4 seconds. Applies to the app's notices and to the layer's notices (long press, collection, favorite). Default is 2.5 s."
+        toastDurationText: "How long a notice stays on screen: from half a second to 4 seconds. Applies to the app's notices and to the layer's notices (long press, collection, favorite). Default is 2.5 s.",
+        dbTitle: "Database",
+        dbStar: "★ About 38 MB",
+        dbText: "A database kept on the device, with titles and biographies, so search answers much faster. Without it, the app stays lighter and search keeps working the same way, just a little slower. You can change this whenever you like.",
+        dbOn: "Database on — search is faster.",
+        dbOff: "Database off — the app stays lighter.",
+        dbActivate: "Activate",
+        dbDeactivate: "Don't activate",
+        dbLater: "Decide later",
+        dbBalloonTitle: "Want faster search?",
+        dbNoteTitle: "New in this version",
+        dbNote: "Lumière can now keep a database on the device (★ about 38 MB, titles and biographies together) so search answers much faster. It is optional: without it, the app stays lighter and the smart search keeps working exactly as before, also finding what is not in the database. Turn it on or off at the start or in Settings, and change it whenever you like."
       }
     };
     function lxApkLang() { try { return loadDb().settings.language === "en" ? "en" : "pt"; } catch (e) { return "pt"; } }
@@ -3673,10 +3699,239 @@
       sec.appendChild(row);
       return sec;
     }
+    /* Cartão do banco de dados (build database-only, 2026-12-11):
+       a mesma pergunta do balão do início, morando nos Ajustes para
+       mudar quando quiser — estrela dourada, tamanho total, Ativar /
+       Não ativar ali mesmo, sem nomes de categorias. A nota da
+       versão (patch note) mora aqui também, para o Daniel ver nos
+       Dev Modes antes de ela acompanhar o banco na versão oficial. */
+    function lxDbBtnStyle(active) {
+      return "rounded-full px-4 py-2 text-sm font-bold "
+        + (active ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface)] text-[var(--text)]");
+    }
+    function lxDbCardSync() {
+      try {
+        var T = LX_APK_T[lxApkLang()];
+        var cards = document.querySelectorAll(".lx-db-card");
+        for (var i = 0; i < cards.length; i++) {
+          var choice = lxDbChoice();
+          var status = cards[i].querySelector(".lx-db-status");
+          if (status) status.textContent = choice === true ? T.dbOn : (choice === false ? T.dbOff : "");
+          var btns = cards[i].querySelectorAll("button");
+          for (var b = 0; b < btns.length; b++) {
+            var val = btns[b].getAttribute("data-lx-db-choice");
+            var active = (val === "on" && choice === true) || (val === "off" && choice === false);
+            btns[b].className = lxDbBtnStyle(active);
+            btns[b].setAttribute("aria-pressed", active ? "true" : "false");
+          }
+        }
+      } catch (e) { /* sem sincronizar, o cartão segue com o estado do clique */ }
+    }
+    function lxDbCard() {
+      var T = LX_APK_T[lxApkLang()];
+      var sec = document.createElement("div");
+      sec.className = "lx-db-card";
+      var h = document.createElement("h3");
+      h.className = "mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]";
+      h.textContent = T.dbTitle;
+      sec.appendChild(h);
+      var star = document.createElement("p");
+      star.className = "mb-1 text-sm font-bold";
+      star.style.color = "#D4A94E";
+      star.textContent = T.dbStar;
+      sec.appendChild(star);
+      var p = document.createElement("p");
+      p.className = "mb-2 text-sm leading-relaxed text-[var(--dim)]";
+      p.textContent = T.dbText;
+      sec.appendChild(p);
+      var row = document.createElement("div");
+      row.className = "flex items-center gap-2";
+      [["on", T.dbActivate, true], ["off", T.dbDeactivate, false]].forEach(function (opt) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("data-lx-db-choice", opt[0]);
+        btn.textContent = opt[1];
+        btn.addEventListener("click", function () {
+          lxDbSetChoice(opt[2]);
+          lxDbCardSync();
+        });
+        row.appendChild(btn);
+      });
+      sec.appendChild(row);
+      var status = document.createElement("p");
+      status.className = "lx-db-status mt-2 text-xs leading-relaxed text-[var(--dim)]";
+      sec.appendChild(status);
+      var noteH = document.createElement("p");
+      noteH.className = "mt-3 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]";
+      noteH.textContent = T.dbNoteTitle;
+      sec.appendChild(noteH);
+      var note = document.createElement("p");
+      note.className = "mt-1 text-sm leading-relaxed text-[var(--dim)]";
+      note.textContent = T.dbNote;
+      sec.appendChild(note);
+      setTimeout(lxDbCardSync, 0);
+      return sec;
+    }
+    /* Balão do início: pergunta uma vez, sem bloquear o fluxo. Mora
+       no escaneador do onboarding que já existe (lxObScan, com o
+       observador e o intervalo dele) — nenhum scanner novo. Aparece
+       a partir do segundo passo do onboarding, ou na tela principal
+       para quem já usava o app e nunca foi perguntado; nunca sobre
+       os Ajustes (lá mora o cartão) nem sobre a busca aberta.
+       "Decidir depois" cala o balão nesta sessão; a pergunta volta
+       na próxima abertura e fica sempre nos Ajustes. */
+    var lxDbBalloonDismissed = false;
+    function lxDbBalloonScan() {
+      try {
+        if (lxDbBalloonDismissed || lxDbChoice() !== null) return;
+        if (typeof document === "undefined" || !document.body || !document.querySelectorAll) return;
+        if (document.querySelector(".lx-db-balloon")) return;
+        var heads = document.querySelectorAll("h3");
+        for (var i = 0; i < heads.length; i++) {
+          var ht = (heads[i].textContent || "").trim();
+          if (ht === "Sobre" || ht === "About") return;
+        }
+        if (document.querySelector('input[placeholder*="Buscar"], input[placeholder*="Search"]')) return;
+        var onOnboarding = false;
+        var nodes = document.querySelectorAll(".view-enter");
+        for (var n = 0; n < nodes.length; n++) {
+          var step = 0;
+          try { step = window.__lxOnboarding ? window.__lxOnboarding.stepOf(nodes[n]) : 0; } catch (e) { step = 0; }
+          if (step >= 2) { onOnboarding = true; break; }
+        }
+        var onMain = false;
+        if (!onOnboarding) {
+          var btns = document.querySelectorAll("button");
+          var seenFilms = false, seenCollections = false;
+          for (var b = 0; b < btns.length; b++) {
+            var bt = (btns[b].textContent || "").trim();
+            if (bt === "Filmes" || bt === "Movies") seenFilms = true;
+            if (bt === "Coleções" || bt === "Collections") seenCollections = true;
+          }
+          onMain = seenFilms && seenCollections;
+        }
+        if (!onOnboarding && !onMain) return;
+        var T = LX_APK_T[lxApkLang()];
+        var box = document.createElement("div");
+        box.className = "lx-db-balloon";
+        box.setAttribute("role", "dialog");
+        box.setAttribute("aria-label", T.dbBalloonTitle);
+        box.style.position = "fixed";
+        box.style.left = "16px";
+        box.style.right = "16px";
+        box.style.bottom = "calc(88px + env(safe-area-inset-bottom, 0px))";
+        box.style.zIndex = "2147483000";
+        box.style.background = "var(--surface, #17171c)";
+        box.style.color = "var(--text, #F5F1E8)";
+        box.style.border = "1px solid var(--border, rgba(212,169,78,.35))";
+        box.style.borderRadius = "20px";
+        box.style.padding = "16px";
+        box.style.boxShadow = "0 18px 48px rgba(0,0,0,.45)";
+        var title = document.createElement("p");
+        title.className = "text-base font-bold";
+        title.textContent = T.dbBalloonTitle;
+        box.appendChild(title);
+        var star = document.createElement("p");
+        star.className = "mt-1 text-sm font-bold";
+        star.style.color = "#D4A94E";
+        star.textContent = T.dbStar;
+        box.appendChild(star);
+        var text = document.createElement("p");
+        text.className = "mt-1 text-sm leading-relaxed";
+        text.style.color = "var(--dim, #8A8A93)";
+        text.textContent = T.dbText;
+        box.appendChild(text);
+        var row = document.createElement("div");
+        row.className = "mt-3 flex items-center gap-2";
+        function closeBalloon() { try { if (box.parentElement) box.parentElement.removeChild(box); } catch (e) {} }
+        [["on", T.dbActivate, true], ["off", T.dbDeactivate, false]].forEach(function (opt) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.setAttribute("data-lx-db-choice", opt[0]);
+          btn.className = lxDbBtnStyle(opt[2]);
+          btn.textContent = opt[1];
+          btn.addEventListener("click", function () {
+            lxDbSetChoice(opt[2]);
+            closeBalloon();
+            lxDbCardSync();
+          });
+          row.appendChild(btn);
+        });
+        var later = document.createElement("button");
+        later.type = "button";
+        later.className = "px-2 py-2 text-sm font-semibold";
+        later.style.color = "var(--dim, #8A8A93)";
+        later.textContent = T.dbLater;
+        later.addEventListener("click", function () {
+          lxDbBalloonDismissed = true;
+          closeBalloon();
+        });
+        row.appendChild(later);
+        box.appendChild(row);
+        document.body.appendChild(box);
+      } catch (e) { /* sem o balão, a pergunta fica nos Ajustes */ }
+    }
+    try { window.__lxDbBalloonScan = lxDbBalloonScan; } catch (e) {}
+    /* Busca offline pelo banco (dev60, pedido do Daniel): offline, a
+       folha de adicionar desabilita Buscar/Importar e força o Manual
+       (App.tsx, AddSheet). Com o banco ativado, a busca normal volta
+       a existir sobre o banco no aparelho — então esta varredura, na
+       mesma passada do escaneador que já existe, reabilita SÓ a aba
+       Buscar (Importar continua offline), troca o aviso para dizer a
+       verdade nova e abre a folha já em Buscar uma única vez por
+       abertura (a marca no tablist impede lutar com quem tocar em
+       Manual depois). Sem banco, ou online, nada é tocado: o estado
+       do app segue como sempre foi. Vale para qualquer aba/categoria
+       — a folha é a mesma, só muda o tipo buscado. */
+    function lxOfflineDbScan() {
+      try {
+        if (typeof document === "undefined" || !document.querySelectorAll) return;
+        if (!lxOfflineNow()) return;
+        var lists = document.querySelectorAll('[role="tablist"]');
+        for (var i = 0; i < lists.length; i++) {
+          var btns = lists[i].querySelectorAll ? lists[i].querySelectorAll('button[role="tab"]') : [];
+          var buscar = null, manual = null, importar = null;
+          for (var b = 0; b < btns.length; b++) {
+            var t = (btns[b].textContent || "").trim();
+            if (t === "Buscar") buscar = btns[b];
+            else if (t === "Manual") manual = btns[b];
+            else if (t === "Importar") importar = btns[b];
+          }
+          if (!buscar || !manual) continue;
+          var notice = null;
+          var ps = document.querySelectorAll("p");
+          for (var q = 0; q < ps.length; q++) {
+            var pt = ps[q].textContent || "";
+            if (pt.indexOf("Você está offline") === 0 && (pt.indexOf("cadastro manual") >= 0 || pt.indexOf("banco de dados") >= 0)) { notice = ps[q]; break; }
+          }
+          if (lxDbEnabled()) {
+            if (buscar.disabled) buscar.disabled = false;
+            try { buscar.removeAttribute("disabled"); } catch (e) {}
+            if (notice) notice.textContent = "Você está offline — a busca usa o banco de dados guardado neste aparelho, e o cadastro manual continua aqui para o que não estiver nele. Foto e importação voltam quando a internet voltar.";
+            var marked = lists[i].getAttribute ? lists[i].getAttribute("data-lx-offline-db") : null;
+            if (!marked) {
+              try { lists[i].setAttribute("data-lx-offline-db", "1"); } catch (e) {}
+              if (manual.getAttribute && manual.getAttribute("aria-selected") === "true") {
+                try { buscar.click(); } catch (e) {}
+              }
+            }
+          } else {
+            if (!buscar.disabled) buscar.disabled = true;
+            if (importar && !importar.disabled) importar.disabled = true;
+            if (notice && notice.textContent.indexOf("banco de dados guardado") >= 0) {
+              notice.textContent = "Você está offline — o cadastro manual funciona agora, com os dados que você digitar. Busca, foto e importação voltam quando a internet voltar, e o que você adicionar aqui sincroniza sozinho.";
+            }
+            try { lists[i].removeAttribute("data-lx-offline-db"); } catch (e) {}
+          }
+        }
+      } catch (e) { /* sem a varredura, a folha segue no manual offline */ }
+    }
+    try { window.__lxOfflineDbScan = lxOfflineDbScan; } catch (e) {}
     function lxApkBuildCards() {
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
       wrap.className = "lx-apk-cards";
+      wrap.appendChild(lxDbCard());
       var geminiCard = lxApkFieldCard(T.geminiTitle, T.geminiText, T.geminiPh, function () { return lxApkGet("geminiApiKey") || ""; }, function (v) { lxApkSet("geminiApiKey", v || null); });
       if (lxGeminiKey()) {
         // Chave já salva: o campo da API some dos Ajustes (pedido do
@@ -3718,7 +3973,7 @@
       if (!aboutCard || !aboutCard.parentElement) return;
       var parent = aboutCard.parentElement;
       for (var c = 0; c < parent.children.length; c++) {
-        if (String(parent.children[c].className || "").indexOf("lx-apk-cards") >= 0) return;
+        if (String(parent.children[c].className || "").indexOf("lx-apk-cards") >= 0) { lxDbCardSync(); return; }
       }
       parent.insertBefore(lxApkBuildCards(), aboutCard);
     }
@@ -3918,6 +4173,11 @@
     return p;
   }
   function lxVerifyKindFresh(args) {
+    /* Identidade local do banco offline (wd:/kitsu:): não há fonte
+       para verificar sem rede — o tipo é o da aba onde se buscou,
+       que é o tipo do pacote consultado. */
+    if (args.imdbId && /^(wd|kitsu):/.test(String(args.imdbId))) return Promise.resolve(null);
+    try { if (lxDbOfflineSearch()) return Promise.resolve(null); } catch (e) {}
     if (args.tvmazeId && !args.imdbId) {
       return tvmazeShowById(args.tvmazeId).then(function (show) {
         if (!show) return null;
@@ -4116,21 +4376,23 @@
       ACTIONS.searchTitles = lxWrappedSearchTitles;
     }
   } catch (e) { /* sem o envoltório, a tag segue como a da aba */ }
-  /* Dedupe fast+refine (2026-12-09, 5ª rodada — busca congelando):
-     o app dispara searchTitles DUAS vezes por tecla (phase "fast" e
-     phase "refine", pelo React Query) e a camada rodava o pipeline
-     inteiro duas vezes — umas 30 idas à rede por tecla, vezes dois.
-     A fase só muda o sinalizador "partial" da resposta (que o app
-     nem lê); o trabalho é o mesmo. Chamadas iguais em voo
-     compartilham a mesma promessa: a segunda não dispara nada, só
-     espera a primeira. Sem debounce aqui — o app já debounceia a
-     digitação em 200 ms; isto só impede o trabalho duplicado. */
+  /* Dedupe de chamadas iguais em voo (2026-12-09, 5ª rodada — busca
+     congelando; chave corrigida na build do banco, 2026-12-11):
+     chamadas idênticas compartilham a mesma promessa. A chave inclui
+     a FASE e o estado do banco local: desde que a fase rápida virou
+     rápida de verdade (catálogo + banco, sem rajada ao vivo) e a
+     completa roda a busca inteligente inteira, fast e refine NÃO são
+     mais o mesmo trabalho — compartilhar a promessa entre elas faria
+     a busca nunca refinar. Idem ligar/desligar o banco no meio de
+     uma busca. Sem debounce aqui — o app já debounceia a digitação
+     em 200 ms; isto só impede o trabalho duplicado. */
   var LX_SEARCH_INFLIGHT = {};
   function lxSearchDedupeKey(args) {
     try {
       var q = String((args && args.query) || "").trim().toLowerCase();
       if (!q) return null;
-      return q + "|" + String((args && args.kind) || "") + "|" + String((args && args.lang) || "");
+      return q + "|" + String((args && args.kind) || "") + "|" + String((args && args.lang) || "")
+        + "|" + String((args && args.phase) || "") + "|" + (lxDbEnabled() ? "db1" : "db0");
     } catch (e) { return null; }
   }
   var lxOrigSearchTitlesDedupe = null;
@@ -6394,6 +6656,9 @@
   function lxBrAfterAdd(itemId) {
     try {
       if (!itemId) return;
+      /* Offline: classificação BR espera a internet voltar (o passe
+         da abertura resolve) — sem tentativa de rede à toa. */
+      try { if (lxOfflineNow()) return; } catch (e) {}
       var now = Date.now();
       LX_BR_ADD_TIMES.push(now);
       while (LX_BR_ADD_TIMES.length && now - LX_BR_ADD_TIMES[0] > 8000) LX_BR_ADD_TIMES.shift();

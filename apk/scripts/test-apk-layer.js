@@ -1168,11 +1168,14 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   store.set("lumiere-apk-v1", JSON.stringify({ geminiApiKey: "chave-de-teste" }));
   const cardsWithKey = global.__lxApkBuildCards();
   const textsWithKey = []; walkTexts(cardsWithKey, textsWithKey);
+  /* 17ª rodada: o cartão do banco de dados abre os cartões da camada;
+     o status do Gemini vem logo depois dele. */
   check("com chave salva, Ajustes mostra só o status e esconde o campo da API",
-    cardsWithKey.children[0].className === "lx-gemini-status"
+    cardsWithKey.children[0].className === "lx-db-card"
+    && cardsWithKey.children[1].className === "lx-gemini-status"
     && textsWithKey.join(" ").indexOf("configurada") >= 0
     && textsWithKey.join(" ").indexOf("Trocar chave") >= 0
-    && cardsWithKey.children[1].style.display === "none", textsWithKey);
+    && cardsWithKey.children[2].style.display === "none", textsWithKey);
   const photoWithKey = await callAction("identifyFromPhoto", { mimeType: "image/jpeg", dataBase64: Buffer.from("x").toString("base64") });
   check("com chave salva, a identificação usa a chave guardada (não pede outra)",
     !!photoWithKey.error && /respondeu com erro/.test(photoWithKey.error) && !/adicione sua chave/.test(photoWithKey.error), photoWithKey);
@@ -1409,11 +1412,14 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.localStorage.setItem = origSetItem;
   check("busca: nenhuma escrita síncrona do banco durante a busca (cache em lote)",
     writesDuringBurst === 0 && dbWrites <= 2, { writesDuringBurst, dbWrites });
-  // Dedupe fast+refine: o app dispara as duas fases por tecla; a
-  // segunda tem que pegar carona na primeira, sem dobrar a rede.
+  // Fases da busca (17ª rodada, build do banco): a fase rápida é
+  // rápida de verdade (catálogo + banco local, sem rajada ao vivo) e
+  // a completa roda a busca inteligente inteira. Elas NÃO compartilham
+  // mais a promessa — se compartilhassem, a busca nunca refinaria.
+  // O dedupe continua valendo para chamadas idênticas da mesma fase.
   netCalls = 0;
   await callAction("searchTitles", { query: "o senhor dos aneis", kind: "film", lang: "pt", phase: "fast" });
-  const callsSingle = netCalls;
+  const callsFast = netCalls;
   netCalls = 0;
   const pair = await Promise.race([
     Promise.all([
@@ -1422,10 +1428,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     ]),
     searchTimeout(10000),
   ]);
-  check("busca: fast+refine em paralelo compartilham 1 busca (sem dobrar a rede)",
+  check("busca: fase rápida sem rajada ao vivo e refine completa (sem dobrar)",
     pair !== "TIMEOUT" && Array.isArray(pair) && pair.length === 2
-    && JSON.stringify(pair[0].data.suggestions) === JSON.stringify(pair[1].data.suggestions)
-    && netCalls <= callsSingle + 2, { callsSingle, callsPair: netCalls });
+    && callsFast <= 2 && netCalls > callsFast, { callsFast, callsPair: netCalls });
   // Importação: a linha é pesquisada do mesmo jeito que a busca — o
   // clique em importar/pesquisar também travava pela mesma recursão.
   netCalls = 0;
@@ -1654,7 +1659,7 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   // salvava, sem acender nada; o ✎ criava a coleção mas o cartão
   // automático ficava na tela). O teste monta dois cartões
   // automáticos, roda a varredura e clica nos botões de verdade.
-  // 14ª rodada: o ✓ virou o aceitar de verdade (materializa na
+  // 14ª rodada Dev: o ✓ virou o aceitar de verdade (materializa na
   // hora) e o ✎ saiu da camada — pendente = só OK + X.
   function fakeCollEl(tag, cls, text) {
     const el = {

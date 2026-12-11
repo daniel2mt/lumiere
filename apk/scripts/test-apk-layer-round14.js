@@ -274,7 +274,7 @@ function dbSeed() {
     kv: {
       /* Cache da busca (10 min): a sugestão que a folha desenharia para "rambo"
          na aba Filmes — sem ele, o searchTitles precisaria de rede (OMDb/TVMaze). */
-      "search6:film:pt:rambo": { at: Date.now(), data: JSON.stringify([
+      "search7:db0:film:pt:rambo": { at: Date.now(), data: JSON.stringify([
         { sourceKey: "imdb:tt0137523", kind: "film", title: "Fight Club", titleLocal: "Clube da Luta", year: 1999, posterUrl: null, imdbId: "tt0137523", tvmazeId: null, via: "test" },
       ]) },
     },

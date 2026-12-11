@@ -29,7 +29,14 @@
       backupTime: "21:00", backupLastAt: 0, backupDue: false, tzOffsetMinutes: 180,
       animeTitleLang: "en", transitionsEnabled: true, gradientEnabled: true,
       forceOffline: false, interests: [], colorTheme: "projector", showRoulette: true,
-      showCollections: true, cacheLimitMb: 100, tmdbApiKey: "", tmdbSyncedAt: 0, fanartApiKey: ""
+      showCollections: true, cacheLimitMb: 100, tmdbApiKey: "", tmdbSyncedAt: 0, fanartApiKey: "",
+      /* Banco de dados local (opcional, 2026-12-11): null = ainda não
+         perguntado (o balão do início pergunta), true = ativado,
+         false = não ativado. Vive nos ajustes de propósito: o reset
+         zera os ajustes e a pergunta volta no onboarding, como deve
+         ser. Quem já usava o app ganha null pelo fillDefaultSettings
+         e é perguntado uma vez. */
+      databaseEnabled: null
     };
   }
   function defaultDb() {
@@ -296,7 +303,8 @@
       forceOffline: !!s.forceOffline, interests: Array.isArray(s.interests) ? s.interests : [],
       colorTheme: s.colorTheme, showRoulette: !!s.showRoulette, showCollections: !!s.showCollections,
       cacheLimitMb: s.cacheLimitMb, tmdbKeySet: !!(s.tmdbApiKey && s.tmdbApiKey.trim()),
-      tmdbSyncedAt: s.tmdbSyncedAt || 0, fanartKeySet: !!(s.fanartApiKey && s.fanartApiKey.trim())
+      tmdbSyncedAt: s.tmdbSyncedAt || 0, fanartKeySet: !!(s.fanartApiKey && s.fanartApiKey.trim()),
+      databaseEnabled: (s.databaseEnabled === true ? true : (s.databaseEnabled === false ? false : null))
     };
   }
   function computeBackupDue() {
@@ -911,6 +919,12 @@
   };
 
   ACTIONS.addFromSearch = function (args) {
+    /* Offline com banco (dev60): adiciona do registro local, sem
+       rede. Online, ou sem banco, insertFromSources como sempre. */
+    if (lxDbOfflineSearch()) {
+      var localAdd = lxDbAddOffline(args);
+      if (localAdd) return localAdd;
+    }
     return insertFromSources({ kind: args.kind, imdbId: args.imdbId, tvmazeId: args.tvmazeId,
       displayTitle: args.kind === "anime" ? null : (args.displayTitle || null) })
       .then(function (item) { return { item: item }; });
@@ -1021,6 +1035,11 @@
       "backupSchedule", "backupTime", "animeTitleLang", "transitionsEnabled", "gradientEnabled", "forceOffline",
       "colorTheme", "showRoulette", "showCollections", "cacheLimitMb", "interests"];
     fields.forEach(function (f) { if (args[f] !== undefined) s[f] = args[f]; });
+    if (args.databaseEnabled !== undefined) {
+      s.databaseEnabled = (args.databaseEnabled === true ? true : (args.databaseEnabled === false ? false : null));
+      if (s.databaseEnabled === true) lxDbPreload();
+      else lxDbUnload();
+    }
     if (args.tzOffsetMinutes !== undefined) s.tzOffsetMinutes = args.tzOffsetMinutes;
     if (args.tmdbApiKey !== undefined) s.tmdbApiKey = args.tmdbApiKey;
     if (args.fanartApiKey !== undefined) s.fanartApiKey = args.fanartApiKey;
@@ -1180,6 +1199,362 @@
     });
     return out;
   }
+  /* ---------- Banco de dados local (opcional, 2026-12-11) ----------
+     Um acréscimo para a busca ficar mais rápida — NUNCA um substituto
+     da busca inteligente. Com o banco ativado, ele entra como mais
+     uma fonte dentro de collectSuggestions(), no mesmo jobs[], no
+     mesmo entries[], passando pelo mesmo merge/dedupe/ranking de
+     sempre; nenhuma fonte ao vivo é desligada, atrasada ou
+     condicionada a ele. Título fora do banco continua sendo achado
+     pela busca ao vivo, em português ou inglês, com a mesma
+     tolerância a erro de digitação de antes.
+     O dado chega pronto de scripts/build-lumiere-db.js (um
+     transformador único, com portão de validação, a partir dos
+     JSONL canônicos): pacotes versionados por aba + bios separadas,
+     nomes já normalizados, popularidade em percentil dentro do
+     tipo. Nada é corrigido aqui dentro — correção de dado é no
+     transformador ou na fonte, nunca remendo em runtime.
+     Carregamento preguiçoso: sem ativar, nenhum pacote é buscado nem
+     parseado (custo zero). Ativado, só o pacote da aba buscada
+     carrega, uma vez, e fica em memória; bios só quando uma bio é
+     pedida. Desativar libera a memória. Os pacotes nunca vão para o
+     localStorage (quota e escrita síncrona matariam o WebView).
+     Sugestão do banco só entra na lista com id utilizável
+     (imdbId/tvmazeId): prévia, pôster e adicionar exigem um dos
+     dois, e linha morta na busca é pior que linha nenhuma. Filme,
+     novela e drama só têm QID no banco — resolvem em lote pelo
+     mesmo wikidataEntitiesCore de sempre (busca Wikidata comum,
+     não é classificação). Anime só-Kitsu sem id utilizável não
+     vira sugestão; o nome dele semeia as fontes ao vivo pelo
+     caminho normal da consulta. */
+  var LX_DB_FILES = {
+    film: "assets/db/lumiere-db-v1-film.json",
+    series: "assets/db/lumiere-db-v1-series.json",
+    anime: "assets/db/lumiere-db-v1-anime.json",
+    bios: "assets/db/lumiere-db-v1-bios.json"
+  };
+  var lxDbState = {};
+  var lxDbLastQuery = null;
+  function lxDbChoice() {
+    try {
+      var v = loadDb().settings.databaseEnabled;
+      return v === true ? true : (v === false ? false : null);
+    } catch (e) { return null; }
+  }
+  function lxDbEnabled() { return lxDbChoice() === true; }
+  /* Offline de verdade para a camada: sem rede (navigator.onLine
+     falso) ou modo offline forçado nos Ajustes — o mesmo "offline"
+     que a folha de adicionar enxerga. É ele que decide quando o
+     banco local vira a busca normal (dev60, pedido do Daniel):
+     offline + banco ativado, a busca consulta catálogo + banco no
+     aparelho e nenhuma fonte ao vivo é chamada; online, nada muda. */
+  function lxOfflineNow() {
+    try {
+      if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return true;
+    } catch (e) {}
+    try { return !!(loadDb().settings && loadDb().settings.forceOffline); } catch (e) { return false; }
+  }
+  function lxDbOfflineSearch() { return lxDbEnabled() && lxOfflineNow(); }
+  /* Mesma normalização do transformador (build-lumiere-db.js):
+     minúsculas, sem acento, e letras de qualquer alfabeto
+     preservadas — o normTitle apaga hangul/kana, e título coreano
+     ou japonês do banco precisa continuar buscável pelo nome
+     original. Para alfabeto latino os dois coincidem. */
+  function lxDbNorm(t) {
+    try {
+      return String(t || "").toLowerCase().normalize("NFD")
+        .replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    } catch (e) { return normTitle(t); }
+  }
+  function lxDbLoad(kind) {
+    var st = lxDbState[kind];
+    if (st && st.rows) return Promise.resolve(st.rows);
+    if (st && st.promise) return st.promise;
+    if (!LX_DB_FILES[kind]) return Promise.resolve(null);
+    st = lxDbState[kind] = { rows: null, promise: null, error: null };
+    st.promise = realFetch(LX_DB_FILES[kind])
+      .then(function (r) { if (!r.ok) throw new Error("http " + r.status); return r.json(); })
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length) throw new Error("pacote vazio");
+        st.rows = rows; st.promise = null;
+        return rows;
+      })
+      .catch(function (e) {
+        /* Pacote que falha não pode quebrar a busca: a fonte local
+           simplesmente não contribui desta vez, e a próxima busca
+           tenta de novo. */
+        st.error = String(e && e.message || e); st.promise = null;
+        return null;
+      });
+    return st.promise;
+  }
+  function lxDbUnload() { lxDbState = {}; }
+  function lxDbPreload() {
+    /* Depois de ativar, os pacotes de títulos carregam em segundo
+       plano, um de cada vez, para a primeira busca de cada aba já
+       nascer rápida. Bios ficam de fora: só ao tocar numa pessoa. */
+    var kinds = ["film", "series", "anime"], i = 0;
+    function next() {
+      if (i >= kinds.length || !lxDbEnabled()) return;
+      lxDbLoad(kinds[i++]).then(function () { setTimeout(next, 350); });
+    }
+    setTimeout(next, 600);
+  }
+  function lxDbSetChoice(v) {
+    var s = loadDb().settings;
+    s.databaseEnabled = (v === true ? true : (v === false ? false : null));
+    saveDb();
+    if (s.databaseEnabled === true) lxDbPreload();
+    else lxDbUnload();
+    return s.databaseEnabled;
+  }
+  /* Pontua um registro do banco contra a consulta já normalizada.
+     As mesmas leituras abertas da busca ao vivo: artigo inicial não
+     conta, parte do título (nome principal ou subtítulo — já vêm
+     como nomes normalizados extras do transformador) vale como
+     acerto, e a popularidade só desempata, nunca manda. */
+  function lxDbScoreRow(row, qn, qc, qTokens, yearHint) {
+    var norms = String(row[row.length - 1] || "").split("\u0001");
+    var best = 0;
+    for (var i = 0; i < norms.length; i++) {
+      var n = norms[i];
+      if (!n) continue;
+      var sc = 0;
+      if (n === qn) sc = 100;
+      else if (qc && stripLeadArticle(n) === qc) sc = 96;
+      else if (n.indexOf(qn) === 0) sc = 84;
+      else if (qc && qc.length >= 3 && stripLeadArticle(n).indexOf(qc) === 0) sc = 80;
+      else if (qTokens.length > 1 && qTokens.every(function (t) { return (" " + n + " ").indexOf(" " + t + " ") >= 0; })) sc = 76;
+      else if (qn.length >= 3 && n.indexOf(qn) >= 0) sc = 68;
+      if (sc > best) best = sc;
+    }
+    if (!best) return 0;
+    if (yearHint !== null && row[5]) {
+      if (row[5] === yearHint) best += 14;
+      else if (Math.abs(row[5] - yearHint) <= 1) best += 6;
+      else best -= 18;
+    }
+    return best + (row[6] || 0) / 100;
+  }
+  function lxDbCandidates(rows, titleQ, yearHint, allowFuzzy) {
+    var qn = lxDbNorm(titleQ);
+    if (!qn) return [];
+    var qc = stripLeadArticle(qn);
+    var qTokens = qn.split(" ").filter(Boolean);
+    var scored = [], seenRow = {};
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var joined = String(row[row.length - 1] || "");
+      /* Pré-filtro barato sobre os nomes normalizados juntos: a
+         varredura inteira do pacote custa poucos milissegundos, e
+         só quem passa daqui ganha a pontuação completa. */
+      var pass = joined.indexOf(qn) >= 0
+        || (qc && qc.length >= 3 && joined.indexOf(qc) >= 0)
+        || (qTokens.length > 1 && qTokens.every(function (t) { return joined.indexOf(t) >= 0; }));
+      if (!pass) continue;
+      var sc = lxDbScoreRow(row, qn, qc, qTokens, yearHint);
+      if (sc >= 60) { scored.push({ row: row, score: sc }); seenRow[row[0]] = true; }
+    }
+    /* Erro de digitação: só na fase completa (a fase rápida é
+       conservadora de propósito — o que ela mostra fica na lista
+       mesmo depois do refine) e só quando o acerto limpo foi
+       pouco. Pré-filtro pelo começo de uma palavra longa da
+       consulta, para não pagar distância de edição em 49 mil
+       registros a cada tecla; quem corrige o resto é a busca ao
+       vivo, que continua rodando inteira. */
+    var strong = scored.filter(function (c) { return c.score >= 84; }).length;
+    if (allowFuzzy && strong < 3 && qn.length >= 4) {
+      var prefs = qTokens.filter(function (t) { return t.length >= 5; })
+        .map(function (t) { return t.slice(0, 3); });
+      if (prefs.length) {
+        for (var j = 0; j < rows.length; j++) {
+          var r2 = rows[j];
+          if (seenRow[r2[0]]) continue;
+          var j2 = String(r2[r2.length - 1] || "");
+          var near = prefs.some(function (p) {
+            return j2.indexOf(p) === 0 || j2.indexOf(" " + p) >= 0 || j2.indexOf("\u0001" + p) >= 0;
+          });
+          if (!near) continue;
+          var norms2 = j2.split("\u0001");
+          var hit = norms2.some(function (n) { return fuzzyTitleHit(qn, n); });
+          if (!hit) continue;
+          var sc2 = 62 + (r2[6] || 0) / 100;
+          if (yearHint !== null && r2[5]) sc2 += (r2[5] === yearHint ? 14 : (Math.abs(r2[5] - yearHint) <= 1 ? 6 : -18));
+          if (sc2 >= 55) scored.push({ row: r2, score: sc2 });
+        }
+      }
+    }
+    scored.sort(function (a, b) { return b.score - a.score; });
+    return scored.slice(0, 14);
+  }
+  /* Candidatos do banco viram sugestões no formato de sempre, já
+     com id utilizável. Devolve também o melhor acerto limpo, para
+     a busca ao vivo poder consultar as fontes em inglês pelo nome
+     original quando a consulta veio em português. */
+  function lxDbSuggestions(titleQ, kind, lang, yearHint, allowFuzzy) {
+    if (!lxDbEnabled()) return Promise.resolve({ suggestions: [], seed: null });
+    return lxDbLoad(kind).then(function (rows) {
+      if (!rows) return { suggestions: [], seed: null };
+      var cands = lxDbCandidates(rows, titleQ, yearHint, allowFuzzy);
+      lxDbLastQuery = { query: titleQ, kind: kind, candidates: cands.length, at: Date.now() };
+      if (!cands.length) return { suggestions: [], seed: null };
+      var seed = null;
+      if (cands[0].score >= 96 && cands[0].row[1]
+          && lxDbNorm(cands[0].row[1]) !== lxDbNorm(titleQ)) {
+        seed = cands[0].row[1];
+      }
+      /* Offline (dev60): resolver QID -> IMDb exige rede, então a
+         sugestão do banco nasce com a identidade do próprio banco
+         (wd:/kitsu:/tvmaze: no canal imdbId, que é o único campo de
+         texto que a folha devolve ao adicionar/prévia). A camada
+         reconhece esse prefixo e adiciona/mostra a prévia a partir
+         do registro local, sem rede e sem gravar id falso no item.
+         Online, o caminho é o de sempre: QID resolvido na rede e
+         sugestão só com id utilizável. */
+      var offlineDb = lxOfflineNow();
+      var qids = [];
+      if (!offlineDb) cands.forEach(function (c) {
+        if (String(c.row[0]).indexOf("wd:") === 0) qids.push(String(c.row[0]).slice(3));
+      });
+      var resolveP = qids.length ? wikidataEntitiesCore(qids) : Promise.resolve({});
+      return resolveP.then(function (coreMap) {
+        var out = [];
+        cands.forEach(function (c) {
+          var row = c.row, id = String(row[0]);
+          var original = row[1], pt = row[2], en = row[3];
+          var title = en || original;
+          var titleLocal = (pt && lxDbNorm(pt) !== lxDbNorm(title)) ? pt : null;
+          var year = row[5] || null;
+          var imdbId = null, tvmazeId = null, sourceKey = null;
+          if (id.indexOf("tvmaze:") === 0) {
+            tvmazeId = Number(id.slice(7)) || null;
+            if (tvmazeId) sourceKey = "maze:" + tvmazeId;
+          } else if (id.indexOf("wd:") === 0) {
+            var core = coreMap[id.slice(3)];
+            if (core && core.imdbId) {
+              imdbId = core.imdbId;
+              sourceKey = "imdb:" + imdbId;
+              if (!year && core.year) year = core.year;
+              if (!titleLocal && core.ptName && lxDbNorm(core.ptName) !== lxDbNorm(title)) titleLocal = core.ptName;
+            }
+          }
+          if (!sourceKey && offlineDb) {
+            sourceKey = id;
+            if (id.indexOf("wd:") === 0 || id.indexOf("kitsu:") === 0) imdbId = id;
+          }
+          /* Sem id utilizável, não entra: prévia/adicionar
+             quebrariam. O acerto ainda pode ter semeado a busca
+             ao vivo pelo nome original (seed, acima). Offline, a
+             identidade local acima é utilizável pela camada. */
+          if (!sourceKey) return;
+          out.push({ sourceKey: sourceKey, kind: kind, title: title, titleLocal: titleLocal,
+            year: year, posterUrl: null, imdbId: imdbId, tvmazeId: tvmazeId, via: "Banco" });
+        });
+        return { suggestions: out, seed: seed };
+      });
+    }).catch(function () { return { suggestions: [], seed: null }; });
+  }
+  /* Bio do banco: só o texto e a ocupação — foto e destaques
+     continuam ao vivo (sugestão de pessoa nunca é guardada, regra
+     do esquema). Casamento por nome normalizado exato entre nome,
+     nome em português e nome em inglês; entre homônimos, o de mais
+     sitelinks (o pacote já vem ordenado assim). */
+  function lxDbBio(name, lang) {
+    if (!lxDbEnabled() || !name) return Promise.resolve(null);
+    return lxDbLoad("bios").then(function (rows) {
+      if (!rows) return null;
+      var qn = lxDbNorm(name);
+      if (!qn) return null;
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var norms = String(row[row.length - 1] || "").split("\u0001");
+        if (norms.indexOf(qn) < 0) continue;
+        var occ = (lang === "en" ? (row[7] || row[6]) : (row[6] || row[7])) || null;
+        return { bioText: row[4] || null, bioLang: row[5] || null, occupation: occ };
+      }
+      return null;
+    }).catch(function () { return null; });
+  }
+  /* Registro do banco pelo id local (dev60): prévia e adicionar
+     offline leem nome/ano/subtipo daqui, do pacote já no aparelho.
+     O pacote da aba é o mesmo da busca — nenhuma fonte nova. */
+  function lxDbRowById(kind, dbId) {
+    if (!dbId) return Promise.resolve(null);
+    var kinds = kind && LX_DB_FILES[kind] ? [kind] : ["film", "series", "anime"];
+    var chain = Promise.resolve(null);
+    kinds.forEach(function (k) {
+      chain = chain.then(function (found) {
+        if (found) return found;
+        return lxDbLoad(k).then(function (rows) {
+          if (!rows) return null;
+          for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === String(dbId)) return { kind: k, row: rows[i] };
+          return null;
+        });
+      });
+    });
+    return chain.catch(function () { return null; });
+  }
+  function lxDbIdOf(args) {
+    if (!args) return null;
+    if (typeof args.imdbId === "string" && /^(wd|kitsu):/.test(args.imdbId)) return args.imdbId;
+    if (args.tvmazeId !== null && args.tvmazeId !== undefined) return "tvmaze:" + args.tvmazeId;
+    return null;
+  }
+  function lxDbDetailFromRow(found, lang) {
+    var row = found.row;
+    var original = row[1], pt = row[2], en = row[3];
+    var title = en || original;
+    var titleLocal = (pt && lxDbNorm(pt) !== lxDbNorm(title)) ? pt : null;
+    return { title: title, titleLocal: titleLocal, year: row[5] || null, endYear: null,
+      director: null, writers: [], castNames: [], genres: [], countries: [],
+      runtimeMin: null, synopsisPt: null, synopsisEn: null, scores: [], posterUrl: null };
+  }
+  function lxDbAddOffline(args) {
+    var dbId = lxDbIdOf(args);
+    if (!dbId) return null;
+    return lxDbRowById(args.kind, dbId).then(function (found) {
+      if (!found) throw new Error("Não encontrei esse título no banco de dados do aparelho.");
+      var row = found.row;
+      var kind = args.kind || found.kind;
+      var original = row[1], pt = row[2], en = row[3], ja = row[4];
+      var title = kind === "anime" ? (en || original) : (args.displayTitle || pt || en || original);
+      var existing = findExistingItem({ kind: kind, tvmazeId: dbId.indexOf("tvmaze:") === 0 ? Number(dbId.slice(7)) : null,
+        title: title, year: row[5] || null });
+      if (!existing) existing = findExistingItem({ kind: kind, title: original, year: row[5] || null });
+      if (existing) return { item: dto(existing) };
+      var subtype = row.length > 7 && (row[7] === "n" || row[7] === "d") ? row[7] : null;
+      var item = newItem({
+        kind: kind, title: title, originalTitle: original,
+        titleEn: en || null, titleJp: ja || null, year: row[5] || null,
+        tvmazeId: dbId.indexOf("tvmaze:") === 0 ? (Number(dbId.slice(7)) || null) : null,
+        dramaKind: subtype === "n" ? "novela" : (subtype === "d" ? "dorama" : null)
+      });
+      return { item: dto(item) };
+    });
+  }
+  /* Diagnóstico discreto, no padrão da casa: sem ele, depurar o
+     banco no aparelho vira adivinhação. */
+  try {
+    window.__lxDb = {
+      choice: lxDbChoice,
+      setChoice: lxDbSetChoice,
+      enabled: lxDbEnabled,
+      load: lxDbLoad,
+      files: LX_DB_FILES,
+      status: function () {
+        var out = {};
+        Object.keys(LX_DB_FILES).forEach(function (k) {
+          var st = lxDbState[k];
+          out[k] = st ? (st.rows ? st.rows.length : (st.error ? "erro: " + st.error : "carregando")) : "não carregado";
+        });
+        return out;
+      },
+      lastQuery: function () { return lxDbLastQuery; },
+      offlineNow: lxOfflineNow,
+      offlineSearch: lxDbOfflineSearch
+    };
+  } catch (e) { /* sem diagnóstico, o banco segue igual */ }
+
   /* ---------- Wikidata direto: núcleo, pôster e família ----------
      A correção que faltava: quase tudo na busca passava pelo OMDb —
      os títulos do Wikidata só viravam sugestão depois de confirmados
@@ -1697,18 +2072,24 @@
      falha não muda o formato do resultado; ela só deixa de contribuir
      naquela vez, e as tentativas de novo (fetchJsonRetry) fazem até
      isso ser raro. */
-  function collectSuggestions(query, kind, lang) {
+  function collectSuggestions(query, kind, lang, phase) {
     var rawQ = String(query || "").trim();
     var yearHint = null, titleQ = rawQ;
     var ym = rawQ.match(/^(.*?)[,\s]+(19\d{2}|20\d{2})$/);
     if (ym && ym[1].trim().length >= 2) { titleQ = ym[1].trim(); yearHint = Number(ym[2]); }
-    /* "search6": a chave muda de versão a cada correção grande da
-       busca — a "search5" ainda guardava os resultados empobrecidos
-       da era em que tudo dependia do OMDb (ver a nota na gravação do
-       cache, abaixo) — as entradas antigas são abandonadas de uma
-       vez, sem esperar os 10 minutos de validade. */
-    var cacheKey = "search6:" + kind + ":" + lang + ":" + rawQ.toLowerCase();
-    var cached = kvGet(cacheKey, 10 * 60 * 1000);
+    var qn = normTitle(titleQ);
+    /* "search7": a chave muda de versão a cada correção grande da
+       busca — e agora carrega o estado do banco local, para ligar ou
+       desligar o banco não servir por 10 minutos o resultado da
+       outra configuração. As entradas antigas são abandonadas de
+       uma vez, sem esperar a validade. */
+    var dbOn = lxDbEnabled();
+    var offlineDb = dbOn && lxOfflineNow();
+    var cacheKey = "search7:" + (dbOn ? "db1:" : "db0:") + kind + ":" + lang + ":" + rawQ.toLowerCase();
+    /* Offline com banco: nem lê nem grava o cache da busca online —
+       ele guarda sugestões com id de rede, que offline não adicionam,
+       e congelaria a resposta pobre/p rica de outro momento. */
+    var cached = offlineDb ? null : kvGet(cacheKey, 10 * 60 * 1000);
     if (cached !== null) { try { var p = JSON.parse(cached); if (Array.isArray(p) && p.length) return Promise.resolve(p); } catch (e) { /* live */ } }
     var entries = [];
     function addOmdb(rows, prio, via) {
@@ -1765,6 +2146,53 @@
     var jobs = [];
     var local = localIndexSuggestions(titleQ, kind);
     local.forEach(function (s) { entries.push({ prio: 0, sug: s }); });
+    /* Banco local (se ativado): mais uma fonte, com prioridade alta
+       mas não absoluta, fundida pelo mesmo merge de sempre. Na fase
+       rápida ele é a resposta (catálogo + banco, sem rajada ao
+       vivo) — é aí que a velocidade aparece; na fase completa ele
+       soma com TODAS as fontes ao vivo, que rodam inteiras do mesmo
+       jeito, com o banco ligado ou desligado. Se o pacote ainda
+       está carregando, a fase rápida espera no máximo 1,5 s e
+       devolve o catálogo: o refine traz o banco logo em seguida. */
+    var dbJob = null;
+    if (dbOn) {
+      /* Offline, o banco é a busca normal: tolerância a erro de
+         digitação já na fase rápida (não há refine ao vivo depois). */
+      dbJob = lxDbSuggestions(titleQ, kind, lang, yearHint, offlineDb || phase !== "fast")
+        .then(function (res) {
+          res.suggestions.forEach(function (s) { entries.push({ prio: 1, sug: s }); });
+          return res;
+        }).catch(function () { return { suggestions: [], seed: null }; });
+    }
+    if (phase === "fast" || offlineDb) {
+      /* Offline + banco: catálogo + banco e mais nada — nenhuma
+         fonte ao vivo é chamada, nas duas fases. Sem banco ou
+         online, o caminho é exatamente o de antes. */
+      var fastP = dbJob ? (offlineDb ? dbJob : Promise.race([dbJob, delayMs(1500)])) : Promise.resolve(null);
+      return fastP.then(function () { return finishSearch(); });
+    }
+    if (dbJob) {
+      jobs.push(dbJob.then(function (res) {
+        /* Acerto limpo do banco pelo nome em português: as fontes
+           que só indexam inglês são consultadas também pelo nome
+           original — o mesmo gesto do identificador, sem depender
+           dele. A fusão junta as duplicadas. */
+        if (!res || !res.seed) return null;
+        var seed = res.seed, subs = [];
+        if (kind === "film") {
+          subs.push(omdbSearch(seed, "movie").then(function (rows) { addOmdb(rows, 1, seed); }));
+          subs.push(tmdbSearchTitles(seed, kind, lang, yearHint).then(function (rows) { addTmdb(rows, 1); }));
+        } else if (kind === "series") {
+          subs.push(tvmazeSearch(seed).then(function (rows) { addMaze(rows, 1, seed); }));
+          subs.push(tmdbSearchTitles(seed, kind, lang, yearHint).then(function (rows) { addTmdb(rows, 1); }));
+        } else {
+          subs.push(tvmazeSearch(seed).then(function (rows) { addMaze(rows, 1, seed); }));
+          subs.push(jikanSearch(seed).then(function (rows) { addJikan(rows, 2, seed); }));
+          subs.push(tmdbSearchTitles(seed, kind, lang, yearHint).then(function (rows) { addTmdb(rows, 2); }));
+        }
+        return Promise.all(subs);
+      }).catch(function () { return null; }));
+    }
     /* Identificação primeiro: resolvido o título em português para a
        obra, a sugestão dela entra direto — e as fontes que só indexam
        inglês (OMDb, TVMaze, Jikan) são consultadas de novo com o
@@ -1895,10 +2323,13 @@
       }
       return Promise.all(subs);
     }).catch(function () { /* sem Wikipédia, o resto fica */ }));
-    var qn = normTitle(titleQ);
-    return Promise.all(jobs).then(function () {
-      var imdbIds = entries.map(function (e) { return e.sug.imdbId; }).filter(Boolean);
-      return wikidataLocalizedTitles(imdbIds, lang).then(function (loc) {
+    return Promise.all(jobs).then(function () { return finishSearch(); });
+    /* Fechamento único da busca — fase rápida e fase completa
+       passam pelo MESMO merge/dedupe/ranking/cache. É o que impede
+       a fase rápida de virar uma segunda busca com regras próprias. */
+    function finishSearch() {
+      var imdbIds = entries.map(function (e) { return e.sug.imdbId; }).filter(function (id) { return id && /^tt\d+$/.test(id); });
+      return (offlineDb ? Promise.resolve({}) : wikidataLocalizedTitles(imdbIds, lang)).then(function (loc) {
         entries.forEach(function (e, idx) {
           var s = e.sug;
           if (s.imdbId && loc[s.imdbId] && normTitle(loc[s.imdbId]) !== normTitle(s.title)) s.titleLocal = loc[s.imdbId];
@@ -1977,7 +2408,12 @@
              com a rede já boa. Era o "sem o O só aparece o meu; com o
              O aparece tudo": o texto com o O era outra chave de cache
              e buscava ao vivo. */
-          if (sv.sug.via !== "Catálogo" && (sv.exact || sv.partial || sv.wd || sv.fuzzy || (sv.sim || 0) >= 0.8)) strong = true;
+          /* Acerto só do banco local também não conta como forte,
+             pela mesma razão: ele existe sem rede, e guardar a
+             resposta de um momento offline congelaria a busca
+             pobre por 10 minutos. O banco é rápido o bastante para
+             não precisar desse cache. */
+          if (sv.sug.via !== "Catálogo" && sv.sug.via !== "Banco" && (sv.exact || sv.partial || sv.wd || sv.fuzzy || (sv.sim || 0) >= 0.8)) strong = true;
           /* Na busca de filmes, o TVmaze (base de séries) é só o último
              recurso: ele só entra como sugestão nova se as fontes de
              cinema acharam quase nada — nunca para encher uma lista boa. */
@@ -1989,7 +2425,7 @@
            exato/parcial ou o título canônico do Wikidata). Guardar uma
            resposta fraca — de uma hora em que uma fonte falhou — fazia
            a mesma busca "não funcionar" por 10 minutos seguidos. */
-        if (out.length && strong) kvPut(cacheKey, JSON.stringify(out));
+        if (out.length && strong && !offlineDb) kvPut(cacheKey, JSON.stringify(out));
         /* O dicionário do identificador aprende com a busca: todo
            título local confirmado vira endereço da obra, e quando o
            primeiro resultado é exatamente o que foi digitado, a
@@ -2006,16 +2442,17 @@
         }
         return out;
       });
-    });
+    }
   }
   ACTIONS.searchTitles = function (args) {
-    return collectSuggestions(args.query, args.kind, args.lang)
+    return collectSuggestions(args.query, args.kind, args.lang, args.phase)
       .then(function (suggestions) { return { suggestions: suggestions, partial: args.phase === "fast" }; });
   };
   ACTIONS.fetchSuggestionPosters = function (args) {
     return Promise.all(args.items.map(function (it) {
       var p = Promise.resolve(null);
-      if (it.imdbId) p = omdbById(it.imdbId).then(function (d) { return d ? d.poster : null; })
+      if (lxDbOfflineSearch()) return p.then(function (posterUrl) { return { sourceKey: it.sourceKey, posterUrl: posterUrl }; });
+      if (it.imdbId && /^tt\d+$/.test(it.imdbId)) p = omdbById(it.imdbId).then(function (d) { return d ? d.poster : null; })
         .then(function (poster) {
           if (poster) return poster;
           /* OMDb fora do ar não pode mais significar "sem pôster":
@@ -2047,6 +2484,13 @@
   };
   ACTIONS.getSuggestionDetail = function (args) {
     var lang = args.lang || "pt";
+    if (lxDbOfflineSearch()) {
+      var dbId = lxDbIdOf(args);
+      if (dbId) return lxDbRowById(args.kind, dbId).then(function (found) {
+        if (!found) throw new Error("Não encontrei esse título no banco de dados do aparelho.");
+        return lxDbDetailFromRow(found, lang);
+      });
+    }
     var base = args.imdbId ? omdbById(args.imdbId) : Promise.resolve(null);
     return base.then(function (omdb) {
       if (omdb) {
@@ -2183,21 +2627,36 @@
   };
   ACTIONS.getPersonBio = function (args) {
     var host = (args.lang === "pt" ? "pt" : "en") + ".wikipedia.org";
+    /* Bio do banco local (se ativado) em paralelo: ela preenche o
+       texto quando a Wikipédia não tem artigo ou falha, e traz a
+       ocupação. Foto e destaques continuam ao vivo — o banco guarda
+       só a bio, nunca sugestões. Sem banco, caminho idêntico ao de
+       antes. */
+    var dbBioP = lxDbBio(args.name, args.lang);
+    function withDbBio(result) {
+      return dbBioP.then(function (dbBio) {
+        if (dbBio) {
+          if (!result.bioText && dbBio.bioText) { result.bioText = dbBio.bioText; result.bioLang = dbBio.bioLang; }
+          if (!result.occupation && dbBio.occupation) result.occupation = dbBio.occupation;
+        }
+        return result;
+      }).catch(function () { return result; });
+    }
     return fetchJson("https://" + host + "/w/api.php?action=opensearch&format=json&origin=*&limit=1&search=" + encodeURIComponent(args.name))
       .then(function (d) {
         var title = (Array.isArray(d) && Array.isArray(d[1]) && d[1][0]) ? d[1][0] : null;
-        if (!title) return { photoUrl: null, bioText: null, bioLang: null, birthDate: null, deathDate: null, occupation: null, highlights: [] };
+        if (!title) return withDbBio({ photoUrl: null, bioText: null, bioLang: null, birthDate: null, deathDate: null, occupation: null, highlights: [] });
         return fetchJson("https://" + host + "/api/rest_v1/page/summary/" + encodeURIComponent(title.replace(/ /g, "_")))
           .then(function (s) {
             var photo = isRecord(s["thumbnail"]) ? str(s["thumbnail"]["source"]) : null;
             if (photo) photo = photo.replace(/\/\d+px-/, "/400px-");
             return personWorks(args.name, "any", args.lang, null, "", null, []).then(function (works) {
-              return { photoUrl: photo, bioText: str(s["extract"]), bioLang: str(s["extract"]) ? args.lang : null,
-                birthDate: null, deathDate: null, occupation: null, highlights: works.slice(0, 4) };
+              return withDbBio({ photoUrl: photo, bioText: str(s["extract"]), bioLang: str(s["extract"]) ? args.lang : null,
+                birthDate: null, deathDate: null, occupation: null, highlights: works.slice(0, 4) });
             });
           });
       }).catch(function () {
-        return { photoUrl: null, bioText: null, bioLang: null, birthDate: null, deathDate: null, occupation: null, highlights: [] };
+        return withDbBio({ photoUrl: null, bioText: null, bioLang: null, birthDate: null, deathDate: null, occupation: null, highlights: [] });
       });
   };
   ACTIONS.getCast = function (args) {

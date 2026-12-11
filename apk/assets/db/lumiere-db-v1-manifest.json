@@ -1,0 +1,48 @@
+{
+  "dataset": "lumiere-db-v1-101884+108",
+  "schema": 1,
+  "lote108": true,
+  "geradoEm": "2026-12-11T09:29:02.798Z",
+  "titulos": 104070,
+  "porTipo": {
+    "film": 48904,
+    "series": 47912,
+    "anime": 6508,
+    "novela": 552,
+    "drama": 194
+  },
+  "bios": 20077,
+  "bytesOrigem": 38688656,
+  "defeitosConhecidos": {
+    "titulosSemAno": 952,
+    "ptBrIgualEnUs": 489,
+    "duplicatasProvaveisTituloAno": 174,
+    "nota": "Lote 108 sem rechecagem (5 duplicatas prováveis entre fontes, pt_br não verificado em parte dos registros, 10% sem ano, drama/novela só nos registros novos). pt_br de anime e de séries antigas segue pendente de fonte oficial. 441 bios incluem políticos/multi-carreira (decisão do Daniel pendente). Nada disso é corrigido no app."
+  },
+  "pacotes": {
+    "film": {
+      "arquivo": "lumiere-db-v1-film.json",
+      "registros": 48904,
+      "bytes": 4710043,
+      "sha256": "f4b2b7ec3bde7c10a6d2ff1f2415b867bb1d449d215c9ddd10efedbc4e9c39d5"
+    },
+    "series": {
+      "arquivo": "lumiere-db-v1-series.json",
+      "registros": 48658,
+      "bytes": 4218593,
+      "sha256": "b926f06798c2be35c6be7708efbbf36d8e86239374c0ec227bc1b9771d28529c"
+    },
+    "anime": {
+      "arquivo": "lumiere-db-v1-anime.json",
+      "registros": 6508,
+      "bytes": 1373652,
+      "sha256": "dd9e4866b500032d8f6db8999481906aa97278d6bcf9776ecf75c0e37f1b125a"
+    },
+    "bios": {
+      "arquivo": "lumiere-db-v1-bios.json",
+      "registros": 20077,
+      "bytes": 9998548,
+      "sha256": "28c56aac9f3b4cba20296cbdc263e1ad895e3643fd870252f3c49587daaae379"
+    }
+  }
+}

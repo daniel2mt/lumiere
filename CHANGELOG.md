@@ -25,6 +25,65 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 
 ---
 
+## Lumière APK 1.0 — 2026-12-11 (banco de dados local)
+
+Entrada do banco de dados local no APK oficial, aprovada pelo Daniel
+nos dois Dev Modes (dev59 + dev60). A versão continua **1.0** nesta
+entrada; a contagem de versões começa nas próximas atualizações
+(correção pequena: 1.0.1, 1.0.2…; mudança maior: 1.1, 1.2…), sempre
+com tag, `version.json`, versionCode e o número interno do app
+subindo juntos — é assim que o botão "Buscar atualização" detecta a
+versão nova.
+
+### Novidades
+
+- Banco de dados local opcional, guardado no aparelho: 104.070
+  títulos (48.904 filmes, 47.912 séries, 6.508 animes, 552 novelas
+  e 194 dramas/doramas) e 20.077 biografias. Na primeira abertura, um
+  balãozinho pergunta se quer ativar (estrela dourada, cerca de
+  38 MB); em Ajustes, o cartão "Banco de dados" permite ativar ou
+  desativar quando quiser. Sem ativar, nada muda: o app fica mais
+  leve e a busca inteligente continua exatamente como antes.
+- Busca bem mais rápida com o banco ativado: a fase rápida responde
+  do catálogo + banco, sem a rajada de rede; a fase completa roda a
+  busca inteligente inteira do mesmo jeito, com o banco somando como
+  mais uma fonte — inclusive encontrando o que não está no banco.
+  Acerto limpo pelo nome em português também consulta as fontes que
+  só indexam inglês pelo nome original.
+- Busca offline de verdade (com o banco ativado): sem internet, a
+  aba Buscar reabre e busca no banco do aparelho, com prévia e
+  adicionar funcionando em todas as abas, sem rede. O que não está
+  no banco continua podendo ser adicionado no manual. Sem o banco
+  ativado, o comportamento offline é o de antes.
+- Biografias do banco: ao tocar numa pessoa, a bio guardada no
+  aparelho preenche o texto quando a Wikipédia não tem artigo ou
+  falha (foto e destaques continuam ao vivo). A bio também funciona
+  offline.
+
+### Alterações
+
+- Cache da busca renovado (`search7`, com o estado do banco na
+  chave): ligar ou desligar o banco não serve resultado da outra
+  configuração, e acerto só do banco não congela a busca online.
+- As fases rápida e completa da busca não compartilham mais a mesma
+  promessa (a rápida virou rápida de verdade); o dedupe continua
+  valendo para chamadas idênticas da mesma fase.
+- O banco-fonte completo (lotes 1–108, incluindo a expansão top-30
+  do lote 108) fica versionado em `data/` neste repositório; os
+  pacotes que o app lê ficam em `apk/assets/db/`, com manifesto de
+  contagens e hashes conferido no build.
+
+### Bugs corrigidos
+
+- Sem internet e com o banco ativado, a busca não fica mais
+  indisponível: ela responde do aparelho em vez de esperar a rede.
+- A classificação brasileira ao adicionar espera a internet voltar
+  quando o aparelho está offline, sem tentativa de rede à toa.
+- Identidades locais do banco (offline) não vazam para a busca
+  online nem disparam verificação de tipo sem rede.
+
+---
+
 ## Lumière APK 1.0 — 2026-12-09
 
 Primeira versão do APK (Capacitor), publicada como GitHub Release com o

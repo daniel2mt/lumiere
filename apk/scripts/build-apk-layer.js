@@ -218,7 +218,11 @@ src = cut(src,
   "__lxSounds", "lxPlaySound", "lxHaptic", "intro-projetor.mp3", "adicionar.mp3",
   "assistido.mp3", "favorito.mp3", "roleta.mp3", "__lxHero", "lx-hero-clone",
   "__lxResetNav", "lxResetWriteZeroedCache", "lxResetClickFilmAtReset",
-  "lxResetNavPrePaint", "lx-reset-veil"].forEach(function (good) {
+  "lxResetNavPrePaint", "lx-reset-veil",
+  "__lxDb", "lxDbSuggestions", "lxDbBio", "databaseEnabled",
+  "lumiere-db-v1-film.json", "lumiere-db-v1-series.json",
+  "lumiere-db-v1-anime.json", "lumiere-db-v1-bios.json",
+  "lx-db-balloon", "lx-db-card"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");
@@ -236,6 +240,41 @@ LX_SOUNDS.forEach(function (f) {
   must(fs.existsSync(srcMp3), "som V6 não encontrado: assets/sounds/" + f);
   fs.copyFileSync(srcMp3, path.join(wwwSoundsDir, f));
 });
+
+// Pacotes do banco de dados local (build database-only, 2026-12-11):
+// gerados por scripts/build-lumiere-db.js para assets/db/ (fora de
+// www/, para o sync-www.sh não apagá-los) e copiados para
+// www/assets/db/ — o cap sync / a cópia manual levam o www/ para
+// dentro do APK, e a página Dev Mode serve os mesmos arquivos
+// versionados. Falta de qualquer pacote quebra o build de propósito:
+// um APK que promete o banco sem o banco não pode sair. O manifesto
+// confere contagens e hashes antes da cópia.
+var LX_DB_PACKS = ["lumiere-db-v1-film.json", "lumiere-db-v1-series.json",
+  "lumiere-db-v1-anime.json", "lumiere-db-v1-bios.json", "lumiere-db-v1-manifest.json"];
+var dbSrcDir = path.join(root, "assets", "db");
+var dbOutDir = path.join(root, "www", "assets", "db");
+var dbManifestPath = path.join(dbSrcDir, "lumiere-db-v1-manifest.json");
+must(fs.existsSync(dbManifestPath),
+  "manifesto do banco não encontrado: assets/db/lumiere-db-v1-manifest.json — rode node scripts/build-lumiere-db.js");
+var dbManifest = JSON.parse(fs.readFileSync(dbManifestPath, "utf8"));
+must(dbManifest.schema === 1 && dbManifest.titulos > 0 && dbManifest.bios > 0,
+  "manifesto do banco inválido (schema/contagens)");
+var crypto = require("crypto");
+fs.mkdirSync(dbOutDir, { recursive: true });
+LX_DB_PACKS.forEach(function (f) {
+  var srcPack = path.join(dbSrcDir, f);
+  must(fs.existsSync(srcPack), "pacote do banco não encontrado: assets/db/" + f);
+  var text = fs.readFileSync(srcPack, "utf8");
+  var key = f.replace("lumiere-db-v1-", "").replace(".json", "");
+  var entry = dbManifest.pacotes && dbManifest.pacotes[key];
+  if (entry) {
+    must(entry.bytes === Buffer.byteLength(text), "tamanho do pacote " + f + " não confere com o manifesto");
+    must(entry.sha256 === crypto.createHash("sha256").update(text).digest("hex"),
+      "hash do pacote " + f + " não confere com o manifesto");
+  }
+  fs.writeFileSync(path.join(dbOutDir, f), text);
+});
+console.log("banco local:", dbManifest.dataset, dbManifest.titulos, "títulos,", dbManifest.bios, "bios -> www/assets/db/");
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, src);

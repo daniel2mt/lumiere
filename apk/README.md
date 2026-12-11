@@ -7,7 +7,7 @@ Android instalável (APK), gerado com [Capacitor](https://capacitorjs.com/).
 repositório `daniel2mt/lumiere`, com o arquivo `.apk` anexado. O usuário
 baixa e instala direto da página da release:
 
-> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0**
+> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
 > (versão atual; para a mais recente: https://github.com/daniel2mt/lumiere/releases/latest)
 
 ## Arquitetura — 1:1 com a Lumière original
@@ -37,9 +37,17 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 
 - `capacitor.config.ts` — appId `app.lumiere.daniel`, nome `Lumière`,
   `webDir: www`, scheme Android `https`, plugin Camera.
-- `version.json` — versão atual: **1.0** (versionCode 1), tag
-  `lumiere-apk-v1.0`. Para uma nova versão, edite este arquivo; o
+- `version.json` — versão atual: **1.0.0** (versionCode 1), tag
+  `lumiere-apk-v1.0.0`. Para uma nova versão, edite este arquivo; o
   workflow lê a tag daqui.
+- `assets/db/` — pacotes do banco de dados local opcional
+  (`lumiere-db-v1-*.json`: filmes, séries+novelas+dramas, anime e
+  bios, com manifesto de contagens e hashes), gerados por
+  `scripts/build-lumiere-db.js` a partir dos JSONL canônicos de
+  `data/` na raiz do repositório. No CI, `scripts/build-apk-layer.js`
+  confere o manifesto e copia os pacotes para `www/assets/db/`
+  (gerado, fora do Git) antes do `cap sync`. Dataset atual:
+  `lumiere-db-v1-101884+108`, 104.070 títulos e 20.077 bios.
 - `www/` — o dist original vai **versionado** (ele não pode ser refeito
   no GitHub Actions). Só a camada local e os vendors são gerados no CI
   (`node scripts/build-apk-layer.js` + `node scripts/build-vendor.js`).
@@ -111,7 +119,7 @@ Nada é compilado nesta máquina: o build roda no GitHub Actions.
    (`scripts/apply-icons.sh`), compila o APK release com Gradle
    (setup-gradle 8.14.3, sem wrapper no repo), assina
    com `zipalign` + `apksigner` e cria a **GitHub Release com a tag de
-   `version.json`** (ex.: `lumiere-apk-v1.0`) **com o APK anexado**.
+   `version.json`** (ex.: `lumiere-apk-v1.0.0`) **com o APK anexado**.
 4. O APK também fica disponível como artifact do workflow (Actions > run).
 
 ### Segredos do GitHub (obrigatórios)
@@ -149,10 +157,30 @@ release. Ao lançar uma versão nova: edite `apk/version.json`, adicione
 a entrada no `CHANGELOG.md` e faça o push — o workflow cria a release
 com as patch notes e o APK anexado.
 
+**Contagem de versões (a partir da 1.0 com o banco, 2026-12-11):**
+esta entrada do banco continua **1.0** (tag `lumiere-apk-v1.0.0`,
+versionCode 1). Da próxima atualização em diante, a versão sobe a
+cada lançamento — correção pequena vira **1.0.1**, **1.0.2**…;
+mudança maior vira **1.1**, **1.2**… — e os três lugares mudam
+**juntos**, sempre:
+
+1. `apk/version.json`: `tag` (`lumiere-apk-v1.0.1`), `version`
+   (`1.0.1`) e `versionCode` (sobe de 1 em 1: 2, 3, 4…) — o workflow
+   usa a tag para a release e o versionCode/versionName para o APK;
+2. `APP_VERSION` em `apk/scripts/lumiere-local-v19.js` (hoje
+   `"1.0"`), para o mesmo número da nova versão — é com ele que o
+   "Buscar atualização" compara a tag da release mais nova;
+3. a entrada nova no `CHANGELOG.md`, com a versão no título.
+
+Reutilizar a mesma tag/versão (como foi feito nas builds
+intermediárias da 1.0) **não** é detectado pelo "Buscar
+atualização" — por isso, daqui em diante, cada atualização ganha
+número novo.
+
 ## Como instalar o APK no celular
 
 1. Abra no celular a página da release:
-   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0**
+   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
    (ou `/releases/latest` para a versão mais recente).
 2. Toque em `app-release-signed.apk` para baixar.
 3. Abra o arquivo baixado e toque em **Instalar**. O Android vai pedir
@@ -166,9 +194,13 @@ com as patch notes e o APK anexado.
 ## "Buscar atualização" (dentro do app)
 
 O app verifica novas versões consultando as releases do repositório no
-GitHub: procura a release mais recente cuja tag comece por
-`lumiere-apk-v` (ex.: `lumiere-apk-v1.0`) e compara com a versão
-instalada. Se houver versão maior, o app mostra o aviso e abre a página
+GitHub: procura a release mais recente cuja tag seja
+`lumiere-apk-vX.Y.Z` (ex.: `lumiere-apk-v1.0.1`) e compara esse
+número, parte a parte, com o `APP_VERSION` embutido no app (hoje
+`1.0`, que empata com a tag `v1.0.0`). Se a tag for maior, há
+atualização; o link de download é o arquivo `.apk` da release.
+É por isso que a contagem acima precisa subir a cada lançamento:
+sem número novo na tag, o botão não tem o que detectar. Se houver versão maior, o app mostra o aviso e abre a página
 da release no navegador para baixar o APK — a instalação continua sendo
 manual, pelo arquivo baixado. (O endereço consultado é a API pública de
 releases do GitHub, `api.github.com/repos/daniel2mt/lumiere/releases`.)

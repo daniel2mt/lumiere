@@ -9,6 +9,9 @@ node_modules/
 # leitura de arquivos (scripts/build-vendor.js).
 www/assets/lumiere-local-apk.js
 www/assets/vendor/
+# Pacotes do banco: a fonte versionada é assets/db/; www/assets/db/
+# é gerado no CI/local por scripts/build-apk-layer.js.
+www/assets/db/
 
 # Build Android
 android/app/build/
