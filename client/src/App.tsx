@@ -7636,7 +7636,7 @@ function databaseSurface(): DatabaseSurface {
 
 // The running app's version — the APK update check compares the
 // newest GitHub release (tag lumiere-apk-vX) against this.
-const APP_VERSION_LABEL = "1.0.2";
+const APP_VERSION_LABEL = "1.0.3";
 
 // ---------------- Database diagnostics (dev65) ----------------
 // Visible in the Database card (Settings): layer build, database
@@ -7657,6 +7657,9 @@ function DatabaseDiagnostics({
   databaseEnabled: boolean | null;
 }) {
   const [, setTick] = useState(0);
+  // dev69: diagnóstico escondido atrás de botão discreto no fim do
+  // cartão — só abre se a pessoa clicar ("Analisar banco de dados").
+  const [diagOpen, setDiagOpen] = useState(false);
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
@@ -7815,17 +7818,25 @@ function DatabaseDiagnostics({
         ];
   return (
     <div className="mt-3 border-t border-[var(--border)] pt-2">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--dim)]">
-        {en ? "Diagnostics" : "Diagnóstico"}
-      </p>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] leading-relaxed">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-[var(--dim)]">{label}</dt>
-            <dd className="text-[var(--text)]">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <button type="button" aria-expanded={diagOpen} onClick={() => setDiagOpen(!diagOpen)}
+        className="text-[11px] font-medium text-[var(--dim)] underline-offset-2 hover:underline">
+        {en ? "Analyze database" : "Analisar banco de dados"} {diagOpen ? "▴" : "▾"}
+      </button>
+      {diagOpen && (
+        <>
+          <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--dim)]">
+            {en ? "Diagnostics" : "Diagnóstico"}
+          </p>
+          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] leading-relaxed">
+            {rows.map(([label, value]) => (
+              <div key={label} className="contents">
+                <dt className="text-[var(--dim)]">{label}</dt>
+                <dd className="text-[var(--text)]">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
     </div>
   );
 }
@@ -8154,7 +8165,7 @@ function TmdbLinkPanel({
 // ---------------- Updates (Atualizações) ----------------
 // Ajustes → Atualizações: "Buscar atualização" asks the server to
 // check the GitHub releases of daniel2mt/lumiere (tags
-// lumiere-apk-vX) for a newer APK than the running version (1.0.2).
+// lumiere-apk-vX) for a newer APK than the running version (1.0.3).
 // A newer build shows its version and the download link for the
 // release's .apk; otherwise the answer is simply "Você está na
 // versão mais recente". The same check also runs automatically
@@ -9236,8 +9247,8 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
         <h3 className="font-display text-base text-[var(--text)]">{s.language === "en" ? "About" : "Sobre"}</h3>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {s.language === "en"
-            ? "Lumière · version 1.0.2 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
-            : "Lumière · versão 1.0.2 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
+            ? "Lumière · version 1.0.3 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
+            : "Lumière · versão 1.0.3 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
         </p>
       </div>
     </section>

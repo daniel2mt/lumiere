@@ -4931,7 +4931,7 @@ async function enrichPersonWorks(
 }
 
 // The app version stamped into every backup's info.txt.
-const APP_VERSION = "1.0.2";
+const APP_VERSION = "1.0.3";
 
 // ---- APK update check (GitHub releases) ----
 // The APK builds are published as GitHub releases on
@@ -9018,7 +9018,7 @@ export const Actions = {
   }),
 
   checkApkUpdate: defineAction({
-    description: "Checks the daniel2mt/lumiere GitHub releases (tags lumiere-apk-vX) for a newer APK than the running version (1.0.2): returns the newest APK version found, whether it is newer, and the direct .apk download URL from that release (falling back to the release page). Used by Ajustes → Atualizações (the manual 'Buscar atualização' button) and by the silent once-a-day automatic check when the app opens. Never throws: a failed lookup comes back as ok:false so the automatic check can stay silent.",
+    description: "Checks the daniel2mt/lumiere GitHub releases (tags lumiere-apk-vX) for a newer APK than the running version (1.0.3): returns the newest APK version found, whether it is newer, and the direct .apk download URL from that release (falling back to the release page). Used by Ajustes → Atualizações (the manual 'Buscar atualização' button) and by the silent once-a-day automatic check when the app opens. Never throws: a failed lookup comes back as ok:false so the automatic check can stay silent.",
     request: z.object({}),
     response: z.object({
       ok: z.boolean(),
@@ -9034,7 +9034,7 @@ export const Actions = {
   }),
 
   resetApp: defineAction({
-    description: "Full app reset (Ajustes → Redefinir o app): erases EVERYTHING — the whole catalog, episode progress, season ratings, collections, dismissed prompts, caches, background jobs and every stored image — and restores the settings row to the factory defaults (interests empty, so the next open is the first-run welcome/onboarding flow again). The version stays 1.0.2; this is a wipe, not an update. Irreversible — the UI warns and asks for an explicit second confirmation first.",
+    description: "Full app reset (Ajustes → Redefinir o app): erases EVERYTHING — the whole catalog, episode progress, season ratings, collections, dismissed prompts, caches, background jobs and every stored image — and restores the settings row to the factory defaults (interests empty, so the next open is the first-run welcome/onboarding flow again). The version stays 1.0.3; this is a wipe, not an update. Irreversible — the UI warns and asks for an explicit second confirmation first.",
     request: z.object({}),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx): Promise<{ ok: true }> {

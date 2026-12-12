@@ -25,6 +25,40 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 
 ---
 
+## Lumière original 1.0.3 — 2026-12-11
+
+Ajuste fino aprovado nos testes (dev69) e aplicado ao Lumière
+original — a versão em que o servidor lê os pacotes do banco e
+nada baixa no aparelho.
+
+### Novidades
+
+- O diagnóstico do banco de dados agora fica escondido atrás de
+  um botão discreto, "Analisar banco de dados", no fim do cartão
+  "Banco de dados" em Ajustes. Ele só abre se você clicar; antes
+  ficava sempre aberto, ocupando espaço no cartão.
+
+### Alterações
+
+- Nas Coleções, a exibição (Lista, Pasta ou Carrossel, e o
+  tamanho P, M ou G) continua num botão único, "Exibição", sem
+  controle duplicado — conferido nesta versão, do mesmo jeito
+  que foi aprovado no teste.
+- O diagnóstico, quando aberto, diz a verdade do original: a
+  versão, se o banco está ativado, que o banco fica no servidor
+  e nada baixa neste aparelho, a rede detectada e o que a busca
+  offline consegue fazer aqui. Nada de prometer pacote baixado
+  no aparelho, porque no original não baixa.
+- Versão 1.0.3 onde ela aparece: no "Sobre", em Ajustes →
+  Atualizações, nas informações do backup e no diagnóstico. O
+  "Banco 1.0" continua sendo a versão do banco de dados, que não
+  mudou (104.070 títulos e 20.077 bios, lidos pelo servidor).
+
+### Bugs corrigidos
+
+- Nenhum bug novo nesta versão: é só o ajuste de organização
+  acima, sem mexer no resto.
+
 ## Lumière original 1.0.2 — 2026-12-11
 
 Correção das Coleções, aprovada nos testes (dev68) e aplicada ao
