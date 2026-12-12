@@ -1,80 +1,73 @@
-// Gera web/assets/lumiere-local-v21.js — a camada local da Lumière Web
-// v21 (porte da build #54 do APK + banco de dados dev59/dev60 já
-// oficial no APK 1.0, 2026-12-11), SEM servidor.
+// Gera web/assets/lumiere-local-v22.js — a camada local da Lumière Web
+// v22 (porte do pacote dev61–dev66 aprovado por Daniel, 2026-12-11),
+// SEM servidor.
 //
-// Fontes (as mesmas da build #54, nunca uma cópia adaptada):
-//   apk/scripts/lumiere-local-v19.js  — transporte local + ações
-//                                       (com o banco de dados local)
-//   apk/scripts/apk-layer-extra.js    — acréscimos da build #54
-//                                       (+ balão/cartão do banco e
-//                                       busca offline sobre o banco)
-//   apk/assets/sounds/*.mp3           — sons V6, embutidos em data URI
-//                                       (binário não viaja no push;
-//                                       embutido, o som vai no JS)
+// Fontes (as oficiais do pacote dev66, nunca uma cópia adaptada):
+//   scripts/lumiere-local-v19.js  — transporte local + ações (banco
+//                                   local, persistência da ativação
+//                                   dev61, rede honesta dev62, manual
+//                                   livre + completamento online
+//                                   dev63)
+//   scripts/apk-layer-extra.js    — acréscimos dev66 (etapa/balão/
+//                                   cartão do banco + diagnóstico,
+//                                   Buscar offline dev64, voltar
+//                                   dev64–dev66)
+//   assets/sounds/*.mp3           — sons V6, embutidos em data URI
+//                                   (binário não viaja no push;
+//                                   embutido, o som vai no JS)
+// No repositório as fontes moram em apk/ (irmão de web/); na máquina
+// de desenvolvimento, em lumiere-dev-mode/ (scripts/ + www/assets/
+// sounds/). LUMIERE_APK_DIR aponta para a raiz que tiver scripts/.
 //
-// Banco de dados na Web (v21): os pacotes são arquivos estáticos do
-// próprio site (web/assets/db/lumiere-db-v1-*.json, os mesmos bytes
-// do APK — hashes no manifesto ao lado deles), buscados pelo
-// navegador só depois da ativação (balão do início / cartão em
-// Ajustes, os mesmos do APK). Sem ativar, nenhum pacote é buscado.
-// As bios (9.998.548 bytes) viajam em 3 partes de texto
-// (lumiere-db-v1-bios.json.part1..3, fatias exatas do arquivo, como
-// no repositório do APK) porque o push tem limite real de ~5 MB por
+// Banco de dados na Web (v22, igual à v21): os pacotes são arquivos
+// estáticos do próprio site (web/assets/db/lumiere-db-v1-*.json, os
+// mesmos bytes do APK — hashes no manifesto ao lado deles), buscados
+// pelo navegador só depois da ativação (etapa do onboarding, balão do
+// início / cartão em Ajustes, os mesmos do pacote dev66). Sem
+// ativar, nenhum pacote é buscado. As bios (9.998.548 bytes) viajam
+// em 3 partes de texto (lumiere-db-v1-bios.json.part1..3, fatias
+// exatas do arquivo) porque o push tem limite real de ~5 MB por
 // lote; aqui quem remonta é o navegador, concatenando as 3 partes e
 // parseando o JSON inteiro — byte a byte o mesmo pacote. Os textos
-// do cartão/balão dizem a verdade da Web: cerca de 20 MB baixados
-// para este navegador (no APK o banco já vai dentro do app).
+// dizem a verdade da Web: ★ cerca de 20 MB baixados para este
+// navegador (no APK o banco já vai dentro do app, ~38 MB) — inclusive
+// a etapa do banco no onboarding, via __lxDbSurface = "web" (o extra
+// dev66 carimba "apk"; aqui é sobrescrito para "web", senão a etapa
+// prometeria o peso do APK numa página Web).
 // Buraco honesto: sem service worker (ideia futura do Daniel), a
 // página fechada não abre offline; com a página aberta, a busca
 // offline sobre o banco funciona como no APK (pacotes em memória /
 // cache HTTP do navegador). A seção "Atualizações" / botão "Buscar
 // atualização" NÃO existe na Web (pedido do Daniel, 2026-12-11): ela
-// é escondida e a ação neutralizada em lumiere-local-web-v21.js —
+// é escondida e a ação neutralizada em lumiere-local-web-v22.js —
 // quem quer o APK usa o botão de instalar/baixar; no APK a seção
 // continua igual.
 //
-// O que a Web mantém do extra #54 (tudo que é portátil): agendador
-// coalescido, som/estado do microfone, transições do onboarding,
-// herói pôster→detalhe + pré-aquecimento, sombra do detalhe, sons V6
-// + intro + musiquinha no reset + reset-nav, checkApkUpdate (o app
-// nativo chama; a API do GitHub tem CORS), fillMissingSynopses,
-// mídia/arte sem chave, cartão Sons/Feedback tátil/Duração nos
-// Ajustes, nomes sem entidades, tipo da obra, detecção de coleções,
-// importar (não detectados/dúvidas), seletor de pôster/fundo TMDB,
-// toque longo + remover instantâneo, busca quiet/estática,
-// classificação BR ao adicionar, notificações (posição/duração/
-// clique), estatísticas por abas, aba Coleções (✓/✕, tipos, sagas).
-// Da v19 ficam: transporte com DB_KEY "lumiere-web-db-v1" (o catálogo
-// de quem já usa a Web NÃO muda de chave), busca, classificação
-// TMDB+JustWatch, stubs honestos de Drive/foto/arquivo (backup
-// manual/TXT; PDF/CBR/CBZ não são lidos na Web), botão da câmera
-// escondido, microfone web resistente, notas que crescem e a
-// barrinha "Busca pronta".
-//
-// O que é cortado do extra (só-APK, buraco honesto da Web):
-// - microfone via plugin nativo (a Web usa o SpeechRecognition do
-//   navegador, com o envoltório resistente da v19);
-// - Gemini/foto/vídeo/arquivo no aparelho + cartão da chave Gemini
-//   (a câmera segue escondida; os stubs da v19 respondem);
-// - backup offline em pasta nativa + cartão da pasta + aviso
-//   persistente (na Web o backup é baixar/importar arquivo);
-// - Google Drive OAuth PKCE, esconder Drive, login em Custom Tab e
-//   QUALQUER client ID do Drive (nunca no código Web — os stubs da
-//   v19 dizem que o Drive não está ligado nesta versão);
-// - botão voltar do Android (sem listener nativo; só fica o helper
-//   de fechar diálogo que o reset-nav usa para drenar overlays);
-// - armazenamento só-do-APK (vira uma chave própria da Web,
-//   "lumiere-web-layer-v1", para sons/duração/coleções persistirem);
-// - haptics via plugin (fica o navigator.vibrate do navegador).
-// E da v19 saem duas seções injetadas que o app #54 já tem nativas:
-// ".lx-ext" (sugestões fora da lista) e "Atualizações" — igual ao
-// corte que apk/scripts/build-apk-layer.js faz.
+// O que entra do pacote dev61–dev66 (tudo que roda no navegador):
+// persistência da ativação do banco em chave pequena própria com
+// erro visível (dev61), etapa própria do banco no onboarding
+// (dev61, copy Web ~20 MB), detecção offline do navegador +
+// defesa do candidato do banco contra falha de rede (dev62),
+// manual livre que nunca recebe dado chutado e completamento
+// online do que nasceu do banco offline (dev63), Buscar offline
+// habilitado pela folha (dev64), voltar pelo histórico do
+// navegador/popstate (dev64, na camada só-da-Web) e diagnóstico
+// do banco/rede/voltar (dev62/dev65). O que é só-APK e fica fora,
+// como buraco honesto: plugin de rede do Android (na Web quem sabe
+// é o navegador: navigator.onLine + eventos online/offline),
+// callback nativo de voltar do MainActivity e sair do app na raiz
+// (na Web, sem diálogo, o voltar é o do navegador), microfone via
+// plugin nativo, Gemini/foto/vídeo/arquivo no aparelho, backup
+// offline em pasta nativa, Google Drive OAuth (e qualquer client
+// ID), haptics via plugin. Da v19 saem as seções injetadas que o
+// app já tem nativas (".lx-ext" e "Atualizações").
 //
 // Guarda JustWatch: o GraphQL do JustWatch só aceita a origem
 // https://localhost (a do APK). Fora dela, jwFindTitle devolve null
 // SEM fetch — sem CORS morto nem spam no console. Na Web, a
 // classificação BR vem do TMDB (com a chave do usuário) e, como
-// terceiro canal, do Wikidata P3216 em lumiere-local-web-v21.js.
+// terceiro canal, do Wikidata P3216 em lumiere-local-web-v22.js
+// (P3216 só na Web/página, nunca no APK — regra do Daniel).
 //
 // Cada corte usa marcadores com must(): se a fonte mudar e um
 // marcador sumir, o build PARA em vez de gerar uma camada quebrada.
@@ -91,6 +84,7 @@ const webDir = path.resolve(__dirname, "..");
 const apkCandidates = [];
 if (process.env.LUMIERE_APK_DIR) apkCandidates.push(process.env.LUMIERE_APK_DIR);
 apkCandidates.push(path.resolve(webDir, "..", "apk"));
+apkCandidates.push(path.resolve(webDir, "..", "..", "lumiere-dev-mode"));
 apkCandidates.push(path.resolve(webDir, "..", "..", "lumiere-apk-push", "apk"));
 const apkDir = apkCandidates.find(function (p) {
   return fs.existsSync(path.join(p, "scripts", "lumiere-local-v19.js"))
@@ -98,10 +92,16 @@ const apkDir = apkCandidates.find(function (p) {
 });
 if (!apkDir) {
   throw new Error("build-web-layer: fontes não encontradas. Esperado "
-    + "apk/scripts/lumiere-local-v19.js + apk-layer-extra.js ao lado de "
-    + "web/ (ou LUMIERE_APK_DIR apontando para a pasta apk/).");
+    + "scripts/lumiere-local-v19.js + apk-layer-extra.js em apk/ ao "
+    + "lado de web/ (ou LUMIERE_APK_DIR apontando para a raiz das fontes).");
 }
-const outPath = path.join(webDir, "assets", "lumiere-local-v21.js");
+// Sons V6: assets/sounds/ das fontes no repositório; www/assets/sounds/ na
+// árvore de desenvolvimento do pacote dev.
+const soundsDir = [path.join(apkDir, "assets", "sounds"),
+  path.join(apkDir, "www", "assets", "sounds")]
+  .find(function (p) { return fs.existsSync(path.join(p, "intro-projetor.mp3")); });
+if (!soundsDir) throw new Error("build-web-layer: sons V6 não encontrados em " + apkDir);
+const outPath = path.join(webDir, "assets", "lumiere-local-v22.js");
 
 function must(cond, msg) { if (!cond) throw new Error("build-web-layer: " + msg); }
 function cut(src, startMarker, endMarker, label) {
@@ -123,13 +123,13 @@ function replaceAllMust(src, from, to, label) {
 /* ================= v19: transporte + ações ================= */
 let src = fs.readFileSync(path.join(apkDir, "scripts", "lumiere-local-v19.js"), "utf8");
 
-// 1) Cabeçalho v21.
+// 1) Cabeçalho v22.
 const headEnd = src.indexOf("*/");
 must(src.startsWith("/*") && headEnd > 0, "cabeçalho da v19 não encontrado");
 src = "/* =====================================================================\n"
-  + "   Lumière Web v21 — camada local (substitui SOMENTE o transporte/servidor)\n"
+  + "   Lumière Web v22 — camada local (substitui SOMENTE o transporte/servidor)\n"
   + "\n"
-  + "   O app é o bundle da build #54 (lumiere-app-v21.js), byte a byte,\n"
+  + "   O app é o bundle dev66 (lumiere-app-v22.js), byte a byte,\n"
   + "   sem nenhuma alteração: ele conversa com o servidor chamando ações\n"
   + "   por POST em \"./actions\" com {action, args} e lendo {data}/{error}.\n"
   + "   Aqui esse contrato é atendido dentro do navegador, SEM servidor:\n"
@@ -137,12 +137,12 @@ src = "/* =====================================================================\
   + "   \"lumiere-web-db-v1\", a mesma de sempre — nada se perde na troca\n"
   + "   de versão) e buscas direto às fontes públicas com CORS aberto.\n"
   + "   Gerado por web/scripts/build-web-layer.js a partir de\n"
-  + "   apk/scripts/lumiere-local-v19.js + apk-layer-extra.js (#54 +\n"
-  + "   banco dev59/dev60), com os cortes só-APK documentados no\n"
+  + "   scripts/lumiere-local-v19.js + apk-layer-extra.js (dev66 +\n"
+  + "   banco), com os cortes só-APK documentados no\n"
   + "   gerador. Os pacotes do banco são arquivos estáticos em\n"
   + "   assets/db/ (bios em 3 partes remontadas aqui). O terceiro\n"
   + "   canal da classificação BR (Wikidata) e a remoção da seção\n"
-  + "   Atualizações vivem em lumiere-local-web-v21.js.\n"
+  + "   Atualizações vivem em lumiere-local-web-v22.js.\n"
   + "   ===================================================================== */"
   + src.slice(headEnd + 2);
 
@@ -158,7 +158,7 @@ src = replaceMust(src,
   + "       morreria no CORS e sujaria o console a cada título — então\n"
   + "       fora dessa origem nem tenta: devolve null sem rede. Na Web a\n"
   + "       classificação vem do TMDB e do terceiro canal (Wikidata, em\n"
-  + "       lumiere-local-web-v21.js); \"onde assistir\" sem chave fica\n"
+  + "       lumiere-local-web-v22.js); \"onde assistir\" sem chave fica\n"
   + "       sem o canal JustWatch (buraco honesto, nada inventado). */\n"
   + "    try {\n"
   + "      if (!window.location || window.location.origin !== \"https://localhost\") return Promise.resolve(null);\n"
@@ -167,7 +167,7 @@ src = replaceMust(src,
   "guarda JustWatch em jwFindTitle");
 
 // 4) Comentário dos ajustes da Web: itens 4 (.lx-ext) e 5
-//    (Atualizações) saem — o app #54 já tem os dois nativos.
+//    (Atualizações) saem — o app dev66 já tem os dois nativos.
 {
   const a = src.indexOf("     4) O botão \"Sugestões fora da minha lista\"");
   must(a >= 0, "item 4 do comentário de ajustes não encontrado");
@@ -175,26 +175,26 @@ src = replaceMust(src,
   must(b > a, "fim do comentário de ajustes não encontrado");
   src = src.slice(0, a)
     + "     (As seções que a camada antiga injetava — sugestões fora da\n"
-    + "     lista e \"Atualizações\" — saíram: o app da build #54 já tem as\n"
+    + "     lista e \"Atualizações\" — saíram: o app da pacote dev66 já tem as\n"
     + "     duas nativas, com prévia clicável, bios e a ação\n"
     + "     checkApkUpdate. Injetar de novo duplicaria a interface.) "
     + src.slice(b);
 }
 
-// 5) Seção injetada ".lx-ext": fora (nativa no app #54).
+// 5) Seção injetada ".lx-ext": fora (nativa no app dev66).
 src = cut(src,
   "  /* Sugestões fora da lista dentro da ficha (item 4 acima).",
   "  /* Atualizações do APK (item 5 acima).",
   "seção .lx-ext da v19");
 
-// 6) Seção injetada "Atualizações": fora (nativa no app #54). A
+// 6) Seção injetada "Atualizações": fora (nativa no app dev66). A
 //    barrinha "Busca pronta" que vem depois FICA.
 src = cut(src,
   "  /* Atualizações do APK (item 5 acima).",
   "  /* Barrinha \"Busca pronta\" some sozinha",
   "seção Atualizações injetada da v19");
 
-// 6a) Bios em 3 partes (v21): o pacote de bios tem 9.998.548 bytes
+// 6a) Bios em 3 partes (desde a v21): o pacote de bios tem 9.998.548 bytes
 //     e o push real aguenta ~5 MB por lote, então ele viaja como
 //     lumiere-db-v1-bios.json.part1..3 (fatias exatas, como no
 //     repositório do APK, onde o CI remonta). Na Web, sem servidor
@@ -204,7 +204,7 @@ src = cut(src,
 src = replaceMust(src,
   "    st.promise = realFetch(LX_DB_FILES[kind])\n"
   + "      .then(function (r) { if (!r.ok) throw new Error(\"http \" + r.status); return r.json(); })",
-  "    /* Web v21: bios em 3 partes de texto (limite do push),\n"
+  "    /* Web v22: bios em 3 partes de texto (limite do push),\n"
   + "       remontadas aqui byte a byte; os demais pacotes, inteiros. */\n"
   + "    var lxDbFetchRows = (kind === \"bios\")\n"
   + "      ? Promise.all([1, 2, 3].map(function (n) {\n"
@@ -217,14 +217,14 @@ src = replaceMust(src,
   + "    st.promise = lxDbFetchRows",
   "bios em partes no lxDbLoad");
 
-// 6b) Comentários herdados que diziam "só no APK" onde a Web v21
+// 6b) Comentários herdados que diziam "só no APK" onde a Web v22
 //     agora também roda o mesmo caminho.
 src = replaceMust(src,
   "  /* Classificação brasileira multi-fonte (só no APK — a original tem a\n"
   + "     pesquisa profunda do servidor, e a Web só tem o TMDB):",
   "  /* Classificação brasileira multi-fonte (na Web: TMDB como canal\n"
   + "     principal, JustWatch só em https://localhost, e o terceiro\n"
-  + "     canal Wikidata em lumiere-local-web-v21.js):",
+  + "     canal Wikidata em lumiere-local-web-v22.js):",
   "comentário da classificação multi-fonte");
 src = replaceMust(src,
   "      /* APK: a chave acabou de chegar, então a classificação brasileira",
@@ -237,16 +237,83 @@ src = replaceMust(src,
   + "     direto do navegador. */",
   "comentário do oEmbed");
 
-/* ================= extra #54: só o portátil ================= */
+
+// 6c) Rede honesta dev62 sem o plugin do Android: na Web quem sabe
+//     é o navegador (navigator.onLine + eventos online/offline,
+//     que a fonte já ouve). Sai o plugin de rede (só-APK) e o
+//     anúncio que ele fazia; fica o estado lxNet, o diagnóstico
+//     lxNetDiag e a defesa do candidato do banco contra falha de
+//     rede (lxDbSuggestions), que é a defesa principal na Web.
+src = replaceMust(src,
+  "  /* Rede detectada com honestidade (dev62). A causa raiz da busca\n"
+  + "     offline vazia: no WebView do Android dentro do Capacitor,\n"
+  + "     navigator.onLine fica true em modo avião — o WebView não\n"
+  + "     aprende conectividade sozinho. Quem sabe a verdade no APK é o\n"
+  + "     plugin @capacitor/network, que pergunta ao Android\n"
+  + "     (getStatus + networkStatusChange). Na Web/página, quem sabe é\n"
+  + "     o navegador: navigator.onLine + eventos online/offline. Os\n"
+  + "     dois alimentam o MESMO estado aqui, e a mudança vinda do\n"
+  + "     plugin é anunciada com os eventos online/offline de sempre,\n"
+  + "     para o estado online do App (que já ouve esses eventos)\n"
+  + "     acompanhar sem uma segunda lógica. E mesmo se toda detecção\n"
+  + "     mentir, o candidato do banco nunca é descartado por falha de\n"
+  + "     rede (ver lxDbSuggestions) — a detecção honesta é a segunda\n"
+  + "     defesa, não a única. */",
+  "  /* Rede detectada com honestidade (dev62), versão Web: quem sabe\n"
+  + "     é o navegador — navigator.onLine + eventos online/offline\n"
+  + "     alimentam o estado lxNet (o plugin de rede do Android é\n"
+  + "     só-APK e não vem para a Web). E mesmo se a detecção mentir,\n"
+  + "     o candidato do banco nunca é descartado por falha de rede\n"
+  + "     (ver lxDbSuggestions) — a detecção honesta é a segunda\n"
+  + "     defesa, não a única. */",
+  "comentário da rede dev62 (Web)");
+src = cut(src,
+  "  var lxNetPluginWired = false;\n",
+  "  function lxNetApply(connected, source) {",
+  "plugin de rede (lxNetPlugin)");
+src = replaceMust(src,
+  "    /* Só o plugin anuncia: evento do navegador já nasceu anunciado,\n"
+  + "       e reanunciar criaria eco. O anúncio é o que alimenta o\n"
+  + "       estado online do App no APK, onde o navegador nunca avisa. */\n"
+  + "    if (changed && source === \"capacitor\") lxNetAnnounce();\n",
+  "    /* Na Web o evento do navegador já nasceu anunciado; o anúncio\n"
+  + "       repetido abaixo (lxNetAnnounce) só garante o estado inicial\n"
+  + "       do App, que monta depois desta camada. */\n",
+  "anúncio do plugin de rede");
+src = cut(src,
+  "  function lxNetWirePlugin() {",
+  "  try {\n    window.addEventListener(\"online\", function () {",
+  "registro do plugin de rede");
+src = replaceMust(src,
+  "      if (!lxNetPluginWired) lxNetApply(true, \"navegador\");",
+  "      lxNetApply(true, \"navegador\");",
+  "evento online do navegador");
+src = replaceMust(src,
+  "    window.addEventListener(\"offline\", function () { if (!lxNetPluginWired) lxNetApply(false, \"navegador\"); });",
+  "    window.addEventListener(\"offline\", function () { lxNetApply(false, \"navegador\"); });",
+  "evento offline do navegador");
+src = cut(src,
+  "  /* O plugin pode nascer depois desta camada",
+  "  /* O App monta depois desta camada",
+  "retentativas do plugin de rede");
+src = replaceMust(src,
+  "     Ajustes, plugin dizendo sem rede, ou navegador dizendo sem",
+  "     Ajustes ou navegador dizendo sem",
+  "comentário do lxOfflineNow");
+// Copy honesta da Web nos erros de persistência (dev61): é o
+// navegador, não "este aparelho".
+src = replaceAllMust(src, "neste aparelho", "neste navegador", "erros dev61 (navegador)");
+
+/* ================= extra dev66: só o portátil ================= */
 let extra = fs.readFileSync(path.join(apkDir, "scripts", "apk-layer-extra.js"), "utf8");
 
 // 7) Cabeçalho do extra -> porte Web.
 const extraHeadEnd = extra.indexOf("*/");
 must(extra.startsWith("  /*") && extraHeadEnd > 0, "cabeçalho do extra não encontrado");
 extra = "  /* =====================================================================\n"
-  + "     Web v21 — acréscimos portados da build #54 + banco (parte portátil)\n"
+  + "     Web v22 — acréscimos portados da pacote dev66 + banco (parte portátil)\n"
   + "     ---------------------------------------------------------------------\n"
-  + "     Fonte: apk/scripts/apk-layer-extra.js (#54 + banco\n"
+  + "     Fonte: apk/scripts/apk-layer-extra.js (dev66 + banco\n"
   + "     dev59/dev60), com os cortes\n"
   + "     só-APK do gerador (web/scripts/build-web-layer.js): sem plugin\n"
   + "     de microfone, sem Gemini/foto/arquivo no aparelho, sem backup\n"
@@ -259,6 +326,25 @@ extra = "  /* ==================================================================
   + "     duração nos Ajustes. Nada disto toca no código do app.\n"
   + "     ===================================================================== */"
   + extra.slice(extraHeadEnd + 2);
+
+
+// 7b) Superfície do banco: o extra dev66 carimba "apk" (~38 MB no
+//     aparelho); na Web é "web" (★ cerca de 20 MB baixados para
+//     este navegador) — é essa marca que a etapa do banco no
+//     onboarding lê para dizer o peso certo. A build da camada
+//     continua "dev66" (diagnóstico lê "dev66 (web)").
+extra = replaceMust(extra,
+  "  /* Superfície do banco (dev61): a camada base marca \"web\"\n"
+  + "     (~20 MB); aqui é APK (~38 MB no aparelho) e a marca é\n"
+  + "     sobrescrita antes de o app montar, para a etapa do banco no\n"
+  + "     onboarding dizer o peso certo. O balão da tela principal e o\n"
+  + "     cartão dos Ajustes continuam sendo desta camada no APK. */\n"
+  + "  try { window.__lxDbSurface = \"apk\"; window.__lxLayerBuild = \"dev66\"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }",
+  "  /* Superfície do banco (dev61), versão Web: \"web\" (★ cerca de\n"
+  + "     20 MB baixados para este navegador), para a etapa do banco\n"
+  + "     no onboarding dizer o peso certo — nunca o peso do APK. */\n"
+  + "  try { window.__lxDbSurface = \"web\"; window.__lxLayerBuild = \"dev66\"; } catch (e) { /* sem a marca, o app lê a bandeira __LUMIERE_WEB__ */ }",
+  "superfície do banco (web)");
 
 // 8) Armazenamento só-do-APK -> chave própria da Web. (NÃO reusar
 //    "lumiere-web-v1": é a OLD_KEY da migração da v19.)
@@ -300,7 +386,7 @@ extra = replaceMust(extra,
   + "     retomadas de no-speech/network). Onde o navegador não tem\n"
   + "     reconhecimento de voz (ex.: Safari antigo), o botão segue o\n"
   + "     comportamento do próprio app. O som e o estado abaixo são os\n"
-  + "     mesmos da build #54. */\n"
+  + "     mesmos da pacote dev66. */\n"
   + "  /* ---- Som e estado do microfone (2026-12-09) ----",
   "nota do microfone Web");
 extra = replaceMust(extra,
@@ -327,15 +413,15 @@ const LX_SOUNDS = [
 ];
 const soundData = {};
 LX_SOUNDS.forEach(function (pair) {
-  const p = path.join(apkDir, "assets", "sounds", pair[1]);
-  must(fs.existsSync(p), "som V6 não encontrado: apk/assets/sounds/" + pair[1]);
+  const p = path.join(soundsDir, pair[1]);
+  must(fs.existsSync(p), "som V6 não encontrado: " + p);
   soundData[pair[0]] = "data:audio/mpeg;base64," + fs.readFileSync(p).toString("base64");
 });
 extra = replaceMust(extra,
   "     eletrônico. Os 6 MP3 vivem em assets/sounds/ e são copiados para\n"
   + "     www/assets/sounds/ pelo build-apk-layer.js; sem eles o build\n"
   + "     falha (não se finge som que não existe).",
-  "     eletrônico. Os 6 MP3 vivem em apk/assets/sounds/ e o gerador\n"
+  "     eletrônico. Os 6 MP3 vivem em assets/sounds/ das fontes e o gerador\n"
   + "     da Web os embute em data URI (LX_SOUND_DATA) — binário não\n"
   + "     viaja no push, e sem qualquer um deles o build falha (não se\n"
   + "     finge som que não existe).",
@@ -398,16 +484,42 @@ let backHelper;
     "passo do aviso offline no helper de voltar");
   backHelper = backHelper.replace("// 2) Diálogo no topo:", "// 1) Diálogo no topo:");
   backHelper = backHelper.replace("// 3) Sem diálogo:", "// 2) Sem diálogo:");
-  // Sem sair do app: na Web, nada para voltar = nada acontece.
+  // Sem sair do app (dev66): na Web não há callback nativo nem
+  // "exit" — nada para voltar = false, e o voltar segue o do
+  // navegador (popstate, na camada só-da-Web).
   backHelper = replaceMust(backHelper,
-    "      // 4) Nada para voltar: sai do app.\n"
+    "      // 4) Nada para voltar: raiz. Via callback nativo (dev66),\n"
+    + "      //    quem sai é o MainActivity ao ouvir \"exit\"; via plugin,\n"
+    + "      //    App.exitApp como antes.\n"
+    + "      if (nativePress) return \"exit\";\n"
     + "      var App = lxBackAppPlugin();\n"
     + "      if (App && App.exitApp) { try { App.exitApp(); } catch (e) { /* o app segue aberto */ } }\n"
-    + "      return true;",
+    + "      return \"handled\";",
     "      // 3) Nada para voltar: na Web não há app para sair.\n"
     + "      return false;",
-    "fim do helper de voltar sem exitApp");
+    "fim do helper de voltar sem exit");
+  backHelper = replaceMust(backHelper,
+    "function lxHandleSystemBackInternal(nativePress) {",
+    "function lxHandleSystemBackInternal() {",
+    "helper de voltar sem nativePress");
   must(!backHelper.includes("Capacitor"), "helper de voltar ainda referencia plugin");
+  must(!backHelper.includes("exitApp"), "helper de voltar ainda sai do app");
+  must(!backHelper.includes("lx-offline-done"), "helper de voltar ainda cita o aviso offline");
+  // Estado do diagnóstico (dev65) + entrada pública: o popstate da
+  // camada só-da-Web chama __lxHandleSystemBack; o cartão do banco
+  // lê __lxBackStatus (registered/native false na Web, honesto).
+  backHelper = "  var LX_BACK_STATUS = { registered: false, native: false, attempts: 0, lastError: null, lastPressAt: null, lastAction: null };\n"
+    + backHelper
+    + "  function lxHandleSystemBack() {\n"
+    + "    var r = lxHandleSystemBackInternal();\n"
+    + "    LX_BACK_STATUS.lastAction = r === \"handled\" ? \"handled\" : \"none\";\n"
+    + "    return r === \"handled\";\n"
+    + "  }\n"
+    + "  window.__lxBackStatus = function () {\n"
+    + "    return { registered: LX_BACK_STATUS.registered, native: LX_BACK_STATUS.native, attempts: LX_BACK_STATUS.attempts,\n"
+    + "      lastError: LX_BACK_STATUS.lastError, lastPressAt: LX_BACK_STATUS.lastPressAt,\n"
+    + "      lastAction: LX_BACK_STATUS.lastAction };\n"
+    + "  };\n";
 }
 extra = cut(extra,
   "  /* ---- Gemini: a IA de identificação, direto do aparelho ---- */",
@@ -526,6 +638,16 @@ extra = replaceMust(extra,
   "a busca usa o banco de dados guardado neste navegador, e o cadastro manual continua aqui para o que não estiver nele.",
   "aviso offline do banco (Web)");
 
+// 13c) Erro de persistência do banco (dev61) na copy da Web.
+extra = replaceMust(extra,
+  '        dbSaveError: "Não consegui guardar essa escolha neste aparelho. Libere espaço e toque de novo.",',
+  '        dbSaveError: "Não consegui guardar essa escolha neste navegador. Libere espaço e toque de novo.",',
+  "dbSaveError (pt, navegador)");
+extra = replaceMust(extra,
+  '        dbSaveError: "I couldn\'t save that choice on this device. Free up some space and tap again.",',
+  '        dbSaveError: "I couldn\'t save that choice in this browser. Free up some space and tap again.",',
+  "dbSaveError (en, browser)");
+
 // 14) Comentários que ainda diziam APK onde a Web é o assunto.
 extra = replaceAllMust(extra,
   "Sem chave do TMDB sincronizada no APK, a",
@@ -559,7 +681,9 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
   "lx-offline-done", "lx-offline-last", "lx-offline-folder", "lx-ext",
   "lu-updates", "luFetchLatest", "luAutoCheck", "LxSpeechRecognition",
   "lxSpeechPlugin", "__lxInstallBackButton", "backButton", "exitApp",
-  "lxHapticsPlugin", "offlineBackupFolder"].forEach(function (bad) {
+  "lxHapticsPlugin", "offlineBackupFolder", "__lxNativeBackPress",
+  "lxNetPlugin", "lxNetWirePlugin", "__lxDbSurface = \"apk\"",
+  "★ Cerca de 38 MB", "★ About 38 MB"].forEach(function (bad) {
   must(!src.includes(bad), "resíduo só-APK sobreviveu na camada Web: " + bad);
 });
 ['var DB_KEY = "lumiere-web-db-v1";', "lumiere-web-layer-v1",
@@ -575,7 +699,11 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
   "extractTitlesFromFile", "identifyFromPhoto",
   'button[aria-label^="Identificar pela câmera"]',
   "getExternalSuggestions", "__lxColl", "lxCollAccept",
-  "intro-projetor.mp3"].forEach(function (good) {
+  "intro-projetor.mp3", "lxPersistDbChoice", "choiceSaveError",
+  "needsEnrich", "lxEnrichPending", "__lxOfflineDbDiag",
+  "lxNetDiag", "network: lxNetDiag", "__lxBackStatus",
+  'window.__lxDbSurface = "web"', 'window.__lxLayerBuild = "dev66"',
+  "it.manual", "lxDbBalloon", "dbSaveError"].forEach(function (good) {
   must(src.includes(good), "faltou na camada Web: " + good);
 });
 const dataUris = (src.match(/data:audio\/mpeg;base64,/g) || []).length;
