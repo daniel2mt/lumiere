@@ -6295,6 +6295,36 @@ function CollectionDeleteButton({ name, onDelete }: { name: string; onDelete: ()
 
 // ---------------- Collections ----------------
 
+// dev68: a exibicao de Colecoes (Lista/Pasta/Carrossel + P/M/G) sobe
+// para a fonte. A chave guardada e a MESMA que a camada Dev sempre
+// usou (lumiere-apk-v1 -> collView), para a escolha do Daniel nao se
+// perder; a camada agora so le para desenhar sugestoes/tipos na mesma
+// anatomia (dev69 porta o resto e limpa a camada).
+type CollLayout = "lista" | "pasta" | "carrossel";
+type CollSize = "small" | "medium" | "large";
+type CollView = { layout: CollLayout; size: CollSize };
+function readCollView(): CollView {
+  try {
+    const raw = window.localStorage.getItem("lumiere-apk-v1");
+    const o = raw ? JSON.parse(raw) : null;
+    const v = o && typeof o === "object" ? o.collView : null;
+    return {
+      layout: v && (v.layout === "pasta" || v.layout === "carrossel") ? v.layout : "lista",
+      size: v && (v.size === "small" || v.size === "large") ? v.size : "medium",
+    };
+  } catch { return { layout: "lista", size: "medium" }; }
+}
+function writeCollView(v: CollView) {
+  try {
+    const raw = window.localStorage.getItem("lumiere-apk-v1");
+    const o = raw ? JSON.parse(raw) : {};
+    o.collView = v;
+    window.localStorage.setItem("lumiere-apk-v1", JSON.stringify(o));
+  } catch { /* sem guardar, a exibicao vale nesta sessao */ }
+  try { window.dispatchEvent(new CustomEvent("lx-coll-view", { detail: v })); } catch { /* idem */ }
+}
+
+
 function CollectionsView({
   state,
   onOpen,
@@ -6329,6 +6359,23 @@ function CollectionsView({
   const collCats = activeTabsInOrder(state.settings.interests);
   const collCat: Interest = (collCatSel && collCats.includes(collCatSel) ? collCatSel : collCats[0]) ?? "film";
   const [renamingId, setRenamingId] = useState<number | null>(null);
+  // dev67: o "+" ao lado do lapis abre o balao de adicionar titulos
+  // a colecao guardada (busca + recomendacoes do proprio catalogo),
+  // no lugar do antigo painel separado de montar colecao.
+  const [addId, setAddId] = useState<number | null>(null);
+  const [collView, setCollViewState] = useState<CollView>(() => readCollView());
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const setCollView = (v: CollView) => { setCollViewState(v); writeCollView(v); };
+  useEffect(() => {
+    const onView = () => setCollViewState(readCollView());
+    window.addEventListener("lx-coll-view", onView);
+    return () => window.removeEventListener("lx-coll-view", onView);
+  }, []);
+  const [addQuery, setAddQuery] = useState("");
+  const setItems = useMutation({
+    mutationFn: async (args: Parameters<typeof api.setCollectionItems>[0]) => await api.setCollectionItems(args),
+    onSuccess: invalidate,
+  });
   const [renameText, setRenameText] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [sagaName, setSagaName] = useState("");
@@ -6348,44 +6395,139 @@ function CollectionsView({
   const sagas = state.collections.filter((c) => c.kind === "saga" && inCat(c));
   const roleLabel: Record<string, string> = { director: "direção", writer: "roteiro", actor: "atuação" };
 
-  const renderCollection = (c: State["collections"][number]) => {
+
+  const shownItemsOf = (c: State["collections"][number]): Item[] =>
+    collItemsOf(c).filter((i) => homeTabOf(i, state.settings.interests) === collCat);
+  const countLabel = (c: State["collections"][number]): string => {
+    const all = collItemsOf(c); const shown = shownItemsOf(c);
+    return `${shown.length} ${shown.length === 1 ? "título" : "títulos"} em ${TAB_LABEL[collCat]}` +
+      (all.length !== shown.length ? ` · ${all.length} no total` : "") +
+      (c.auto ? " · criada automaticamente (3+ títulos da mesma pessoa)" : "");
+  };
+  const renameForm = (c: State["collections"][number], withDelete: boolean) => (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!renameText.trim()) {
+            setRenameError("Escreva um nome para a coleção.");
+            return;
+          }
+          setRenameError(null);
+          rename.mutate({ id: c.id, name: renameText.trim() });
+          setRenamingId(null);
+        }}
+        className="flex flex-1 flex-wrap items-center gap-2"
+      >
+        <input
+          {...FIELDS.renameCollection.name}
+          aria-label={`Novo nome da coleção ${c.name}`}
+          value={renameText}
+          onChange={(e) => setRenameText(e.target.value)}
+          autoFocus
+          className="min-w-0 flex-1 rounded-lg bg-[var(--surface2)] px-2.5 py-1.5 text-sm text-[var(--text)] outline-none"
+        />
+        <button type="submit" className="shrink-0 rounded-full bg-[var(--gold)] px-3 py-1.5 text-xs font-semibold text-[#171205]">
+          Salvar
+        </button>
+        <button type="button" onClick={() => setRenamingId(null)} className="shrink-0 rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs text-[var(--text)]">
+          Cancelar
+        </button>
+        {renameError && <span className="w-full text-xs text-red-400">{renameError}</span>}
+        {withDelete && !c.auto && <CollectionDeleteButton name={c.name} onDelete={() => del.mutate(c.id)} />}
+</form>
+  );
+  const renderAddPanel = (c: State["collections"][number]) => {
+    if (addId !== c.id || c.auto || renamingId === c.id) return null;
+const q = normForMatch(addQuery);
+const pool = q
+  ? state.items.filter(
+      (item) =>
+        normForMatch(item.title).includes(q) ||
+        (item.originalTitle ? normForMatch(item.originalTitle).includes(q) : false) ||
+        (item.titleEn ? normForMatch(item.titleEn).includes(q) : false),
+    )
+  : state.items
+      .filter((item) => !c.itemIds.includes(item.id) && homeTabOf(item, state.settings.interests) === collCat)
+      .sort((a, b) => Number(b.favorite) - Number(a.favorite) || (b.personalRating ?? -1) - (a.personalRating ?? -1))
+      .slice(0, 12);
+return (
+  <div className="view-enter px-3 pb-3" role="group" aria-label={`Adicionar títulos à coleção ${c.name}`}>
+    <div className="relative mb-2">
+      <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
+      <input
+        type="search"
+        aria-label={`Buscar título para a coleção ${c.name}`}
+        value={addQuery}
+        onChange={(e) => setAddQuery(e.target.value)}
+        placeholder="Buscar no seu catálogo…"
+        className="w-full rounded-full bg-[var(--surface2)] py-2 pl-9 pr-3 text-sm text-[var(--text)] outline-none"
+      />
+    </div>
+    {!q && pool.length > 0 && <p className="mb-1 text-xs font-medium text-[var(--dim)]">Recomendados do seu catálogo</p>}
+    {pool.length === 0 ? (
+      <p className="py-2 text-sm text-[var(--dim)]">
+        {q ? `Nenhum título encontrado para “${addQuery}”.` : "Nada para recomendar nesta categoria ainda — busque pelo nome."}
+      </p>
+    ) : (
+      <ul className="max-h-72 divide-y divide-[var(--border)]/60 overflow-y-auto">
+        {pool.map((item) => {
+          const active = c.itemIds.includes(item.id);
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                aria-pressed={active}
+                aria-label={`${active ? "Remover" : "Adicionar"} ${item.title} da coleção ${c.name}`}
+                onClick={() =>
+                  setItems.mutate({
+                    collectionId: c.id,
+                    // Uniao completa: titulos de outras abas nunca
+                    // sao apagados ao editar por esta pilula.
+                    itemIds: active ? c.itemIds.filter((x) => x !== item.id) : [...c.itemIds, item.id],
+                  })
+                }
+                className="flex w-full items-center gap-2 py-2 text-left"
+              >
+                <span className={`min-w-0 flex-1 truncate text-sm ${active ? "font-semibold text-[var(--gold)]" : "text-[var(--text)]"}`}>
+                  {item.title}
+                  {item.year ? <span className="text-[var(--dim)]"> · {item.year}</span> : null}
+                </span>
+                {active ? <Check size={15} className="shrink-0 text-[var(--gold)]" aria-hidden /> : <Plus size={15} className="shrink-0 text-[var(--dim)]" aria-hidden />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    )}
+  </div>
+);
+  };
+  const renderOpenPanel = (c: State["collections"][number]) => {
+    if (openId !== c.id || renamingId === c.id) return null;
+    const shownItems = shownItemsOf(c);
+    return (
+<div className="view-enter px-3 pb-3">
+  {shownItems.length === 0 ? (
+    <p className="py-2 text-sm text-[var(--dim)]">Nenhum título de {TAB_LABEL[collCat]} nesta coleção ainda.</p>
+  ) : (
+    <div className="grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-6">
+      {shownItems.map((item) => (
+        <PosterTile key={item.id} item={item} mode="poster" badgeCorner={state.settings.badgeCorner} animeTitleLang={state.settings.animeTitleLang} lang={state.settings.language === "en" ? "en" : "pt"} onOpen={() => onOpen(item)} />
+      ))}
+    </div>
+  )}
+</div>
+    );
+  };
+
+  const renderCollectionLista = (c: State["collections"][number]) => {
     const allItems = collItemsOf(c);
     const shownItems = allItems.filter((i) => homeTabOf(i, state.settings.interests) === collCat);
     const renaming = renamingId === c.id;
     return (
-      <div key={c.id} className="overflow-hidden rounded-2xl bg-[var(--surface)]">
-        <div className="flex items-center gap-2 p-3">
-          {renaming ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!renameText.trim()) {
-                  setRenameError("Escreva um nome para a coleção.");
-                  return;
-                }
-                setRenameError(null);
-                rename.mutate({ id: c.id, name: renameText.trim() });
-                setRenamingId(null);
-              }}
-              className="flex flex-1 flex-wrap items-center gap-2"
-            >
-              <input
-                {...FIELDS.renameCollection.name}
-                aria-label={`Novo nome da coleção ${c.name}`}
-                value={renameText}
-                onChange={(e) => setRenameText(e.target.value)}
-                autoFocus
-                className="min-w-0 flex-1 rounded-lg bg-[var(--surface2)] px-2.5 py-1.5 text-sm text-[var(--text)] outline-none"
-              />
-              <button type="submit" className="shrink-0 rounded-full bg-[var(--gold)] px-3 py-1.5 text-xs font-semibold text-[#171205]">
-                Salvar
-              </button>
-              <button type="button" onClick={() => setRenamingId(null)} className="shrink-0 rounded-full bg-[var(--surface2)] px-3 py-1.5 text-xs text-[var(--text)]">
-                Cancelar
-              </button>
-              {renameError && <span className="w-full text-xs text-red-400">{renameError}</span>}
-            </form>
-          ) : (
+      <div key={c.id} data-collection-id={c.id} className="collection-card overflow-hidden rounded-2xl bg-[var(--surface)]">
+        <div className="lx-coll-head flex items-center gap-2 p-3">
+          {renaming ? renameForm(c, false) : (
             <>
               <button
                 type="button"
@@ -6417,31 +6559,151 @@ function CollectionsView({
                   >
                     <Pencil size={15} aria-hidden />
                   </button>
+                  <button
+                    type="button"
+                    aria-expanded={addId === c.id}
+                    aria-label={`Adicionar títulos à coleção ${c.name}`}
+                    onClick={() => {
+                      setAddId(addId === c.id ? null : c.id);
+                      setAddQuery("");
+                    }}
+                    className={`shrink-0 rounded-full p-2 ${addId === c.id ? "bg-[var(--gold)] text-[#171205]" : "text-[var(--gold)]"}`}
+                  >
+                    <Plus size={16} aria-hidden />
+                  </button>
                   <CollectionDeleteButton name={c.name} onDelete={() => del.mutate(c.id)} />
                 </>
               )}
             </>
           )}
         </div>
-        {openId === c.id && !renaming && (
-          <div className="view-enter px-3 pb-3">
-            {shownItems.length === 0 ? (
-              <p className="py-2 text-sm text-[var(--dim)]">Nenhum título de {TAB_LABEL[collCat]} nesta coleção ainda.</p>
-            ) : (
-              <div className="grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-6">
-                {shownItems.map((item) => (
-                  <PosterTile key={item.id} item={item} mode="poster" badgeCorner={state.settings.badgeCorner} animeTitleLang={state.settings.animeTitleLang} lang={state.settings.language === "en" ? "en" : "pt"} onOpen={() => onOpen(item)} />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {renderAddPanel(c)}
+        {renderOpenPanel(c)}
       </div>
     );
   };
 
+  // dev68: anatomia propria por exibicao. Lista intacta (renderCollectionLista);
+  // Pasta e Carrossel nascem aqui, nao mais encolhendo a linha da Lista.
+  const glassBtn = "flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-[#F5F1E8] backdrop-blur-sm";
+  const renderCollectionCard = (c: State["collections"][number]) => {
+    if (collView.layout === "lista") return renderCollectionLista(c);
+    const shown = shownItemsOf(c);
+    const coverItems = (shown.length ? shown : collItemsOf(c)).slice(0, 4);
+    const expanded = openId === c.id;
+    const toggle = () => setOpenId(expanded ? null : c.id);
+    const actions = !c.auto && (
+      <div className="absolute right-2 top-2 z-10 flex gap-1.5">
+        <button type="button" aria-label={`Renomear coleção ${c.name}`} onClick={() => { setRenamingId(c.id); setRenameText(c.name); }} className={glassBtn}>
+          <Pencil size={15} aria-hidden />
+        </button>
+        <button type="button" aria-expanded={addId === c.id} aria-label={`Adicionar títulos à coleção ${c.name}`}
+          onClick={() => { setAddId(addId === c.id ? null : c.id); setAddQuery(""); }}
+          className={`${glassBtn} ${addId === c.id ? "!bg-[var(--gold)] !text-[#171205]" : "text-[var(--gold)]"}`}>
+          <Plus size={16} aria-hidden />
+        </button>
+      </div>
+    );
+    if (collView.layout === "pasta") {
+      return (
+        <div key={c.id} data-collection-id={c.id} data-coll-layout="pasta" className="collection-card relative min-w-0 overflow-hidden rounded-2xl bg-[var(--surface)]">
+          <button type="button" aria-expanded={expanded} aria-label={`Coleção ${c.name}`} onClick={toggle} className="collection-toggle block w-full text-left">
+            <span className="grid aspect-square grid-cols-2 grid-rows-2 gap-[2px] bg-[var(--surface2)] p-[2px]">
+              {[0, 1, 2, 3].map((i) => {
+                const it = coverItems[i];
+                return it?.posterUrl ? (
+                  <img key={i} src={it.posterUrl} alt="" loading="lazy" className="h-full w-full rounded-lg object-cover" />
+                ) : (
+                  <span key={i} className="flex items-center justify-center rounded-lg bg-[#1a1a1e] text-lg font-bold text-[var(--gold)]">
+                    {it ? it.title.slice(0, 1).toUpperCase() : "·"}
+                  </span>
+                );
+              })}
+            </span>
+            <span className="block px-2.5 pb-1 pt-2">
+              <span className="collection-name font-display line-clamp-2 block text-[15px] leading-snug text-[var(--text)]">{c.name}</span>
+              <span className="block truncate text-xs text-[var(--dim)]">{countLabel(c)}</span>
+            </span>
+          </button>
+          {actions}
+          {c.auto && <div className="lx-autocoll-slot px-2.5 pb-2.5" data-coll-pending={c.id} />}
+        </div>
+      );
+    }
+    const bg = coverItems.find((i) => i.backdropUrl || i.posterUrl);
+    const bgUrl = bg ? (bg.backdropUrl ?? bg.posterUrl) : null;
+    const basis = collView.size === "small" ? "basis-[44%]" : collView.size === "large" ? "basis-[86%]" : "basis-[68%]";
+    return (
+      <div key={c.id} data-collection-id={c.id} data-coll-layout="carrossel" className={`collection-card relative aspect-[16/10] shrink-0 snap-start overflow-hidden rounded-2xl bg-[#141418] ${basis}`}>
+        {bgUrl ? (
+          <img src={bgUrl} alt="" loading="lazy" className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
+        ) : (
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#1a1a1e] to-[#0E0E11]" aria-hidden />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/10" aria-hidden />
+        <button type="button" aria-expanded={expanded} aria-label={`Coleção ${c.name}`} onClick={toggle} className="collection-toggle absolute inset-0 h-full w-full text-left">
+          <span className="pointer-events-none absolute bottom-0 left-0 z-[1] block max-w-[72%] p-3">
+            <span className="collection-name font-display line-clamp-2 block text-base leading-snug text-[#F5F1E8]" style={{ textShadow: "0 2px 10px rgba(0,0,0,.8)" }}>{c.name}</span>
+            <span className="block truncate text-xs text-[#F5F1E8]/75">{countLabel(c)}</span>
+          </span>
+        </button>
+        {actions}
+        {c.auto && <div className="lx-autocoll-slot absolute bottom-2 right-2 z-10" data-coll-pending={c.id} />}
+      </div>
+    );
+  };
+  // Abrir colecao / balao "+" / renomear: painel de largura total abaixo
+  // da grade/carrossel, nunca espremido dentro do cartao estreito.
+  const renderExternalPanels = (list: State["collections"]) => {
+    if (collView.layout === "lista") return null;
+    return list
+      .filter((c) => openId === c.id || addId === c.id || renamingId === c.id)
+      .map((c) => (
+        <div key={`panel-${c.id}`} data-coll-panel={c.id} className="mt-2 rounded-2xl bg-[var(--surface)] px-1 pt-3">
+          <p className="font-display px-3 pb-2 text-base text-[var(--text)]">{c.name}</p>
+          {renamingId === c.id && !c.auto && <div className="px-3 pb-3">{renameForm(c, true)}</div>}
+          {renderAddPanel(c)}
+          {renderOpenPanel(c)}
+        </div>
+      ));
+  };
+  const collListCls = (mb: string) =>
+    collView.layout === "pasta"
+      ? `${mb} grid gap-2.5 ${collView.size === "small" ? "grid-cols-4" : collView.size === "large" ? "grid-cols-2" : "grid-cols-3"}`
+      : collView.layout === "carrossel"
+        ? `${mb} flex snap-x gap-3 overflow-x-auto pb-2`
+        : `${mb} space-y-2`;
+
+
   return (
     <section aria-label="Coleções">
+      <div data-lx-coll-view-ctrls className="mb-3">
+        <button type="button" aria-expanded={viewMenuOpen} data-lx-view-btn="1"
+          onClick={() => setViewMenuOpen(!viewMenuOpen)}
+          className={`rounded-full px-3.5 py-2 text-[13px] font-semibold ${viewMenuOpen ? "bg-[var(--gold)] text-[#171205]" : "bg-[var(--surface2)] text-[var(--text)]"}`}>
+          Exibição: {collView.layout === "lista" ? "Lista" : collView.layout === "pasta" ? "Pasta" : "Carrossel"}
+        </button>
+        {viewMenuOpen && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-2xl bg-[var(--surface)] p-2.5" role="group" aria-label="Exibição das coleções">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-[.12em] text-[var(--dim)]">Exibição</span>
+            {([["lista", "Lista"], ["pasta", "Pasta"], ["carrossel", "Carrossel"]] as [CollLayout, string][]).map(([v, label]) => (
+              <button key={v} type="button" data-layout={v} aria-pressed={collView.layout === v}
+                onClick={() => setCollView({ ...collView, layout: v })}
+                className={`rounded-full px-3 py-1.5 text-[12.5px] font-medium ${collView.layout === v ? "bg-[var(--gold)] font-bold text-[#171205]" : "bg-[var(--surface2)] text-[var(--text)]"}`}>
+                {label}
+              </button>
+            ))}
+            <span className="ml-2 mr-1 text-[11px] font-semibold uppercase tracking-[.12em] text-[var(--dim)]">Tamanho</span>
+            {([["small", "P"], ["medium", "M"], ["large", "G"]] as [CollSize, string][]).map(([v, label]) => (
+              <button key={v} type="button" data-size={v} aria-pressed={collView.size === v}
+                onClick={() => setCollView({ ...collView, size: v })}
+                className={`rounded-full px-3 py-1.5 text-[12.5px] font-medium ${collView.size === v ? "bg-[var(--gold)] font-bold text-[#171205]" : "bg-[var(--surface2)] text-[var(--text)]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {state.prompts.length > 0 && (
         <div className="mb-4 space-y-2">
           {state.prompts.map((p) => (
@@ -6490,14 +6752,20 @@ function CollectionsView({
       {filmographies.length === 0 ? (
         <p className="mb-5 text-sm text-[var(--dim)]">Nenhuma filmografia de {TAB_LABEL[collCat]} por aqui. Quando 3 ou mais títulos do mesmo diretor, ator ou roteirista entrarem no catálogo, ela aparece sozinha.</p>
       ) : (
-        <div className="mb-5 space-y-2">{filmographies.map(renderCollection)}</div>
+        <>
+          <div className={collListCls("mb-5")} data-coll-list="source">{filmographies.map(renderCollectionCard)}</div>
+          {renderExternalPanels(filmographies)}
+        </>
       )}
 
       <h2 className="font-display mb-2 text-lg text-[var(--text)]">Minhas coleções</h2>
       {sagas.length === 0 ? (
         <p className="mb-3 text-sm text-[var(--dim)]">Sagas, universos conectados e coleções que você mesmo montar, com o nome que você quiser — dá para renomear quando quiser no lápis ao lado.</p>
       ) : (
-        <div className="mb-3 space-y-2">{sagas.map(renderCollection)}</div>
+        <>
+          <div className={collListCls("mb-3")} data-coll-list="source">{sagas.map(renderCollectionCard)}</div>
+          {renderExternalPanels(sagas)}
+        </>
       )}
       <form
         onSubmit={(e) => {
@@ -6523,96 +6791,7 @@ function CollectionsView({
         <button type="submit" className="rounded-full bg-[var(--gold)] px-4 text-sm font-semibold text-[#171205]">Criar</button>
       </form>
       {sagaError && <p className="mt-1 text-sm text-red-400">{sagaError}</p>}
-      <SagaPicker state={state} collCat={collCat} />
     </section>
-  );
-}
-
-function SagaPicker({ state, collCat }: { state: State; collCat: Interest }) {
-  const queryClient = useQueryClient();
-  const setItems = useMutation({
-    mutationFn: async (args: Parameters<typeof api.setCollectionItems>[0]) => await api.setCollectionItems(args),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["lumiere-state"] }),
-  });
-  const sagas = state.collections.filter((c) => c.kind === "saga" && !c.auto);
-  const [sagaId, setSagaId] = useState<number | null>(null);
-  const [pickQuery, setPickQuery] = useState("");
-  const saga = sagas.find((s) => s.id === sagaId) ?? sagas[0] ?? null;
-  if (!saga) return null;
-  const inCategory = state.items.filter((item) => homeTabOf(item, state.settings.interests) === collCat);
-  const q = normForMatch(pickQuery);
-  const shown = q
-    ? inCategory.filter(
-        (item) =>
-          normForMatch(item.title).includes(q) ||
-          (item.originalTitle ? normForMatch(item.originalTitle).includes(q) : false) ||
-          (item.titleEn ? normForMatch(item.titleEn).includes(q) : false),
-      )
-    : inCategory;
-  const selectedCount = saga.itemIds.length;
-  return (
-    <div className="mt-4 rounded-2xl bg-[var(--surface)] p-3">
-      <label className="mb-2 flex items-center gap-2 text-sm text-[var(--text)]">
-        Montar a coleção
-        <select
-          aria-label="Escolher coleção para montar"
-          value={saga.id}
-          onChange={(e) => setSagaId(Number(e.target.value))}
-          className="rounded-lg bg-[var(--surface2)] px-2 py-1.5 text-sm"
-        >
-          {sagas.map((s) => (
-            <option key={s.id} value={s.id}>{s.name}</option>
-          ))}
-        </select>
-        <span className="ml-auto text-xs text-[var(--dim)]">
-          {selectedCount} {selectedCount === 1 ? "selecionado" : "selecionados"}
-        </span>
-      </label>
-      <div className="relative mb-2">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--dim)]" aria-hidden />
-        <input
-          type="search"
-          aria-label="Buscar título para a coleção"
-          value={pickQuery}
-          onChange={(e) => setPickQuery(e.target.value)}
-          placeholder="Buscar título…"
-          className="w-full rounded-full bg-[var(--surface2)] py-2 pl-9 pr-3 text-sm text-[var(--text)] outline-none"
-        />
-      </div>
-      {shown.length === 0 ? (
-        <p className="py-2 text-sm text-[var(--dim)]">
-          {q ? `Nenhum título encontrado para “${pickQuery}” nesta categoria.` : "Nenhum título nesta categoria ainda."}
-        </p>
-      ) : (
-        <ul className="max-h-72 divide-y divide-[var(--border)]/60 overflow-y-auto">
-          {shown.map((item) => {
-            const active = saga.itemIds.includes(item.id);
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  aria-label={`${active ? "Remover" : "Adicionar"} ${item.title} da coleção ${saga.name}`}
-                  onClick={() =>
-                    setItems.mutate({
-                      collectionId: saga.id,
-                      itemIds: active ? saga.itemIds.filter((x) => x !== item.id) : [...saga.itemIds, item.id],
-                    })
-                  }
-                  className="flex w-full items-center gap-2 py-2 text-left"
-                >
-                  <span className={`min-w-0 flex-1 truncate text-sm ${active ? "font-semibold text-[var(--gold)]" : "text-[var(--text)]"}`}>
-                    {item.title}
-                    {item.year ? <span className="text-[var(--dim)]"> · {item.year}</span> : null}
-                  </span>
-                  {active && <Check size={15} className="shrink-0 text-[var(--gold)]" aria-hidden />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
   );
 }
 
@@ -7457,7 +7636,7 @@ function databaseSurface(): DatabaseSurface {
 
 // The running app's version — the APK update check compares the
 // newest GitHub release (tag lumiere-apk-vX) against this.
-const APP_VERSION_LABEL = "1.0.1";
+const APP_VERSION_LABEL = "1.0.2";
 
 // ---------------- Database diagnostics (dev65) ----------------
 // Visible in the Database card (Settings): layer build, database
@@ -7975,7 +8154,7 @@ function TmdbLinkPanel({
 // ---------------- Updates (Atualizações) ----------------
 // Ajustes → Atualizações: "Buscar atualização" asks the server to
 // check the GitHub releases of daniel2mt/lumiere (tags
-// lumiere-apk-vX) for a newer APK than the running version (1.0.1).
+// lumiere-apk-vX) for a newer APK than the running version (1.0.2).
 // A newer build shows its version and the download link for the
 // release's .apk; otherwise the answer is simply "Você está na
 // versão mais recente". The same check also runs automatically
@@ -9057,8 +9236,8 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
         <h3 className="font-display text-base text-[var(--text)]">{s.language === "en" ? "About" : "Sobre"}</h3>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {s.language === "en"
-            ? "Lumière · version 1.0.1 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
-            : "Lumière · versão 1.0.1 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
+            ? "Lumière · version 1.0.2 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
+            : "Lumière · versão 1.0.2 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
         </p>
       </div>
     </section>
