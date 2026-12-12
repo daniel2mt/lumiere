@@ -1,10 +1,10 @@
-# Lumière Web — v23 (navegador, sem servidor)
+# Lumière Web — v24 (navegador, sem servidor)
 
 Versão de navegador do catálogo pessoal Lumière, para iPhone e qualquer
 navegador, sem instalar nada: é só abrir o `index.html` (ou servir esta
-pasta) e usar. A v23 é o **porte do pacote Coleções dev67+dev68** (aprovado por
-Daniel em 2026-12-11, versão do app **1.0.2**, sobre a v22 =
-dev61–dev66) para a
+pasta) e usar. A v24 é o **porte do dev69** (aprovado por Daniel,
+versão do app **1.0.3**, sobre a v23 = Coleções dev67+dev68 / 1.0.2)
+para a
 Web, sempre **serverless**: nenhum servidor, nenhum proxy — só arquivos
 estáticos e chamadas diretas do navegador às fontes públicas.
 
@@ -15,14 +15,16 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
 
 ## Como ela é montada
 
-- `assets/lumiere-app-v23.js` / `lumiere-app-v23.css` — o bundle
-  dev68 testado, igual salvo as **3 ocorrências do rótulo de versão
-  1.0.1 → 1.0.2** no JS (mesmo tamanho); CSS cópia do dev68.
-- `assets/lumiere-local-v23.js` — a camada local: responde no
+- `assets/lumiere-app-v24.js` / `lumiere-app-v24.css` — o bundle
+  dev69 testado, igual salvo as **3 ocorrências do rótulo de versão
+  1.0.2 → 1.0.3** no JS (mesmo tamanho); CSS cópia do dev69 (o da
+  v23 mais a regra `hover:underline` do botão "Analisar banco de
+  dados").
+- `assets/lumiere-local-v24.js` — a camada local: responde no
   navegador às mesmas chamadas que antes iam para o servidor
   (catálogo, coleções, ajustes, buscas, banco de dados). Gerada por
   `scripts/build-web-layer.js` a partir das fontes oficiais do pacote
-  dev68 (`scripts/lumiere-local-v19.js` + `apk-layer-extra.js`), com
+  dev69 (`scripts/lumiere-local-v19.js` + `apk-layer-extra.js`), com
   os cortes só-APK documentados no gerador. Os 6 sons V6 vão
   **embutidos em data URI** dentro dela.
 - `assets/db/lumiere-db-v1-*.json` — os pacotes do banco de dados
@@ -31,7 +33,7 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
   deste site, baixados só depois da ativação; as bios (cerca de
   10 MB) viajam em 3 partes (`...bios.json.part1..3`, fatias exatas)
   remontadas no navegador, porque o push tem limite de tamanho.
-- `assets/lumiere-local-web-v23.js` — só-da-Web: classificação BR pelo
+- `assets/lumiere-local-web-v24.js` — só-da-Web: classificação BR pelo
   Wikidata (P3216, só Web) como terceiro canal, notinha do TMDB,
   diagnóstico com repetição, voltar pelo histórico do navegador
   (popstate) e a remoção da seção "Atualizações". Só roda com
@@ -41,7 +43,14 @@ Frase de abertura: *"Sua coleção começa aqui, organizada do seu jeito."*
 Quem já usava a Web **não perde nada**: o catálogo continua na mesma
 chave de sempre (`lumiere-web-db-v1` no localStorage).
 
-## O que tem nesta versão (Coleções dev67+dev68 e tudo da v22 que roda no navegador)
+## O que tem nesta versão (dev69, Coleções dev67+dev68 e tudo que roda no navegador)
+
+- **dev69**: **"Exibição" único em Coleções** — a guarda da camada
+  remove qualquer menu/botão Exibição duplicado da camada quando o
+  controle da fonte está presente (nunca dois); e **diagnóstico do
+  banco atrás do botão "Analisar banco de dados"** — pacotes e
+  diagnóstico ficam escondidos no cartão até clicar, em vez de
+  mostrar "0 de 4" sem nada estar errado.
 
 - Abas Filmes, Séries, Animes e categorias opcionais (novelas e
   doramas, curtas, animação, documentários, reality, stand-up,
@@ -161,22 +170,22 @@ node web/scripts/build-web-layer.js
 web/
   index.html                      # entrada: __LUMIERE_WEB__ + camadas + app
   assets/
-    lumiere-app-v23.js            # app dev68 (rótulo 1.0.2)
-    lumiere-app-v23.css           # estilos dev68
-    lumiere-local-v23.js          # camada local (gerada; sons embutidos)
-    lumiere-local-web-v23.js      # só-da-Web: P3216 + notinha + diag/retry
+    lumiere-app-v24.js            # app dev69 (rótulo 1.0.3)
+    lumiere-app-v24.css           # estilos dev69
+    lumiere-local-v24.js          # camada local (gerada; sons embutidos)
+    lumiere-local-web-v24.js      # só-da-Web: P3216 + notinha + diag/retry
                                   #   + popstate + sem "Atualizações"
     db/lumiere-db-v1-*.json       # pacotes do banco (mesmos bytes do APK)
     db/lumiere-db-v1-bios.json.part1..3  # bios em 3 partes (remontadas)
     lumiere-icon-cut-*.png        # ícone do app (tela de boas-vindas)
     lumiere-icon-*.jpg            # ícone / favicon
   scripts/
-    build-web-layer.js            # gera lumiere-local-v23.js das fontes dev68
+    build-web-layer.js            # gera lumiere-local-v24.js das fontes dev69
   README.md                       # este arquivo
   .gitignore
 ```
 
-Os arquivos das versões anteriores (v22, v21, v20, v18, `index-nh4wyfw5.js`,
+Os arquivos das versões anteriores (v23, v22, v21, v20, v18, `index-nh4wyfw5.js`,
 `index-xj5yvjpt.css`, `local-backend.js`) não são mais carregados pelo
 `index.html` — nomes novos a cada versão, para o cache do navegador
 nunca servir a camada velha. Os pacotes do banco mantêm o nome

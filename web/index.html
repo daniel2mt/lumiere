@@ -9,50 +9,60 @@
          installs its real icon (lumiere-icon-*.jpg) once it boots. -->
     <link rel="icon" href="data:," />
     <title>Lumière</title>
-    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v23.css" />
+    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v24.css" />
   </head>
   <body>
     <div data-generated-space-root=""></div>
-    <!-- Lumière Web v23: pacote Coleções dev67+dev68 aprovado por
-         Daniel (versão do app 1.0.2, sobre a v22), SEM
-         servidor. O app (lumiere-app-v23.js) é o bundle dev68 testado,
-         igual salvo as 3 ocorrências do rótulo de versão
-         1.0.1 -> 1.0.2 (mesmo tamanho), nenhuma outra alteração.
-         Quem responde no navegador às
-         chamadas que antes iam para o servidor é a camada local
-         (lumiere-local-v23.js: catálogo em localStorage — mesma chave
-         lumiere-web-db-v1 de sempre —, buscas diretas às fontes
-         públicas, sons embutidos, banco de dados opcional),
-         gerada por scripts/build-web-layer.js a partir das fontes
-         oficiais do pacote dev68, com os cortes só-APK habituais
-         (sem plugin de rede/microfone/haptics, sem Gemini/foto, sem
+    <!-- Lumière Web v24: porte do dev69 aprovado por Daniel
+         (versão do app 1.0.3, sobre a v23 = Coleções dev67+dev68 /
+         1.0.2), SEM servidor. O app (lumiere-app-v24.js) é o
+         bundle dev69 testado, igual salvo as 3 ocorrências do
+         rótulo de versão 1.0.2 -> 1.0.3 (mesmo tamanho), nenhuma
+         outra alteração; o CSS é cópia do dev69 (v23 + a regra
+         hover:underline do botão "Analisar banco de dados").
+         Novidades do dev69: (1) "Exibição" único em Coleções — a
+         guarda da camada remove qualquer menu/botão Exibição
+         duplicado da camada quando o controle da fonte está
+         presente; (2) pacotes/diagnóstico do banco escondidos
+         atrás do botão discreto "Analisar banco de dados".
+         Quem responde no navegador às chamadas que antes iam
+         para o servidor é a camada local (lumiere-local-v24.js:
+         catálogo em localStorage — mesma chave lumiere-web-db-v1
+         de sempre —, buscas diretas às fontes públicas, sons
+         embutidos, banco de dados opcional), gerada por
+         scripts/build-web-layer.js a partir das fontes oficiais
+         do pacote dev69, com os cortes só-APK habituais (sem
+         plugin de rede/microfone/haptics, sem Gemini/foto, sem
          backup em pasta, sem Drive OAuth, sem callback nativo de
          voltar). Os pacotes do banco são arquivos estáticos deste
-         site (assets/db/lumiere-db-v1-*.json, mesmos bytes do APK;
-         as bios vão em 3 partes remontadas no navegador) e só são
-         baixados depois da ativação — ★ cerca de 20 MB baixados
-         para este navegador; sem ativar, nenhum pacote é buscado.
-         Depois dela entra lumiere-local-web-v23.js, só-da-Web:
-         classificação BR pelo Wikidata (P3216, só Web) como terceiro
-         canal depois de TMDB/JustWatch, a notinha do TMDB, o
-         diagnóstico com repetição, o voltar pelo histórico do
-         navegador (popstate) e a remoção da seção "Atualizações"
-         (o botão "Buscar atualização" só existe no app/APK; a ação
-         é neutralizada sem rede). A bandeira __LUMIERE_WEB__ precisa
-         estar posta ANTES das camadas — é a guarda que separa Web
-         de APK.
+         site (assets/db/lumiere-db-v1-*.json, mesmos bytes do
+         APK; as bios vão em 3 partes remontadas no navegador) e
+         só são baixados depois da ativação — ★ Cerca de 20 MB —
+         banco guardado neste navegador; sem ativar, nenhum
+         pacote é buscado. Depois dela entra
+         lumiere-local-web-v24.js, só-da-Web: classificação BR
+         pelo Wikidata (P3216, só Web) como terceiro canal depois
+         de TMDB/JustWatch, a notinha do TMDB, o diagnóstico com
+         repetição, o voltar pelo histórico do navegador
+         (popstate) e a remoção da seção "Atualizações" (o botão
+         "Buscar atualização" só existe no app/APK; a ação é
+         neutralizada sem rede). A bandeira __LUMIERE_WEB__
+         precisa estar posta ANTES das camadas — é a guarda que
+         separa Web de APK, e a superfície do banco é carimbada
+         "web" (nunca o peso do APK).
          Buracos honestos da Web (sem servidor, sem fingir): sem
-         identificação por foto/vídeo (câmera escondida), sem leitura
-         de PDF/CBR/CBZ (TXT funciona), sem backup automático em
-         pasta/Drive (backup é baixar/importar arquivo), sem o canal
-         JustWatch fora da origem https://localhost (CORS), sem os
-         plugins nativos do APK (rede/microfone/haptics/voltar — o
-         navegador faz o papel dele) e sem abertura offline da
-         página fechada (sem service worker; com a página aberta, a
-         busca offline sobre o banco funciona). -->
+         identificação por foto/vídeo (câmera escondida), sem
+         leitura de PDF/CBR/CBZ (TXT funciona), sem backup
+         automático em pasta/Drive (backup é baixar/importar
+         arquivo), sem o canal JustWatch fora da origem
+         https://localhost (CORS), sem os plugins nativos do APK
+         (rede/microfone/haptics/voltar — o navegador faz o papel
+         dele) e sem abertura offline da página fechada (sem
+         service worker; com a página aberta, a busca offline
+         sobre o banco funciona). -->
     <script>window.__LUMIERE_WEB__ = true;</script>
-    <script src="./assets/lumiere-local-v23.js"></script>
-    <script src="./assets/lumiere-local-web-v23.js"></script>
-    <script src="./assets/lumiere-app-v23.js"></script>
+    <script src="./assets/lumiere-local-v24.js"></script>
+    <script src="./assets/lumiere-local-web-v24.js"></script>
+    <script src="./assets/lumiere-app-v24.js"></script>
   </body>
 </html>
