@@ -45,6 +45,11 @@ const itemSchema = z.object({
   posterColor: z.string().nullable(),
   backdropUrl: z.string().nullable(),
   customPoster: z.boolean(),
+  // Manual livre (dev63): item criado à mão, edição livre do
+  // usuário — nenhum preenchimento automático o toca. Opcional
+  // só por compatibilidade com clientes antigos; o servidor
+  // guarda a marca (migração 0024) e sempre a devolve.
+  manual: z.boolean().optional(),
   ageRatingBr: z.number().nullable(),
   ageRatingState: z.string().nullable(),
   status: z.enum(["soon", "watched", "someday"]),
@@ -169,6 +174,7 @@ async function rowToDto(
     posterColor: row.posterColor,
     backdropUrl,
     customPoster: row.customPoster === 1,
+    manual: row.manual === 1,
     ageRatingBr: row.ageRatingBr,
     ageRatingState: row.ageRatingState,
     status: row.status,
@@ -406,10 +412,14 @@ async function findExistingItem(
   },
 ): Promise<ItemRow | null> {
   const db = ctx.db<typeof schema>();
-  const rows = await db
+  const allRows = await db
     .select()
     .from(schema.items)
     .where(eq(schema.items.kind, probe.kind));
+  // Manual livre (dev63) is the person's own work, never the
+  // catalog entry a search add is looking for: adding the same
+  // title from search creates its own row beside the manual one.
+  const rows = allRows.filter((r) => r.manual !== 1);
   if (probe.imdbId) {
     const hit = rows.find((r) => r.imdbId === probe.imdbId);
     if (hit) return hit;
@@ -3539,9 +3549,32 @@ async function collectSuggestions(
   const mergeLocalFirst = (list: Suggestion[]): Suggestion[] => {
     const merged: Suggestion[] = [];
     const seenKeys = new Set<string>();
+    // The same work can arrive under two source keys (a TVMaze
+    // row and a database row resolved to its IMDb id) — in the
+    // fast phase especially, where no ranking merge runs yet.
+    // Dedupe by IMDb/TVMaze id too, folding the twin's missing
+    // fields (dramaKind above all) into the keeper.
+    const byImdb = new Map<string, Suggestion>();
+    const byMaze = new Map<number, Suggestion>();
     for (const s of [...local.suggestions, ...list]) {
-      if (seenKeys.has(s.sourceKey)) continue;
+      const twin =
+        (s.imdbId ? byImdb.get(s.imdbId) : undefined) ??
+        (s.tvmazeId ? byMaze.get(s.tvmazeId) : undefined);
+      if (seenKeys.has(s.sourceKey) || twin) {
+        const keep = twin ?? merged.find((m) => m.sourceKey === s.sourceKey);
+        if (keep) {
+          if (!keep.dramaKind && s.dramaKind) keep.dramaKind = s.dramaKind;
+          if (!keep.imdbId && s.imdbId) keep.imdbId = s.imdbId;
+          if (!keep.tvmazeId && s.tvmazeId) keep.tvmazeId = s.tvmazeId;
+          if (!keep.titleLocal && s.titleLocal) keep.titleLocal = s.titleLocal;
+          if (!keep.posterUrl && s.posterUrl) keep.posterUrl = s.posterUrl;
+          if (keep.year === null && s.year !== null) keep.year = s.year;
+        }
+        continue;
+      }
       seenKeys.add(s.sourceKey);
+      if (s.imdbId) byImdb.set(s.imdbId, s);
+      if (s.tvmazeId) byMaze.set(s.tvmazeId, s);
       merged.push(s);
       if (merged.length >= 8) break;
     }
@@ -4898,7 +4931,7 @@ async function enrichPersonWorks(
 }
 
 // The app version stamped into every backup's info.txt.
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.0.1";
 
 // ---- APK update check (GitHub releases) ----
 // The APK builds are published as GitHub releases on
@@ -5021,6 +5054,7 @@ async function buildBackupPayload(
         watchedDate: r.watchedDate,
         ageRatingBr: r.ageRatingBr,
         ageRatingState: r.ageRatingState,
+        manual: r.manual === 1,
         dramaKind: r.dramaKind,
         specialKind: r.specialKind,
         shortOverride: r.shortOverride,
@@ -5967,20 +6001,21 @@ export const Actions = {
     description: "Adds a title typed by hand, with no online data (works offline).",
     request: z.object({
       kind: z.enum(["film", "series", "anime"]),
-      title: z.string().trim().min(1).max(200),
-      year: z.number().int().min(1888).max(2100).nullable(),
-      director: z.string().trim().max(160).nullable(),
+      // Manual é edição livre (dev63): qualquer nome, qualquer ano
+      // que caiba no armazenamento (0–9999, sem bloquear 1800, 2200
+      // ou 9999) e direção longa — os limites são só folga de
+      // armazenamento, nunca juízo sobre o que a pessoa escreveu.
+      title: z.string().trim().min(1).max(1000),
+      year: z.number().int().min(0).max(9999).nullable(),
+      director: z.string().trim().max(500).nullable(),
       genres: z.array(z.string().max(40)).max(12),
     }),
     response: z.object({ item: itemSchema }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const existing = await findExistingItem(ctx, {
-        kind: args.kind,
-        title: args.title,
-        year: args.year,
-      });
-      if (existing) return { item: await rowToDto(ctx, existing) };
+      // Manual sempre cria um item novo (dev63): mesmo nome e ano de
+      // um título do catálogo não caem no existente — o manual é a
+      // obra da pessoa, não um atalho para a do banco.
       const inserted = await db
         .insert(schema.items)
         .values({
@@ -5989,6 +6024,7 @@ export const Actions = {
           year: args.year,
           director: args.director,
           genres: JSON.stringify(args.genres),
+          manual: 1,
           status: "someday",
         })
         .returning();
@@ -6003,7 +6039,7 @@ export const Actions = {
     description: "Updates one catalog title: list status, favorite, personal rating, notes, watched date and classification fields.",
     request: z.object({
       id: z.number().int().positive(),
-      title: z.string().trim().min(1).max(200).optional(),
+      title: z.string().trim().min(1).max(1000).optional(),
       status: z.enum(["soon", "watched", "someday"]).optional(),
       favorite: z.boolean().optional(),
       personalRating: z.number().min(0).max(10).nullable().optional(),
@@ -6364,7 +6400,7 @@ export const Actions = {
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items);
-      const missing = rows.filter((r) => parseArr(r.countries).length === 0).slice(0, 15);
+      const missing = rows.filter((r) => r.manual !== 1 && parseArr(r.countries).length === 0).slice(0, 15);
       let filled = 0;
       for (const item of missing) {
         let countries: string[] = [];
@@ -6402,7 +6438,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items).where(eq(schema.items.id, args.itemId));
       const item = rows[0];
-      if (!item || item.kind === "anime") return { title: null };
+      if (!item || item.kind === "anime" || item.manual === 1) return { title: item?.trueOriginalTitle ?? null };
       if (item.trueOriginalTitle) return { title: item.trueOriginalTitle };
       const omdb = item.imdbId
         ? await omdbById(item.imdbId)
@@ -6468,6 +6504,9 @@ export const Actions = {
       const rows = await db.select().from(schema.items).where(eq(schema.items.id, args.itemId));
       const item = rows[0];
       if (!item) throw new Error("Título não encontrado.");
+      // Manual livre (dev63): never research a rating for it —
+      // no guessed seal, ever. The person picks one by hand.
+      if (item.manual === 1) return { rating: item.ageRatingBr, state: item.ageRatingState ?? "manual" };
       const result = await lookupBrRatingDeep(ctx, item);
       await db
         .update(schema.items)
@@ -6485,7 +6524,7 @@ export const Actions = {
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items);
-      const missing = rows.filter((r) => r.ageRatingBr === null);
+      const missing = rows.filter((r) => r.manual !== 1 && r.ageRatingBr === null);
       // TMDB-first quick pass (cheap, deterministic, no guessing):
       // it also re-checks titles wrongly stamped "unreleased" /
       // "notfound", which the deep search alone would never revisit.
@@ -6505,7 +6544,7 @@ export const Actions = {
         }
       }
       const deep = rows
-        .filter((r) => r.ageRatingBr === null && r.ageRatingState !== "unreleased" && !tmdbFixed.has(r.id))
+        .filter((r) => r.manual !== 1 && r.ageRatingBr === null && r.ageRatingState !== "unreleased" && !tmdbFixed.has(r.id))
         .slice(0, 15);
       for (const item of deep) {
         const result = await lookupBrRatingDeep(ctx, item, tmdbTried.has(item.id));
@@ -6527,7 +6566,7 @@ export const Actions = {
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items);
-      const missing = rows.filter((r) => r.kind === "anime" && !r.titleJp).slice(0, 15);
+      const missing = rows.filter((r) => r.manual !== 1 && r.kind === "anime" && !r.titleJp).slice(0, 15);
       let filled = 0;
       for (const item of missing) {
         const k = (await kitsuSearch(item.originalTitle ?? item.title)) ?? (await kitsuSearch(item.title));
@@ -6561,6 +6600,7 @@ export const Actions = {
       // attempt that only earns a retry after 30 days.
       const pending: typeof rows = [];
       for (const item of rows) {
+        if (item.manual === 1) continue;
         const raw = await kvGet(ctx, `synoff:${item.id}`, 3650 * 24 * 60 * 60 * 1000);
         let settled = false;
         if (raw !== null) {
@@ -7136,7 +7176,7 @@ export const Actions = {
       const item = rows[0];
       if (!item) return { titleEn: null, titleJp: null, scores: [] };
       const scores = parseScores(item.scores);
-      if (item.kind !== "anime") return { titleEn: item.titleEn, titleJp: item.titleJp, scores };
+      if (item.kind !== "anime" || item.manual === 1) return { titleEn: item.titleEn, titleJp: item.titleJp, scores };
       const hasKitsu = scores.some((s) => s.source === "Kitsu");
       if (item.titleJp && hasKitsu) return { titleEn: item.titleEn, titleJp: item.titleJp, scores };
       const kitsu = await kitsuSearch(item.titleEn ?? item.originalTitle ?? item.title);
@@ -7164,6 +7204,16 @@ export const Actions = {
       const rows = await db.select().from(schema.items).where(eq(schema.items.id, args.itemId));
       const item = rows[0];
       if (!item) return { url: null };
+      // Manual livre (dev63): no auto backdrop — only a backdrop
+      // the person put there themselves ever shows.
+      if (item.manual === 1) {
+        if (!item.backdropKey) return { url: null };
+        try {
+          return { url: await ctx.blobs.getUrl(item.backdropKey) };
+        } catch {
+          return { url: null };
+        }
+      }
       // One-time re-resolution: an AUTO backdrop stored by an older
       // lookup (Wikipedia article stills, then the JustWatch page
       // artwork — neither is an image source anymore) is re-resolved
@@ -7318,7 +7368,7 @@ export const Actions = {
       // and picker choices (artopt/*) are personal and stay.
       const keys = { tmdb: key, fanart: s?.fanartApiKey.trim() ?? "" };
       const all = await db.select().from(schema.items);
-      const eligible = all.filter((it) => it.backdropKey === null || it.backdropKey === `backdrops/${it.id}.jpg`).slice(0, 60);
+      const eligible = all.filter((it) => it.manual !== 1 && (it.backdropKey === null || it.backdropKey === `backdrops/${it.id}.jpg`)).slice(0, 60);
       let synced = 0;
       for (const it of eligible) {
         // Failover applies here too: a slow source never stalls
@@ -8498,11 +8548,14 @@ export const Actions = {
         }
         const year = num(raw["year"]);
         const key = `${kindRaw}:${title.toLowerCase()}:${year ?? ""}`;
-        if (have.has(key)) {
+        // Manual livre (dev63) always adds, even beside a
+        // catalog title with the same name and year.
+        const isManual = raw["manual"] === true;
+        if (!isManual && have.has(key)) {
           skipped++;
           continue;
         }
-        have.add(key);
+        if (!isManual) have.add(key);
         const statusRaw = str(raw["status"]);
         await db.insert(schema.items).values({
           kind: kindRaw,
@@ -8523,6 +8576,7 @@ export const Actions = {
           watchedDate: str(raw["watchedDate"]),
           ageRatingBr: num(raw["ageRatingBr"]),
           ageRatingState: ["ok", "doubt", "unreleased", "notfound"].includes(String(raw["ageRatingState"])) ? String(raw["ageRatingState"]) : null,
+          manual: isManual ? 1 : 0,
           dramaKind: raw["dramaKind"] === "novela" || raw["dramaKind"] === "dorama" ? raw["dramaKind"] : null,
           specialKind: raw["specialKind"] === "standup" || raw["specialKind"] === "kids" ? raw["specialKind"] : null,
           shortOverride: raw["shortOverride"] === "yes" || raw["shortOverride"] === "no" ? raw["shortOverride"] : null,
@@ -8544,6 +8598,9 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.items).orderBy(asc(schema.items.id));
       const sameWork = (a: ItemRow, b: ItemRow): boolean => {
+        // Manual livre (dev63) is never a duplicate and never
+        // gets merged away.
+        if (a.manual === 1 || b.manual === 1) return false;
         if (a.kind !== b.kind) return false;
         if (a.imdbId && b.imdbId && a.imdbId === b.imdbId) return true;
         if (a.tvmazeId !== null && b.tvmazeId !== null && a.tvmazeId === b.tvmazeId) return true;
@@ -8961,7 +9018,7 @@ export const Actions = {
   }),
 
   checkApkUpdate: defineAction({
-    description: "Checks the daniel2mt/lumiere GitHub releases (tags lumiere-apk-vX) for a newer APK than the running version (1.0): returns the newest APK version found, whether it is newer, and the direct .apk download URL from that release (falling back to the release page). Used by Ajustes → Atualizações (the manual 'Buscar atualização' button) and by the silent once-a-day automatic check when the app opens. Never throws: a failed lookup comes back as ok:false so the automatic check can stay silent.",
+    description: "Checks the daniel2mt/lumiere GitHub releases (tags lumiere-apk-vX) for a newer APK than the running version (1.0.1): returns the newest APK version found, whether it is newer, and the direct .apk download URL from that release (falling back to the release page). Used by Ajustes → Atualizações (the manual 'Buscar atualização' button) and by the silent once-a-day automatic check when the app opens. Never throws: a failed lookup comes back as ok:false so the automatic check can stay silent.",
     request: z.object({}),
     response: z.object({
       ok: z.boolean(),
@@ -8977,7 +9034,7 @@ export const Actions = {
   }),
 
   resetApp: defineAction({
-    description: "Full app reset (Ajustes → Redefinir o app): erases EVERYTHING — the whole catalog, episode progress, season ratings, collections, dismissed prompts, caches, background jobs and every stored image — and restores the settings row to the factory defaults (interests empty, so the next open is the first-run welcome/onboarding flow again). The version stays 1.0; this is a wipe, not an update. Irreversible — the UI warns and asks for an explicit second confirmation first.",
+    description: "Full app reset (Ajustes → Redefinir o app): erases EVERYTHING — the whole catalog, episode progress, season ratings, collections, dismissed prompts, caches, background jobs and every stored image — and restores the settings row to the factory defaults (interests empty, so the next open is the first-run welcome/onboarding flow again). The version stays 1.0.1; this is a wipe, not an update. Irreversible — the UI warns and asks for an explicit second confirmation first.",
     request: z.object({}),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx): Promise<{ ok: true }> {

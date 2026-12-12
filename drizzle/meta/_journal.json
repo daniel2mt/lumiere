@@ -162,6 +162,13 @@
       "when": 1797019608938,
       "tag": "0023_settings_database_enabled",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797033485532,
+      "tag": "0024_items_manual",
+      "breakpoints": true
     }
   ]
 }

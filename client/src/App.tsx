@@ -3007,6 +3007,17 @@ function AddSheet({
       invalidate();
       onAdded(r.item);
     },
+    onError: () => {
+      // Never silent: on the server surface a real offline save
+      // cannot reach the server — say so and keep what was typed
+      // on screen for the retry, instead of promising a sync
+      // that cannot happen.
+      setMError(
+        databaseSurface() === "server"
+          ? "Não consegui salvar agora — sem conexão com o servidor, o cadastro não sai da tela. O que você escreveu continua aqui: tente de novo quando a internet voltar."
+          : "Não consegui salvar agora. O que você escreveu continua aqui — tente de novo.",
+      );
+    },
   });
 
   const voice = () => {
@@ -3082,7 +3093,9 @@ function AddSheet({
         )}
         {offline && (
           <p className="mb-4 rounded-xl bg-[var(--surface2)] p-3 text-[13px] text-[var(--text)]" role="status">
-            Você está offline — o cadastro manual funciona agora, com os dados que você digitar. Busca, foto e importação voltam quando a internet voltar, e o que você adicionar aqui sincroniza sozinho.
+            {databaseSurface() === "server"
+              ? "Você está offline — aqui o banco fica no servidor, então a busca dele volta quando a internet voltar. O cadastro manual continua aberto: se o servidor não responder, nada do que você escreveu se perde na tela e dá para salvar de novo quando a conexão voltar."
+              : "Você está offline — o cadastro manual funciona agora, com os dados que você digitar. Busca, foto e importação voltam quando a internet voltar, e o que você adicionar aqui sincroniza sozinho."}
           </p>
         )}
         <div className="mb-4 grid grid-cols-3 gap-1 rounded-full bg-[var(--surface)] p-1" role="tablist" aria-label="Modo de adicionar">
@@ -3548,7 +3561,7 @@ function AddSheet({
                 />
               </label>
             </div>
-            <p className="text-xs text-[var(--dim)]">O cadastro manual funciona totalmente offline — capa e notas de sites podem vir depois, quando houver internet.</p>
+            <p className="text-xs text-[var(--dim)]">{databaseSurface() === "server" ? "O cadastro manual é livre: qualquer nome e ano, do seu jeito. Nada é preenchido sozinho depois — capa e classificação só se você colocar." : "O cadastro manual é livre e funciona totalmente offline: qualquer nome e ano, do seu jeito. Nada é preenchido sozinho depois — capa e classificação só se você colocar."}</p>
             <button type="submit" disabled={manualMut.isPending} className="w-full rounded-full bg-[var(--gold)] py-2.5 text-sm font-semibold text-[#171205] disabled:opacity-50">
               Adicionar ao catálogo
             </button>
@@ -4682,7 +4695,9 @@ function ItemDetail({
   const backdropQ = useQuery({
     queryKey: ["backdrop", item.id],
     queryFn: () => api.getBackdrop({ itemId: item.id }),
-    enabled: !offline,
+    // Manual livre (dev63): no auto backdrop either — cover and
+    // background only ever come from the person.
+    enabled: !offline && !item.manual,
     staleTime: Infinity,
     retry: false,
   });
@@ -4696,7 +4711,7 @@ function ItemDetail({
   const trueTitleQ = useQuery({
     queryKey: ["true-title", item.id],
     queryFn: () => api.getTrueOriginalTitle({ itemId: item.id }),
-    enabled: !offline && item.kind !== "anime",
+    enabled: !offline && !item.manual && item.kind !== "anime",
     staleTime: Infinity,
     retry: false,
   });
@@ -4813,7 +4828,7 @@ function ItemDetail({
   const animeInfoQ = useQuery({
     queryKey: ["anime-info", item.id],
     queryFn: () => api.getAnimeInfo({ itemId: item.id }),
-    enabled: item.kind === "anime" && (!item.titleJp || !item.scores.some((s) => s.source === "Kitsu")),
+    enabled: !item.manual && item.kind === "anime" && (!item.titleJp || !item.scores.some((s) => s.source === "Kitsu")),
     staleTime: Infinity,
     retry: false,
   });
@@ -5669,6 +5684,7 @@ function ItemDetail({
                 </span>
               )}
             </span>
+            {!item.manual && (
             <button
               type="button"
               disabled={brBusy}
@@ -5693,6 +5709,7 @@ function ItemDetail({
             >
               {brBusy ? "Buscando…" : "Buscar classificação BR"}
             </button>
+            )}
             {ratingDoubtful && (
               <button
                 type="button"
@@ -5729,8 +5746,11 @@ function ItemDetail({
                 : "Sem classificação no Brasil — este título não tem classificação indicativa brasileira; é o selo “N/C” na capa."}
             </p>
           )}
-          {!brMsg && item.ageRatingBr === null && item.ageRatingState === null && (
+          {!brMsg && !item.manual && item.ageRatingBr === null && item.ageRatingState === null && (
             <p className="mt-2 text-xs text-[var(--dim)]">A classificação brasileira deste título ainda não foi pesquisada — use “Buscar classificação BR”.</p>
+          )}
+          {!brMsg && item.manual && item.ageRatingBr === null && (
+            <p className="mt-2 text-xs text-[var(--dim)]">Cadastro manual: sem classificação chutada. Se quiser um selo, escolha em “Classificação errada? Altere aqui”.</p>
           )}
           {brMsg && <p className="mt-2 text-xs text-[var(--dim)]">{brMsg}</p>}
 
@@ -7318,9 +7338,98 @@ function WrappedView({ onClose }: { onClose: () => void }) {
 // wrapper provides: Capacitor's own isNativePlatform() or the
 // __LUMIERE_APK__ flag stamped by the wrapper. In a normal browser
 // neither exists and everything stays exactly as it was.
+// Diagnostics the local layer (APK/Web) exposes on window, read
+// by the Database card in Settings (dev65) so the state can be
+// checked on the device itself instead of guessed. Every field
+// is optional: a missing global reads as an honest "—", never as
+// an invented value.
+type LxBackStatus = {
+  registered?: boolean;
+  // dev66: true once the native MainActivity callback has
+  // delivered a press straight to JS (proof on device).
+  native?: boolean;
+  attempts?: number;
+  lastError?: string | null;
+  lastPressAt?: number | null;
+  lastAction?: string | null;
+};
+type LxOfflineDbDiag = {
+  scans?: number;
+  lastAt?: number | null;
+  offlineNow?: boolean | null;
+  dbEnabled?: boolean | null;
+  sheetOffline?: boolean | null;
+  buscarDisabled?: boolean | null;
+  action?: string | null;
+};
+type LxDbDiag = {
+  choice?: () => boolean | null;
+  enabled?: () => boolean;
+  status?: () => Record<string, unknown>;
+  lastQuery?: () => { candidates?: number; suggestions?: number; at?: number } | null;
+  network?: () => { state?: string; forced?: boolean } | null;
+  build?: string | number;
+};
+
 type LumiereWindow = Window & {
-  Capacitor?: { isNativePlatform?: () => boolean };
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      Network?: {
+        getStatus?: () => Promise<{ connected?: boolean }>;
+        addListener?: (
+          event: string,
+          cb: (status: { connected?: boolean }) => void,
+        ) => Promise<{ remove?: () => void }> | { remove?: () => void };
+      };
+      // @capacitor/app: the Android system back button and the
+      // only sanctioned way out of the app at the root.
+      App?: {
+        addListener?: (
+          event: string,
+          cb: () => void,
+        ) => Promise<{ remove?: () => void }> | { remove?: () => void };
+        exitApp?: () => void | Promise<void>;
+      };
+    };
+  };
   __LUMIERE_APK__?: boolean;
+  __LUMIERE_WEB__?: boolean;
+  // Set by the local layer before the app mounts: "apk" when the
+  // database packages live on the device (~38 MB), "web" when they
+  // live in the browser (~20 MB). Absent on the server version,
+  // where the packages are read on the server and nothing
+  // downloads — the copy must say exactly which one it is.
+  __lxDbSurface?: string;
+  // Layer build stamp (dev65): the layer sets this when it can;
+  // until then the Database card honestly shows "—".
+  __lxLayerBuild?: string | number;
+  // Back-button coordination between this source (primary) and
+  // the local layer (reserve), dev65. The source stamps
+  // __lxBackHandledAt synchronously on every press it acts on
+  // and keeps __lxBackOwner === "source" while its listener is
+  // registered. The layer's reserve listener must therefore
+  // defer its DOM action briefly (about 50 ms) whenever the
+  // owner is "source", and only act if __lxBackHandledAt was
+  // not stamped for that press — listener order between the
+  // layer and the source is not guaranteed, so checking the
+  // timestamp immediately is not enough. When the source does
+  // not act (e.g. onboarding, whose steps only it does not own)
+  // it stamps nothing and the reserve still gets its turn.
+  __lxBackHandledAt?: number;
+  __lxBackOwner?: string;
+  __lxBackSourceStatus?: () => LxBackStatus;
+  __lxBackStatus?: () => LxBackStatus;
+  // dev66: entry point the native MainActivity OnBackPressedCallback
+  // calls directly via evaluateJavascript, bypassing the Capacitor
+  // App plugin listener delivery. Returns "exit" only at the root
+  // (native then finishes the activity), "handled" otherwise. The
+  // local layer installs a DOM fallback first; this source
+  // overwrites it on mount and delegates onboarding to it.
+  __lxNativeBackPress?: () => string;
+  __lxHandleSystemBack?: () => boolean;
+  __lxDb?: LxDbDiag;
+  __lxOfflineDbDiag?: (() => LxOfflineDbDiag) | LxOfflineDbDiag;
 };
 
 function isApkMode(): boolean {
@@ -7333,9 +7442,214 @@ function isApkMode(): boolean {
   }
 }
 
+type DatabaseSurface = "apk" | "web" | "server";
+
+function databaseSurface(): DatabaseSurface {
+  try {
+    const w = window as LumiereWindow;
+    if (w.__lxDbSurface === "apk" || isApkMode()) return "apk";
+    if (w.__lxDbSurface === "web" || w.__LUMIERE_WEB__ === true) return "web";
+  } catch {
+    // No window signals: the server version is the honest default.
+  }
+  return "server";
+}
+
 // The running app's version — the APK update check compares the
 // newest GitHub release (tag lumiere-apk-vX) against this.
-const APP_VERSION_LABEL = "1.0";
+const APP_VERSION_LABEL = "1.0.1";
+
+// ---------------- Database diagnostics (dev65) ----------------
+// Visible in the Database card (Settings): layer build, database
+// choice, detected network, loaded packages, last database
+// search, whether the system back button is registered, its
+// last press/action, and what the offline sheet scan last did.
+// Read from the layer's globals (__lxDb, __lxBackStatus,
+// __lxOfflineDbDiag, __lxLayerBuild) plus this source's own
+// back status; anything absent reads as "—". Refreshed once a
+// second while Settings is open, so a back press or a search
+// shows up without leaving the screen. Discreet by design: it
+// is a checking aid, not a feature.
+function DatabaseDiagnostics({
+  lang,
+  databaseEnabled,
+}: {
+  lang: "pt" | "en";
+  databaseEnabled: boolean | null;
+}) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((t) => t + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const en = lang === "en";
+  const dash = "—";
+  const read = <T,>(fn: () => T | null | undefined): T | null => {
+    try {
+      const v = fn();
+      return v === undefined ? null : v;
+    } catch {
+      return null;
+    }
+  };
+  const w = (typeof window === "undefined" ? {} : window) as LumiereWindow;
+
+  const layerBuild = read(() => w.__lxLayerBuild ?? w.__lxDb?.build ?? null);
+  const buildText =
+    layerBuild === null || layerBuild === ""
+      ? dash
+      : `${layerBuild}${w.__lxDbSurface ? ` (${w.__lxDbSurface})` : ""}`;
+
+  // The layer's choice is authoritative where it exists — a
+  // null from it means "not asked yet", not "ask the settings".
+  let choice: boolean | null = databaseEnabled;
+  try {
+    if (typeof w.__lxDb?.choice === "function") choice = w.__lxDb.choice();
+  } catch {
+    // No readable layer choice: the settings value stands.
+  }
+  const choiceText =
+    choice === true
+      ? en ? "Activated" : "Ativado"
+      : choice === false
+        ? en ? "Deactivated" : "Desativado"
+        : en ? "Not asked yet" : "Não perguntado ainda";
+
+  const netState = read(() => w.__lxDb?.network?.()?.state ?? null);
+  const netText =
+    netState === "forced"
+      ? en ? "Forced offline" : "Offline forçado"
+      : netState === "offline"
+        ? "Offline"
+        : netState === "online"
+          ? "Online"
+          : typeof navigator !== "undefined"
+            ? navigator.onLine
+              ? "Online"
+              : "Offline"
+            : dash;
+
+  const packages = read(() => w.__lxDb?.status?.() ?? null);
+  let packagesText = dash;
+  if (packages && typeof packages === "object") {
+    const values = Object.values(packages);
+    const loaded = values.filter((v) => typeof v === "number").length;
+    const loading = values.some((v) => v === "carregando");
+    const failed = values.some((v) => typeof v === "string" && v.indexOf("erro") === 0);
+    packagesText =
+      values.length === 0
+        ? dash
+        : `${loaded}/${values.length}${loading ? (en ? " (loading…)" : " (carregando…)") : ""}${failed ? (en ? " (one failed)" : " (um falhou)") : ""}`;
+  }
+
+  const lastQuery = read(() => w.__lxDb?.lastQuery?.() ?? null);
+  const lastQueryText =
+    lastQuery && typeof lastQuery.candidates === "number" && typeof lastQuery.suggestions === "number"
+      ? en
+        ? `${lastQuery.candidates} candidates → ${lastQuery.suggestions} suggestions`
+        : `${lastQuery.candidates} candidatos → ${lastQuery.suggestions} sugestões`
+      : dash;
+
+  const sourceBack = read(() => w.__lxBackSourceStatus?.() ?? null);
+  const layerBack = read(() => w.__lxBackStatus?.() ?? null);
+  const backOwners = [
+    sourceBack?.native || layerBack?.native ? (en ? "native" : "nativo") : null,
+    sourceBack?.registered ? (en ? "source" : "fonte") : null,
+    layerBack?.registered ? (en ? "layer" : "camada") : null,
+  ].filter(Boolean);
+  const backText =
+    backOwners.length > 0
+      ? `${en ? "Yes" : "Sim"} (${backOwners.join(" + ")})`
+      : sourceBack || layerBack
+        ? en ? "No" : "Não"
+        : dash;
+
+  const presses = [sourceBack, layerBack].filter(
+    (b): b is LxBackStatus => !!b && typeof b.lastPressAt === "number",
+  );
+  const lastPress = presses.sort((a, b) => (b.lastPressAt ?? 0) - (a.lastPressAt ?? 0))[0];
+  const actionText = (action: string | null | undefined): string => {
+    switch (action) {
+      case "pop-view": return en ? "closed the top screen" : "fechou a tela do topo";
+      case "close-sheet": return en ? "closed the add sheet" : "fechou a folha de adicionar";
+      case "close-wrapped": return en ? "closed the year review" : "fechou a retrospectiva";
+      case "close-stats": return en ? "closed statistics" : "fechou as estatísticas";
+      case "close-roulette": return en ? "closed the roulette" : "fechou a roleta";
+      case "exit": return en ? "left the app (root)" : "saiu do app (raiz)";
+      case "exit-unavailable": return en ? "root, but no exit available" : "raiz, sem saída disponível";
+      case "handled": return en ? "handled (layer)" : "tratado (camada)";
+      case "reserve": return en ? "left to the layer reserve" : "deixado para a reserva da camada";
+      case "none": return en ? "no action" : "sem ação";
+      default: return action ? String(action) : dash;
+    }
+  };
+  const lastPressText = lastPress
+    ? `${new Date(lastPress.lastPressAt as number).toLocaleTimeString(en ? "en-US" : "pt-BR")} · ${actionText(lastPress.lastAction)}`
+    : dash;
+
+  const offlineDiag = read(() =>
+    typeof w.__lxOfflineDbDiag === "function" ? w.__lxOfflineDbDiag() : (w.__lxOfflineDbDiag ?? null),
+  );
+  const sheetText =
+    offlineDiag?.action === "buscar-habilitado"
+      ? en ? "Search kept enabled offline (database)" : "Buscar mantido ativo offline (banco)"
+      : offlineDiag?.action === "sem-banco-manual"
+        ? en ? "No database: manual only offline" : "Sem banco: só manual offline"
+        : offlineDiag?.action
+          ? String(offlineDiag.action)
+          : dash;
+
+  // On the server surface there is no local layer and no package
+  // on the device to report: the rows say where the database
+  // actually lives and what offline can honestly do here,
+  // instead of layer readings that would only show "—".
+  const rows: Array<[string, string]> =
+    databaseSurface() === "server"
+      ? [
+          [en ? "Version" : "Versão", APP_VERSION_LABEL],
+          [en ? "Database" : "Banco", choiceText],
+          [
+            en ? "Where the database lives" : "Onde fica o banco",
+            en ? "On the server — nothing downloads to this device" : "No servidor — nada baixa neste aparelho",
+          ],
+          [en ? "Detected network" : "Rede detectada", netText],
+          [
+            en ? "Offline search" : "Busca offline",
+            choice === true
+              ? en
+                ? "Forced offline searches the server; with no internet, manual only"
+                : "Offline forçado busca no servidor; sem internet, só o manual"
+              : en
+                ? "Manual only"
+                : "Só o manual",
+          ],
+        ]
+      : [
+    [en ? "Layer build" : "Build da camada", buildText],
+    [en ? "Database" : "Banco", choiceText],
+    [en ? "Detected network" : "Rede detectada", netText],
+    [en ? "Packages loaded" : "Pacotes carregados", packagesText],
+    [en ? "Last database search" : "Última busca no banco", lastQueryText],
+    [en ? "Back button registered" : "Voltar registrado", backText],
+    [en ? "Last back press" : "Último toque no voltar", lastPressText],
+    [en ? "Offline sheet" : "Folha offline", sheetText],
+        ];
+  return (
+    <div className="mt-3 border-t border-[var(--border)] pt-2">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--dim)]">
+        {en ? "Diagnostics" : "Diagnóstico"}
+      </p>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] leading-relaxed">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-[var(--dim)]">{label}</dt>
+            <dd className="text-[var(--text)]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 // ---------------- Install ("Adicionar à tela de início") ----------------
 // Shared by the welcome screen, the home banner and Ajustes: on
@@ -7661,7 +7975,7 @@ function TmdbLinkPanel({
 // ---------------- Updates (Atualizações) ----------------
 // Ajustes → Atualizações: "Buscar atualização" asks the server to
 // check the GitHub releases of daniel2mt/lumiere (tags
-// lumiere-apk-vX) for a newer APK than the running version (1.0).
+// lumiere-apk-vX) for a newer APK than the running version (1.0.1).
 // A newer build shows its version and the download link for the
 // release's .apk; otherwise the answer is simply "Você está na
 // versão mais recente". The same check also runs automatically
@@ -7997,15 +8311,36 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
 
   return (
     <section aria-label="Ajustes" className="mx-auto max-w-xl space-y-6">
+      {/* In the APK the local layer owns this card (it knows the
+          package state and whether the choice actually saved);
+          rendering this one too would duplicate it with the wrong
+          weight. Web and server keep the native card below. The
+          diagnostics (dev65) live in the card where it shows, and
+          as their own discreet block in the APK, where the card
+          itself is the layer's — otherwise the back-button and
+          layer-build readings would be invisible exactly on the
+          surface they exist for. */}
+      {databaseSurface() === "apk" && (
       <div className="rounded-3xl border border-[var(--gold)]/50 bg-[var(--surface)] p-4">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
           <Star size={14} className="text-[var(--gold)]" fill="currentColor" aria-hidden />
           {s.language === "en" ? "Database" : "Banco de dados"}
         </h3>
+        <DatabaseDiagnostics lang={s.language === "en" ? "en" : "pt"} databaseEnabled={s.databaseEnabled} />
+      </div>
+      )}
+      {databaseSurface() !== "apk" && (
+      <div className="rounded-3xl border border-[var(--gold)]/50 bg-[var(--surface)] p-4">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">
+          <Star size={14} className="text-[var(--gold)]" fill="currentColor" aria-hidden />
+          {s.language === "en" ? "Database" : "Banco de dados"}
+        </h3>
+        <p className="mt-1 text-sm font-bold text-[var(--gold)]">
+          {databaseCopy(s.language === "en" ? "en" : "pt").star}
+        </p>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
-          {s.language === "en"
-            ? "104,070 titles and 20,077 bios, read on the server — nothing downloads to your device. Search answers from it first, in Portuguese or English, and the live sources keep completing the list. Database 1.0."
-            : "104.070 títulos e 20.077 bios, lidos no servidor — nada baixa no seu aparelho. A busca responde dele primeiro, em português ou inglês, e as fontes ao vivo continuam completando a lista. Banco 1.0."}
+          {databaseCopy(s.language === "en" ? "en" : "pt").text}
+          {s.language === "en" ? " Database 1.0." : " Banco 1.0."}
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={s.language === "en" ? "Database" : "Banco de dados"}>
           <button type="button" aria-pressed={s.databaseEnabled === true} onClick={() => update.mutate({ databaseEnabled: true })} className={`${seg} ${s.databaseEnabled === true ? segOn : segOff}`}>
@@ -8022,7 +8357,16 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
                 : s.language === "en" ? "Not decided yet" : "Ainda não decidido"}
           </span>
         </div>
+        {update.isError && update.variables?.databaseEnabled !== undefined && (
+          <p className="mt-2 text-xs font-semibold leading-relaxed text-[#E0654F]" role="alert">
+            {s.language === "en"
+              ? "I couldn't save that choice. Free up some space and tap again."
+              : "Não consegui guardar essa escolha. Libere espaço e toque de novo."}
+          </p>
+        )}
+        <DatabaseDiagnostics lang={s.language === "en" ? "en" : "pt"} databaseEnabled={s.databaseEnabled} />
       </div>
+      )}
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--dim)]">Tema</h3>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tema">
@@ -8713,23 +9057,52 @@ function SettingsView({ state, onResetDone }: { state: State; onResetDone: () =>
         <h3 className="font-display text-base text-[var(--text)]">{s.language === "en" ? "About" : "Sobre"}</h3>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           {s.language === "en"
-            ? "Lumière · version 1.0 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
-            : "Lumière · versão 1.0 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
+            ? "Lumière · version 1.0.1 — your personal catalog of films, TV shows and anime. Covers and scores come from real databases (OMDb, TVMaze and the image sources you connect) when you add through search; everything you save stays yours, in the catalog and in the backups."
+            : "Lumière · versão 1.0.1 — seu catálogo pessoal de filmes, séries e animes. As capas e notas vêm de bases reais (OMDb, TVMaze e as fontes de imagens que você conecta) quando você adiciona pela busca; tudo o que você cadastra fica salvo aqui, no catálogo e nos backups — seus dados são seus."}
         </p>
       </div>
     </section>
   );
 }
 
-// Optional title database balloon (original Lumière): the server
-// reads the packages, so nothing downloads to this device — the
-// copy says exactly that, never the APK's 38 MB or the Web's
-// 20 MB. Shown from the second onboarding step, or on the main
-// screen for whoever already uses the app and was never asked;
-// never over Ajustes or the search sheet. "Decidir depois"
-// silences it for this session only; the Ajustes card always
-// carries the choice.
-function DatabaseBalloon({
+// Optional title database (dev61): one question, three honest
+// readings of where the packages live — on the device in the APK
+// (about 38 MB), in the browser on the Web (about 20 MB), or read
+// on the server in the original (nothing downloads). The copy is
+// shared by the onboarding step, the main-screen balloon and the
+// Ajustes card so the three can never drift apart, and it names
+// no category: every mother tab is served the same way.
+function databaseCopy(lang: Lang): { title: string; star: string; text: string } {
+  const en = lang === "en";
+  const surface = databaseSurface();
+  if (surface === "apk") {
+    return {
+      title: en ? "Want a faster search?" : "Quer a busca mais rápida?",
+      star: en ? "★ About 38 MB" : "★ Cerca de 38 MB",
+      text: en
+        ? "A database kept on the device, with titles and biographies, so search answers much faster. Without it, the app stays lighter and search keeps working the same way, just a little slower. You can change this whenever you like."
+        : "Um banco guardado no aparelho, com títulos e biografias, para a busca responder bem mais rápido. Sem ele, o app fica mais leve e a busca continua funcionando do mesmo jeito, só um pouco mais devagar. Você pode mudar quando quiser.",
+    };
+  }
+  if (surface === "web") {
+    return {
+      title: en ? "Want a faster search?" : "Quer a busca mais rápida?",
+      star: en ? "★ About 20 MB" : "★ Cerca de 20 MB",
+      text: en
+        ? "A database kept in this browser, with titles and biographies, so search answers much faster. Without it, the page stays lighter and search keeps working the same way, just a little slower. You can change this whenever you like."
+        : "Um banco guardado neste navegador, com títulos e biografias, para a busca responder bem mais rápido. Sem ele, a página fica mais leve e a busca continua funcionando do mesmo jeito, só um pouco mais devagar. Você pode mudar quando quiser.",
+    };
+  }
+  return {
+    title: en ? "Want a faster search?" : "Quer a busca mais rápida?",
+    star: en ? "★ 104,070 titles and 20,077 bios" : "★ 104.070 títulos e 20.077 bios",
+    text: en
+      ? "Read on the server — nothing downloads to your device. Search answers from it first, in Portuguese or English, and the live sources keep completing the list. You can change this whenever you like."
+      : "Lidos no servidor — nada baixa no seu aparelho. A busca responde dele primeiro, em português ou inglês, e as fontes ao vivo continuam completando a lista. Você pode mudar quando quiser.",
+  };
+}
+
+function DatabaseChoiceButtons({
   lang,
   busy,
   onChoose,
@@ -8742,6 +9115,57 @@ function DatabaseBalloon({
 }) {
   const en = lang === "en";
   return (
+    <div className="mt-5 flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onChoose(true)}
+        className="rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-bold text-[#171205] disabled:opacity-50"
+      >
+        {en ? "Activate" : "Ativar"}
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onChoose(false)}
+        className="rounded-full bg-[var(--surface2)] px-5 py-2.5 text-sm font-medium text-[var(--text)] disabled:opacity-50"
+      >
+        {en ? "Don't activate" : "Não ativar"}
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onLater}
+        className="rounded-full px-3 py-2 text-[13px] font-medium text-[var(--dim)] disabled:opacity-50"
+      >
+        {en ? "Decide later" : "Decidir depois"}
+      </button>
+    </div>
+  );
+}
+
+// Main-screen balloon for whoever already uses the app and was
+// never asked; never over Ajustes or the search sheet. In the APK
+// the local layer owns this balloon (same question, with the
+// save-error and package state), so this one stays out of its way.
+// "Decidir depois" silences it for this session only; the Ajustes
+// card always carries the choice.
+function DatabaseBalloon({
+  lang,
+  busy,
+  error,
+  onChoose,
+  onLater,
+}: {
+  lang: Lang;
+  busy: boolean;
+  error: boolean;
+  onChoose: (enabled: boolean) => void;
+  onLater: () => void;
+}) {
+  const en = lang === "en";
+  const copy = databaseCopy(lang);
+  return (
     <div
       role="dialog"
       aria-label={en ? "Title database" : "Banco de dados de títulos"}
@@ -8749,55 +9173,74 @@ function DatabaseBalloon({
     >
       <p className="flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]">
         <Star size={15} className="shrink-0 text-[var(--gold)]" fill="currentColor" aria-hidden />
-        {en ? "Want a faster search?" : "Quer a busca mais rápida?"}
+        {copy.title}
       </p>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
-        {en
-          ? "The database holds 104,070 titles and 20,077 bios, read on the server — nothing downloads to your device. Search answers from it first, in Portuguese or English, and the live sources keep completing the list."
-          : "O banco guarda 104.070 títulos e 20.077 bios, lidos no servidor — nada baixa no seu aparelho. A busca responde dele primeiro, em português ou inglês, e as fontes ao vivo continuam completando a lista."}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onChoose(true)}
-          className="rounded-full bg-[var(--gold)] px-4 py-2 text-[13px] font-bold text-[#171205] disabled:opacity-50"
-        >
-          {en ? "Activate" : "Ativar"}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onChoose(false)}
-          className="rounded-full bg-[var(--surface2)] px-4 py-2 text-[13px] font-medium text-[var(--text)] disabled:opacity-50"
-        >
-          {en ? "Don't activate" : "Não ativar"}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onLater}
-          className="rounded-full px-3 py-2 text-[13px] font-medium text-[var(--dim)] disabled:opacity-50"
-        >
-          {en ? "Decide later" : "Decidir depois"}
-        </button>
-      </div>
+      <p className="mt-1 text-sm font-bold text-[var(--gold)]">{copy.star}</p>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">{copy.text}</p>
+      {error && (
+        <p className="mt-2 text-[13px] font-semibold leading-relaxed text-[#E0654F]" role="alert">
+          {en
+            ? "I couldn't save that choice. Free up some space and tap again, or decide later."
+            : "Não consegui guardar essa escolha. Libere espaço e toque de novo, ou decida depois."}
+        </p>
+      )}
+      <DatabaseChoiceButtons lang={lang} busy={busy} onChoose={onChoose} onLater={onLater} />
+    </div>
+  );
+}
+
+// The database question as its own onboarding step (dev61), right
+// after "Começar": a clean page with only this question — discreet
+// gold star, the weight for this surface, short honest reversible
+// copy — and every answer (activate, don't, later) moves on to
+// the categories with nothing floating over them.
+function DatabaseStep({
+  lang,
+  busy,
+  error,
+  onChoose,
+  onLater,
+}: {
+  lang: Lang;
+  busy: boolean;
+  error: boolean;
+  onChoose: (enabled: boolean) => void;
+  onLater: () => void;
+}) {
+  const en = lang === "en";
+  const copy = databaseCopy(lang);
+  return (
+    <div className="view-enter mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
+      <Star size={22} className="text-[var(--gold)]" fill="currentColor" aria-hidden />
+      <h2 className="font-display mt-3 text-[26px] leading-tight text-[var(--text)]">{copy.title}</h2>
+      <p className="mt-2 text-sm font-bold text-[var(--gold)]">{copy.star}</p>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{copy.text}</p>
+      {error && (
+        <p className="mt-3 text-[13px] font-semibold leading-relaxed text-[#E0654F]" role="alert">
+          {en
+            ? "I couldn't save that choice. Free up some space and tap again, or decide later."
+            : "Não consegui guardar essa escolha. Libere espaço e toque de novo, ou decida depois."}
+        </p>
+      )}
+      <DatabaseChoiceButtons lang={lang} busy={busy} onChoose={onChoose} onLater={onLater} />
     </div>
   );
 }
 
 // ---------------- Onboarding ----------------
 // First opening only: a welcome screen with the app icon breathing in
-// a soft golden glow (Daniel's own icon art, 768787_1_6nr8.png), then a profile question — what do you
-// like to watch: films, series, anime, any combination. The bottom
-// tabs then show only the chosen kinds, and the choice can be changed
-// any time in Ajustes (it lives in settings.interests; empty = the
-// onboarding has not happened yet).
+// a soft golden glow (Daniel's own icon art, 768787_1_6nr8.png), then
+// the database question on its own step (dev61 — only while it was
+// never answered; a reset clears it, so the step asks again), then a
+// profile question — what do you like to watch: films, series, anime,
+// any combination. The bottom tabs then show only the chosen kinds,
+// and the choice can be changed any time in Ajustes (it lives in
+// settings.interests; empty = the onboarding has not happened yet).
 type OnbKey = Interest;
 
-function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
+function Onboarding({ databaseEnabled, lang }: { databaseEnabled: boolean | null; lang: Lang }) {
   const queryClient = useQueryClient();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   // Welcome symbol: Daniel chose the CUT-OUT presentation for
   // good — the symbol extracted from its black ground
   // (lumiere-icon-cut.png — the same art with the dark ground as
@@ -8812,14 +9255,18 @@ function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
   // after the tab choices. Both come marked; the user can unmark
   // either, and change them later in Ajustes → Extras.
   const [extras, setExtras] = useState({ collections: true, roulette: true });
-  const [dbLater, setDbLater] = useState(false);
+  // Every answer on the database step moves on to the categories —
+  // but only once the choice actually saved: advancing on a failed
+  // save would silently lose the activation (dev61). A failure
+  // stays on the step with the error showing, and "Decidir depois"
+  // always moves on, leaving the question for the main screen.
   const dbChoose = useMutation({
     mutationFn: async (enabled: boolean) => await api.updateSettings({ databaseEnabled: enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["lumiere-state"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lumiere-state"] });
+      setStep(3);
+    },
   });
-  const dbBalloon = databaseEnabled === null && !dbLater ? (
-    <DatabaseBalloon lang="pt" busy={dbChoose.isPending} onChoose={(v) => dbChoose.mutate(v)} onLater={() => setDbLater(true)} />
-  ) : null;
   // Films and series come pre-marked (and can be unmarked); every
   // other category is optional and starts unmarked. Each optional
   // category carries a short balloon explaining its effect — each
@@ -8933,7 +9380,7 @@ function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
         </p>
         <button
           type="button"
-          onClick={() => setStep(2)}
+          onClick={() => setStep(databaseEnabled === null ? 2 : 3)}
           className="relative z-10 mt-9 rounded-full bg-[var(--gold)] px-7 py-3 text-[15px] font-bold text-[#171205] shadow"
         >
           Começar
@@ -8949,15 +9396,24 @@ function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
       </div>
     );
   }
-  if (step === 3) {
+  if (step === 2) {
     return (
-      <>
-      {dbBalloon}
+      <DatabaseStep
+        lang={lang}
+        busy={dbChoose.isPending}
+        error={dbChoose.isError}
+        onChoose={(v) => dbChoose.mutate(v)}
+        onLater={() => setStep(3)}
+      />
+    );
+  }
+  if (step === 4) {
+    return (
       <OnboardingExtras
         extras={extras}
         setExtras={setExtras}
         saving={save.isPending}
-        onBack={() => setStep(2)}
+        onBack={() => setStep(3)}
         onFinish={() =>
           save.mutate({
             interests: derivedInterests(),
@@ -8966,12 +9422,10 @@ function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
           })
         }
       />
-      </>
     );
   }
   return (
     <div className="view-enter mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
-      {dbBalloon}
       <h2 className="font-display text-[26px] leading-tight text-[var(--text)]">O que você gosta de assistir?</h2>
       <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
         Filmes e séries já vêm marcados, mas você pode desmarcar. As outras categorias são opcionais — o balãozinho de cada uma explica rapidinho o que acontece se você marcar. Dá para mudar tudo depois, em Ajustes.
@@ -9017,7 +9471,7 @@ function Onboarding({ databaseEnabled }: { databaseEnabled: boolean | null }) {
       <button
         type="button"
         disabled={!anySel}
-        onClick={() => setStep(3)}
+        onClick={() => setStep(4)}
         className="mt-7 w-full rounded-full bg-[var(--gold)] py-3 text-[15px] font-bold text-[#171205] shadow disabled:opacity-40"
       >
         Continuar
@@ -9124,6 +9578,19 @@ export function App() {
   const popView = () => setViewStack((s) => s.slice(0, -1));
   const openItem = (item: Item) => pushView({ type: "item", item });
   const [addKind, setAddKind] = useState<Kind | null>(null);
+  // Latest navigation state for the system back button (dev65,
+  // effect below): the listener is registered once and reads
+  // this ref, refreshed on every render further down.
+  const backStateRef = useRef({
+    onboarded: false,
+    viewDepth: 0,
+    addKind: null as Kind | null,
+    sheetHidden: false,
+    statsOpen: false,
+    wrappedOpen: false,
+    rouletteOpen: false,
+    closeSheet: () => {},
+  });
   // ---- background work: searches and bulk imports ----
   // A bulk job keeps its sheet mounted (hidden) while it is still
   // running, so closing the sheet never interrupts it; the snapshot
@@ -9144,6 +9611,8 @@ export function App() {
   const [searchRestore, setSearchRestore] = useState<{ kind: Kind; query: string } | null>(null);
   const [autoBackupSeen, setAutoBackupSeen] = useState(false);
   const [dbBalloonLater, setDbBalloonLater] = useState(false);
+  const [dbBalloonBusy, setDbBalloonBusy] = useState(false);
+  const [dbBalloonError, setDbBalloonError] = useState(false);
   const onBulkActivity = useCallback((snap: BulkSnapshot | null) => {
     setBulkJob(snap);
   }, []);
@@ -9297,10 +9766,246 @@ export function App() {
     const off = () => setOnline(false);
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
+    // Honest offline detection in the APK (dev62): inside the
+    // Android WebView, navigator.onLine stays true in airplane
+    // mode and the online/offline events never fire — the app
+    // thought it was online with a dead network. The Capacitor
+    // Network plugin asks Android itself (getStatus +
+    // networkStatusChange) and feeds this same state. In a
+    // browser there is no plugin and the events above are the
+    // honest signal, exactly as before.
+    let cancelled = false;
+    let handle: { remove?: () => void } | null = null;
+    try {
+      const network = (window as LumiereWindow).Capacitor?.Plugins?.Network;
+      if (network?.getStatus) {
+        void network
+          .getStatus()
+          .then((status) => {
+            if (!cancelled && typeof status?.connected === "boolean") setOnline(status.connected);
+          })
+          .catch(() => {
+            // No status: navigator.onLine keeps ruling.
+          });
+      }
+      if (network?.addListener) {
+        const added = network.addListener("networkStatusChange", (status) => {
+          if (!cancelled && typeof status?.connected === "boolean") setOnline(status.connected);
+        });
+        if (added && typeof (added as Promise<{ remove?: () => void }>).then === "function") {
+          void (added as Promise<{ remove?: () => void }>)
+            .then((h) => {
+              if (cancelled) h?.remove?.();
+              else handle = h ?? null;
+            })
+            .catch(() => {
+              // Listener refused: the opening status still counts.
+            });
+        } else {
+          handle = (added as { remove?: () => void }) ?? null;
+        }
+      }
+    } catch {
+      // No plugin: browser behavior, unchanged.
+    }
     return () => {
+      cancelled = true;
       window.removeEventListener("online", on);
       window.removeEventListener("offline", off);
+      try {
+        handle?.remove?.();
+      } catch {
+        // Already gone.
+      }
     };
+  }, []);
+
+  // Android system back button, owned by this source (dev65):
+  // the Capacitor App "backButton" listener acts directly on
+  // React state — popView() for the top screen, closeSheet()
+  // for the add sheet, the overlays' own closers — instead of
+  // hunting the DOM for a "Voltar"/"Fechar" button to click,
+  // which is how a dialog without such a button used to swallow
+  // the press. The local layer's DOM listener stays as reserve
+  // only: coordination is the flag pair documented on
+  // LumiereWindow (__lxBackOwner + __lxBackHandledAt), so one
+  // press closes exactly one level. The database balloons are
+  // not navigation and are ignored here, as in the layer. At
+  // the root (nothing open) the press leaves the app through
+  // App.exitApp — with a listener registered Android no longer
+  // exits on its own, so the root must say so explicitly; with
+  // anything open it never exits. During onboarding this source
+  // owns no step state, so it stamps nothing and leaves the
+  // press to the layer reserve. Registration retries like the
+  // Network listener above: the plugin may not exist yet at
+  // mount, and a rejected addListener must not kill back for
+  // the whole session. Status is readable in Settings →
+  // Database → Diagnostics via __lxBackSourceStatus.
+  useEffect(() => {
+    const w = window as LumiereWindow;
+    const status: Required<LxBackStatus> = {
+      registered: false,
+      native: false,
+      attempts: 0,
+      lastError: null,
+      lastPressAt: null,
+      lastAction: null,
+    };
+    try {
+      w.__lxBackSourceStatus = () => ({ ...status });
+    } catch {
+      // No window writes: back still works, only unreadable.
+    }
+    let cancelled = false;
+    let handle: { remove?: () => void } | null = null;
+    const timers: number[] = [];
+
+    const onBack = (fromNative = false) => {
+      const st = backStateRef.current;
+      status.lastPressAt = Date.now();
+      if (!st.onboarded) {
+        // Onboarding steps are not this stack's to pop: no
+        // stamp, so the layer reserve gets the press.
+        status.lastAction = "reserve";
+        return;
+      }
+      // Stamp before acting: whichever listener runs first,
+      // the reserve sees this press as already handled.
+      try {
+        w.__lxBackHandledAt = status.lastPressAt;
+      } catch {
+        // Coordination flag unwritable: acting still beats
+        // swallowing the press.
+      }
+      if (st.wrappedOpen) {
+        status.lastAction = "close-wrapped";
+        setWrappedOpen(false);
+      } else if (st.statsOpen) {
+        status.lastAction = "close-stats";
+        setStatsOpen(false);
+      } else if (st.rouletteOpen) {
+        status.lastAction = "close-roulette";
+        setRouletteOpen(false);
+      } else if (st.viewDepth > 0) {
+        status.lastAction = "pop-view";
+        popView();
+      } else if (st.addKind !== null && !st.sheetHidden) {
+        status.lastAction = "close-sheet";
+        st.closeSheet();
+      } else if (fromNative) {
+        // Root via the native callback: it finishes the activity
+        // itself when this returns "exit" — no plugin exit needed.
+        status.lastAction = "exit";
+      } else {
+        const exitApp = w.Capacitor?.Plugins?.App?.exitApp;
+        if (typeof exitApp === "function") {
+          status.lastAction = "exit";
+          try {
+            const r = exitApp();
+            if (r && typeof (r as Promise<void>).catch === "function") {
+              (r as Promise<void>).catch(() => {
+                status.lastAction = "exit-unavailable";
+              });
+            }
+          } catch {
+            status.lastAction = "exit-unavailable";
+          }
+        } else {
+          status.lastAction = "exit-unavailable";
+        }
+      }
+    };
+
+    // dev66 native entry: MainActivity's own OnBackPressedCallback
+    // calls this directly. Onboarding delegates to the layer
+    // fallback captured before overwriting it.
+    const layerNativeBack = w.__lxNativeBackPress;
+    const nativeBackPress = (): string => {
+      status.native = true;
+      if (!backStateRef.current.onboarded) {
+        status.lastPressAt = Date.now();
+        status.lastAction = "reserve";
+        if (layerNativeBack && layerNativeBack !== nativeBackPress) {
+          try { return layerNativeBack(); } catch { return "handled"; }
+        }
+        return "handled";
+      }
+      onBack(true);
+      return status.lastAction === "exit" ? "exit" : "handled";
+    };
+    try {
+      w.__lxNativeBackPress = nativeBackPress;
+    } catch {
+      // Plugin listener remains as the path.
+    }
+
+    const install = (): boolean => {
+      if (cancelled || status.registered) return status.registered;
+      const app = w.Capacitor?.Plugins?.App;
+      if (!app?.addListener) {
+        if (isApkMode()) status.lastError = "plugin App ausente";
+        return false;
+      }
+      status.attempts += 1;
+      try {
+        const added = app.addListener("backButton", onBack);
+        status.registered = true;
+        status.lastError = null;
+        try {
+          w.__lxBackOwner = "source";
+        } catch {
+          // See above: unreadable beats unhandled.
+        }
+        if (added && typeof (added as Promise<{ remove?: () => void }>).then === "function") {
+          void (added as Promise<{ remove?: () => void }>)
+            .then((h) => {
+              if (cancelled) h?.remove?.();
+              else handle = h ?? null;
+            })
+            .catch((e: unknown) => {
+              status.registered = false;
+              status.lastError = String((e as Error)?.message || e || "addListener rejeitou");
+              try {
+                if (w.__lxBackOwner === "source") delete w.__lxBackOwner;
+              } catch {
+                // Owner flag stuck: the reserve defers and the
+                // timestamp still guards each press.
+              }
+              if (!cancelled) {
+                [400, 1500, 4000].forEach((ms) => timers.push(window.setTimeout(install, ms)));
+              }
+            });
+        } else {
+          handle = (added as { remove?: () => void }) ?? null;
+        }
+        return true;
+      } catch (e) {
+        status.lastError = String((e as Error)?.message || e || "addListener falhou");
+        return false;
+      }
+    };
+
+    if (!install()) {
+      [400, 1500, 4000].forEach((ms) => timers.push(window.setTimeout(install, ms)));
+    }
+    return () => {
+      cancelled = true;
+      timers.forEach((id) => window.clearTimeout(id));
+      try {
+        handle?.remove?.();
+      } catch {
+        // Already gone.
+      }
+      try {
+        if (w.__lxNativeBackPress === nativeBackPress) delete w.__lxNativeBackPress;
+        if (w.__lxBackOwner === "source") delete w.__lxBackOwner;
+      } catch {
+        // Nothing to clean that the next mount will not redo.
+      }
+    };
+    // Registered once; live state arrives via backStateRef and
+    // the state setters, which are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Um toque não deixa foco preso: em webviews Android, o elemento
@@ -9347,6 +10052,9 @@ export function App() {
     const seen = new Set<string>();
     let dup = false;
     for (const i of state.data.items) {
+      // Manual livre (dev63) nunca é duplicata: mesmo nome/ano de um
+      // título do catálogo é a obra da pessoa, e fica.
+      if (i.manual) continue;
       const keys = [
         i.imdbId ? `${i.kind}:imdb:${i.imdbId}` : null,
         i.tvmazeId !== null ? `${i.kind}:maze:${i.tvmazeId}` : null,
@@ -9378,9 +10086,9 @@ export function App() {
   // simply has nothing to do once the catalog is settled).
   useEffect(() => {
     if (!state.data || fillTried) return;
-    const needsRating = state.data.items.some((i) => i.ageRatingBr === null);
-    const needsAnimeTitles = state.data.items.some((i) => i.kind === "anime" && !i.titleJp);
-    const needsCountries = state.data.items.some((i) => i.countries.length === 0);
+    const needsRating = state.data.items.some((i) => !i.manual && i.ageRatingBr === null);
+    const needsAnimeTitles = state.data.items.some((i) => !i.manual && i.kind === "anime" && !i.titleJp);
+    const needsCountries = state.data.items.some((i) => !i.manual && i.countries.length === 0);
     setFillTried(true);
     void (async () => {
       try {
@@ -9402,6 +10110,21 @@ export function App() {
   // and re-runs the completion pass — the automatic sync.
   const forcedOffline = data?.settings.forceOffline === true;
   const offline = forcedOffline || !online;
+  // Add sheet offline (dev64): with the database activated AND its
+  // packages on this device/browser (APK/Web surfaces), real offline
+  // must NOT disable Buscar — the search runs on the local database
+  // and the manual stays free beside it. The old expression only
+  // exempted forced offline, so airplane mode disabled Buscar even
+  // with the database on (Daniel's dev63 report) and only a layer
+  // scan fought the disabled attribute. On the server surface the
+  // packages live on the server, so real offline keeps the honest
+  // manual-only sheet; forced offline keeps its previous meaning.
+  const sheetOffline =
+    data?.settings.databaseEnabled === true
+      ? forcedOffline
+        ? false
+        : !online && databaseSurface() === "server"
+      : offline;
   const [syncNote, setSyncNote] = useState(false);
   const wasOfflineRef = useRef(false);
   useEffect(() => {
@@ -9709,6 +10432,20 @@ export function App() {
       ? tab
       : ((interests[0] as Tab | undefined) ?? "settings");
 
+  // Refresh the system-back snapshot (dev65): closeSheet is
+  // re-created every render and captures the live bulk job, so
+  // the ref must carry this render's copy, not the first one.
+  backStateRef.current = {
+    onboarded,
+    viewDepth: viewStack.length,
+    addKind,
+    sheetHidden,
+    statsOpen,
+    wrappedOpen,
+    rouletteOpen,
+    closeSheet,
+  };
+
   // Counts follow the same rule as the tabs themselves: a strand tab
   // counts its own titles; a kind tab counts its titles minus the
   // ones living in an active strand tab.
@@ -9784,7 +10521,7 @@ export function App() {
   return (
     <div className="min-h-dvh bg-[var(--bg)] pb-24 text-[var(--text)]" data-theme={themeAttr} data-look={COLOR_THEMES.some((c) => c.id === data?.settings.colorTheme) ? data?.settings.colorTheme : "projector"} data-transitions={data?.settings.transitionsEnabled === false ? "off" : "on"}>
       {data && !onboarded ? (
-        <Onboarding databaseEnabled={data.settings.databaseEnabled} />
+        <Onboarding databaseEnabled={data.settings.databaseEnabled} lang={lang} />
       ) : (
         <>
       <main className="mx-auto max-w-5xl px-4 pt-safe">
@@ -10062,13 +10799,24 @@ export function App() {
       )}
 
       {data && onboarded && data.settings.databaseEnabled === null && !dbBalloonLater &&
+        databaseSurface() !== "apk" &&
         effTab !== "settings" && addKind === null && viewStack.length === 0 &&
         !statsOpen && !rouletteOpen && !wrappedOpen && (
           <DatabaseBalloon
             lang={lang}
-            busy={false}
+            busy={dbBalloonBusy}
+            error={dbBalloonError}
             onChoose={(enabled) => {
-              void api.updateSettings({ databaseEnabled: enabled }).then(() => state.refetch()).catch(() => undefined);
+              // Never silent (dev61): a failed save keeps the
+              // balloon open with the error showing, instead of
+              // pretending the choice was kept.
+              setDbBalloonBusy(true);
+              setDbBalloonError(false);
+              void api
+                .updateSettings({ databaseEnabled: enabled })
+                .then(() => state.refetch())
+                .catch(() => setDbBalloonError(true))
+                .finally(() => setDbBalloonBusy(false));
             }}
             onLater={() => setDbBalloonLater(true)}
           />
@@ -10080,7 +10828,7 @@ export function App() {
             kind={addKind}
             lang={lang}
             items={data.items}
-            offline={!online || (forcedOffline && data.settings.databaseEnabled !== true)}
+            offline={sheetOffline}
             onClose={closeSheet}
             onAdded={(item) => {
               if (bulkJob && (bulkJob.phase === "detecting" || bulkJob.phase === "adding")) {

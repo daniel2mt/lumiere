@@ -25,6 +25,11 @@ export const items = sqliteTable("items", {
   posterColor: text("poster_color"),
   backdropKey: text("backdrop_key"),
   customPoster: integer("custom_poster").notNull().default(0),
+  // Manual livre (dev63): typed by hand, free editing — no
+  // automatic completion ever touches it (no guessed rating,
+  // cover, synopsis or merge). Persisted (migration 0024) so
+  // the mark survives reloads on the server surface too.
+  manual: integer("manual").notNull().default(0),
   ageRatingBr: integer("age_rating_br"),
   ageRatingState: text("age_rating_state"),
   status: text("status", { enum: ["soon", "watched", "someday"] })
