@@ -92,7 +92,7 @@
      sobrescrita antes de o app montar, para a etapa do banco no
      onboarding dizer o peso certo. O balão da tela principal e o
      cartão dos Ajustes continuam sendo desta camada no APK. */
-  try { window.__lxDbSurface = "apk"; window.__lxLayerBuild = "1.0.1"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }
+  try { window.__lxDbSurface = "apk"; window.__lxLayerBuild = "1.0.2"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }
 
   /* ---- armazenamento só do APK (chaves e tokens, fora do settings) ---- */
   var LX_APK_STORE_KEY = "lumiere-apk-v1";

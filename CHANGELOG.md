@@ -25,6 +25,100 @@ As releases do APK no GitHub usam este arquivo como corpo da release
 
 ---
 
+## Lumière original 1.0.2 — 2026-12-11
+
+Correção das Coleções, aprovada nos testes (dev68) e aplicada ao
+Lumière original — a versão em que o servidor lê os pacotes do
+banco e nada baixa no aparelho.
+
+### Novidades
+
+- Editar uma coleção agora é tudo pelo lápis: ao tocar nele, dá
+  para renomear e aparece um "+" ao lado para adicionar títulos,
+  com sugestões da sua própria coleção e uma barra de busca para
+  procurar pelo nome. O painel separado de "Montar a coleção"
+  saiu, porque fazia a mesma coisa duas vezes.
+- Na exibição Pasta, a capa da coleção mostra até quatro pôsteres
+  em 2x2, com o nome da coleção legível por cima.
+- Na exibição Carrossel, o cartão ganhou um degradê que deixa o
+  nome legível sobre a imagem, e tocar no cartão abre a coleção.
+- Ao renomear uma coleção na Pasta ou no Carrossel, dá para
+  excluir a coleção ali mesmo, sem precisar voltar para a Lista.
+
+### Alterações
+
+- Versão 1.0.2 onde ela aparece: no "Sobre", em Ajustes →
+  Atualizações e nas informações do backup. O "Banco 1.0" continua
+  sendo a versão do banco de dados, que não mudou.
+- A exibição Lista ficou como estava — ela já funcionava bem e
+  não foi mexida nesta correção.
+
+### Bugs corrigidos
+
+- Na Pasta, só aparecia um pedaço dos pôsteres, com as letras do
+  nome em contorno por baixo, tudo bagunçado. Agora a capa 2x2 e
+  o nome aparecem limpos.
+- No Carrossel, o cartão aparecia grande demais e tocar nele não
+  fazia nada. Agora o tamanho é o certo e o toque abre a coleção.
+- O OK e o X das coleções sugeridas às vezes não aceitavam o
+  toque, ou aceitavam mas o aviso de sucesso demorava a sumir.
+  Agora respondem na hora, sem travar.
+
+## Lumière APK 1.0.2 — 2026-12-11
+
+A mesma correção das Coleções (dev68) no APK oficial, 1:1 com o
+Lumière original 1.0.2.
+
+### Novidades
+
+- Editar uma coleção é tudo pelo lápis: renomear e, pelo "+" ao
+  lado, adicionar títulos com sugestões da sua coleção e busca
+  pelo nome. O painel separado de "Montar a coleção" saiu.
+- Pasta com capa em 2x2 e nome legível; Carrossel com degradê e
+  toque que abre a coleção; excluir a coleção ao renomear, na
+  Pasta e no Carrossel.
+
+### Alterações
+
+- Versão 1.0.2 no app, na tag da release, no `version.json` e no
+  versionCode, todos subindo juntos — é assim que o botão "Buscar
+  atualização" em Ajustes detecta a 1.0.2 para quem está na 1.0.1
+  e oferece baixar o APK novo.
+- A exibição Lista ficou como estava.
+
+### Bugs corrigidos
+
+- Pasta bagunçada (pedaço de pôster e letras em contorno) e
+  Carrossel grande demais e sem responder ao toque: corrigidos.
+- OK e X das coleções sugeridas sem travar e sem aviso demorado.
+
+## Lumière Web 1.0.2 — 2026-12-11 (v23, serverless)
+
+A mesma correção das Coleções (dev68) na Lumière Web, na versão
+v23 da página. Continua serverless: sem servidor, do mesmo jeito
+de antes — só a correção das Coleções entrou.
+
+### Novidades
+
+- Editar uma coleção é tudo pelo lápis: renomear e, pelo "+" ao
+  lado, adicionar títulos com sugestões da sua coleção e busca
+  pelo nome. O painel separado de "Montar a coleção" saiu.
+- Pasta com capa em 2x2 e nome legível; Carrossel com degradê e
+  toque que abre a coleção; excluir a coleção ao renomear, na
+  Pasta e no Carrossel.
+
+### Alterações
+
+- Versão 1.0.2 na página (v23), mantendo tudo o que a Web já
+  tinha, sem servidor e sem nada novo além das Coleções.
+- A exibição Lista ficou como estava.
+
+### Bugs corrigidos
+
+- Pasta bagunçada (pedaço de pôster e letras em contorno) e
+  Carrossel grande demais e sem responder ao toque: corrigidos.
+- OK e X das coleções sugeridas sem travar e sem aviso demorado.
+
 ## Lumière original 1.0.1 — 2026-12-11
 
 Primeira correção depois da chegada do banco de dados, com o que foi
