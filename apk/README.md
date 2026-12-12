@@ -7,7 +7,7 @@ Android instalável (APK), gerado com [Capacitor](https://capacitorjs.com/).
 repositório `daniel2mt/lumiere`, com o arquivo `.apk` anexado. O usuário
 baixa e instala direto da página da release:
 
-> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.2**
+> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.3**
 > (versão atual; para a mais recente: https://github.com/daniel2mt/lumiere/releases/latest)
 
 ## Arquitetura — 1:1 com a Lumière original
@@ -37,8 +37,8 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 
 - `capacitor.config.ts` — appId `app.lumiere.daniel`, nome `Lumière`,
   `webDir: www`, scheme Android `https`, plugin Camera.
-- `version.json` — versão atual: **1.0.2** (versionCode 3), tag
-  `lumiere-apk-v1.0.2`. Para uma nova versão, edite este arquivo; o
+- `version.json` — versão atual: **1.0.3** (versionCode 4), tag
+  `lumiere-apk-v1.0.3`. Para uma nova versão, edite este arquivo; o
   workflow lê a tag daqui.
 - `assets/db/` — pacotes do banco de dados local opcional
   (`lumiere-db-v1-*.json`: filmes, séries+novelas+dramas, anime e
@@ -190,7 +190,7 @@ número novo.
 ## Como instalar o APK no celular
 
 1. Abra no celular a página da release:
-   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.2**
+   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.3**
    (ou `/releases/latest` para a versão mais recente).
 2. Toque em `app-release-signed.apk` para baixar.
 3. Abra o arquivo baixado e toque em **Instalar**. O Android vai pedir

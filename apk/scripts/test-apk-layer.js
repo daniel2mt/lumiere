@@ -165,12 +165,12 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
 
   // checkApkUpdate portado do servidor, com release nova no GitHub.
   githubReleases = [
-    { tag_name: "lumiere-apk-v1.0.3", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.3",
-      assets: [{ name: "lumiere-v1.0.3.apk", browser_download_url: "https://github.com/daniel2mt/lumiere/releases/download/lumiere-apk-v1.0.3/lumiere-v1.0.3.apk" }] },
+    { tag_name: "lumiere-apk-v1.0.4", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.4",
+      assets: [{ name: "lumiere-v1.0.4.apk", browser_download_url: "https://github.com/daniel2mt/lumiere/releases/download/lumiere-apk-v1.0.4/lumiere-v1.0.4.apk" }] },
     { tag_name: "lumiere-apk-v1.0.0", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0", assets: [] },
   ];
   const upd = await callAction("checkApkUpdate", {});
-  check("checkApkUpdate acha 1.0.3", upd.data && upd.data.updateAvailable === true && upd.data.latestVersion === "1.0.3", upd);
+  check("checkApkUpdate acha 1.0.4", upd.data && upd.data.updateAvailable === true && upd.data.latestVersion === "1.0.4", upd);
   check("checkApkUpdate traz o .apk", upd.data && upd.data.downloadUrl && upd.data.downloadUrl.endsWith(".apk"), upd.data);
   githubReleases = [{ tag_name: "lumiere-apk-v1.0.0", draft: false, html_url: "x", assets: [] }];
   const upd2 = await callAction("checkApkUpdate", {});
@@ -1251,10 +1251,12 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.__lxColl.switchSize("medium");
   check("coleções: tamanho M volta ao padrão",
     global.__lxColl.view().size === "medium", global.__lxColl.view());
-  check("coleções: CSS de tamanho e carrossel só nos cartões (sem zoom gigante)",
-    global.document.head.children.some((el) => String(el.textContent || "").indexOf(".lx-coll-size-small") >= 0
+  /* dev69/1.0.3: Pasta/Carrossel dos cartões guardados nascem na
+     fonte; o CSS de tamanho da camada vale só para as sugestões. */
+  check("coleções: CSS de tamanho e carrossel só nas sugestões (sem zoom gigante)",
+    global.document.head.children.some((el) => String(el.textContent || "").indexOf(".lx-layout-pasta.lx-coll-size-small .lx-sugg-list") >= 0
       && String(el.textContent || "").indexOf("repeat(4") >= 0
-      && String(el.textContent || "").indexOf(".lx-layout-carrossel .lx-coll-list>.lx-coll-card") >= 0), null);
+      && String(el.textContent || "").indexOf(".lx-layout-carrossel.lx-coll-size-small .lx-sugg-car") >= 0), null);
   const ndMerge = global.__lxImport.merge;
   const m1 = ndMerge({ items: [], dismissed: [] }, ["filmografia Tarantino", "Saga Alien"]);
   check("não detectados: merge soma as linhas novas",

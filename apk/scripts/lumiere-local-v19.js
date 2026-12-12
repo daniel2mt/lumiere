@@ -28,7 +28,7 @@
   var DB_CHOICE_KEY = DB_KEY + ":database-enabled";
   var OLD_KEY = "lumiere-web-v1";
   var OMDB_KEY = "thewdb";
-  var APP_VERSION = "1.0.2";
+  var APP_VERSION = "1.0.3";
 
   /* ---------------- storage ---------------- */
   function defaultSettings() {

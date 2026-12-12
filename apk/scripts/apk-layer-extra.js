@@ -92,7 +92,7 @@
      sobrescrita antes de o app montar, para a etapa do banco no
      onboarding dizer o peso certo. O balão da tela principal e o
      cartão dos Ajustes continuam sendo desta camada no APK. */
-  try { window.__lxDbSurface = "apk"; window.__lxLayerBuild = "1.0.2"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }
+  try { window.__lxDbSurface = "apk"; window.__lxLayerBuild = "1.0.3"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }
 
   /* ---- armazenamento só do APK (chaves e tokens, fora do settings) ---- */
   var LX_APK_STORE_KEY = "lumiere-apk-v1";
@@ -3927,12 +3927,33 @@
       err.style.color = "#E0654F";
       err.setAttribute("role", "alert");
       sec.appendChild(err);
+      /* dev69: pacotes/diagnóstico escondidos atrás de botão
+         discreto no fim do cartão — só abre se clicar. O "0 de 4"
+         assustava: pacotes só pré-carregam ao ativar/buscar, abrir
+         o app já ativado mostrava 0/4 sem nada estar errado. */
+      var diagWrap = document.createElement("div");
+      diagWrap.className = "lx-db-diag-wrap";
+      diagWrap.style.display = "none";
       var packs = document.createElement("p");
       packs.className = "lx-db-packages mt-1 text-xs leading-relaxed text-[var(--dim)]";
-      sec.appendChild(packs);
+      diagWrap.appendChild(packs);
       var diag = document.createElement("p");
       diag.className = "lx-db-diag mt-1 text-xs leading-relaxed text-[var(--dim)]";
-      sec.appendChild(diag);
+      diagWrap.appendChild(diag);
+      var analyzeBtn = document.createElement("button");
+      analyzeBtn.type = "button";
+      analyzeBtn.className = "lx-db-analyze mt-2 text-[11px] font-medium text-[var(--dim)]";
+      analyzeBtn.setAttribute("aria-expanded", "false");
+      analyzeBtn.textContent = (lxApkLang() === "en" ? "Analyze database" : "Analisar banco de dados") + " ▾";
+      analyzeBtn.addEventListener("click", function () {
+        var open = diagWrap.style.display !== "none";
+        diagWrap.style.display = open ? "none" : "";
+        analyzeBtn.setAttribute("aria-expanded", open ? "false" : "true");
+        analyzeBtn.textContent = (lxApkLang() === "en" ? "Analyze database" : "Analisar banco de dados") + (open ? " ▾" : " ▴");
+        lxDbCardSync();
+      });
+      sec.appendChild(analyzeBtn);
+      sec.appendChild(diagWrap);
       var noteH = document.createElement("p");
       noteH.className = "mt-3 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]";
       noteH.textContent = T.dbNoteTitle;
@@ -7784,6 +7805,9 @@
         + ".lx-autocoll-ctrl button.lx-ok[aria-pressed=true]{box-shadow:inset 0 0 0 2px rgba(23,18,5,.4),0 2px 10px rgba(212,169,78,.35)}"
         + ".lx-sugg-card{overflow:hidden;border-radius:16px;background:var(--surface);margin-bottom:8px}"
         + ".lx-sugg-head{display:flex;align-items:center;gap:8px;padding:12px}"
+        + ".lx-layout-lista .lx-sugg-card{position:relative}"
+        + ".lx-layout-lista .lx-sugg-actions{position:absolute;right:12px;top:12px;display:flex;gap:6px}"
+        + ".lx-layout-lista .lx-sugg-name{padding-right:118px}"
         + ".lx-sugg-name{flex:1;min-width:0;text-align:left}"
         + ".lx-sugg-name b{display:block;font-family:var(--font-display,inherit);font-size:16px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
         + ".lx-sugg-name span{font-size:12px;color:var(--dim)}"
@@ -7812,26 +7836,48 @@
            Na Lista eles nunca aparecem; na Pasta, nunca o fundo. */
         + ".lx-layout-lista .lx-car-bg,.lx-layout-lista .lx-folder{display:none !important}"
         + ".lx-layout-pasta .lx-car-bg{display:none !important}"
-        + ".lx-layout-pasta.lx-coll-size-small .lx-coll-list{grid-template-columns:repeat(4,minmax(0,1fr)) !important}"
-        + ".lx-layout-pasta.lx-coll-size-large .lx-coll-list{grid-template-columns:repeat(2,minmax(0,1fr)) !important}"
-        + ".lx-layout-carrossel.lx-coll-size-small .lx-coll-list>.lx-coll-card{flex-basis:56% !important}"
-        + ".lx-layout-carrossel.lx-coll-size-large .lx-coll-list>.lx-coll-card{flex-basis:92% !important}"
-        + ".lx-coll-list img{max-width:100% !important}"
-        + ".lx-layout-carrossel .lx-coll-list img{max-height:62vh !important}"
-        + ".lx-layout-pasta .lx-coll-list{display:grid !important;grid-template-columns:repeat(3,1fr);gap:10px}"
-        + ".lx-layout-pasta .lx-coll-list>*{margin-bottom:0 !important}"
-        + ".lx-folder{position:relative;border-radius:14px;overflow:hidden;background:var(--surface2);aspect-ratio:1/1;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;padding:2px}"
+        /* dev68: Pasta/Carrossel dos cartoes guardados/pendentes nascem
+           na fonte com anatomia propria; a camada nao encolhe mais a
+           linha da Lista. As regras abaixo valem so para as listas de
+           sugestoes da camada (lx-sugg-list), na mesma anatomia. */
+        + ".lx-layout-pasta .lx-sugg-list{display:grid;gap:10px}"
+        + ".lx-layout-pasta.lx-coll-size-small .lx-sugg-list{grid-template-columns:repeat(4,minmax(0,1fr))}"
+        + ".lx-layout-pasta.lx-coll-size-medium .lx-sugg-list{grid-template-columns:repeat(3,minmax(0,1fr))}"
+        + ".lx-layout-pasta.lx-coll-size-large .lx-sugg-list{grid-template-columns:repeat(2,minmax(0,1fr))}"
+        + ".lx-layout-carrossel .lx-sugg-list{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}"
+        + ".lx-sugg-list>*{min-width:0;margin-bottom:0 !important}"
+        + ".lx-sugg-pasta .lx-sugg-head{display:block;padding:8px 10px 10px}"
+        + ".lx-sugg-pasta .lx-sugg-name b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:15px;line-height:1.25}"
+        + ".lx-sugg-pasta .lx-sugg-name span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        + ".lx-sugg-pasta .lx-sugg-actions{display:flex;gap:6px;padding:0 10px 10px}"
+        + ".lx-sugg-titles-open .lx-sugg-head{position:relative !important}"
+        + ".lx-sugg-titles-open .lx-sugg-name b{color:var(--text) !important;text-shadow:none}"
+        + ".lx-sugg-titles-open .lx-sugg-name span{color:var(--dim) !important}"
+        + ".lx-sugg-titles-open .lx-sugg-titles{position:relative;z-index:2;background:var(--surface)}"
+        + ".lx-sugg-titles-open .lx-sugg-actions{position:relative !important;right:auto;bottom:auto;padding:0 12px 12px}"
+        + ".lx-sugg-pasta .lx-sugg-actions .lx-ok-chip{flex:1}"
+        + ".lx-sugg-car{position:relative;aspect-ratio:16/10;flex-shrink:0;scroll-snap-align:start;background:#141418}"
+        + ".lx-layout-carrossel.lx-coll-size-small .lx-sugg-car{flex-basis:44%}"
+        + ".lx-layout-carrossel.lx-coll-size-medium .lx-sugg-car{flex-basis:68%}"
+        + ".lx-layout-carrossel.lx-coll-size-large .lx-sugg-car{flex-basis:86%}"
+        + ".lx-sugg-car .lx-sugg-head{position:absolute;left:0;right:0;bottom:0;z-index:2;display:block;padding:12px;pointer-events:none}"
+        + ".lx-sugg-car .lx-sugg-name{pointer-events:none;max-width:72%}"
+        + ".lx-sugg-car .lx-sugg-name b{color:#F5F1E8;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-shadow:0 2px 10px rgba(0,0,0,.8)}"
+        + ".lx-sugg-car .lx-sugg-name span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(245,241,232,.75)}"
+        + ".lx-sugg-car .lx-sugg-actions{position:absolute;right:8px;bottom:8px;z-index:3;display:flex;gap:6px}"
+        + ".lx-sugg-titles-open{grid-column:1/-1;flex-basis:100% !important;aspect-ratio:auto !important}"
+        + ".lx-autocoll-slot .lx-autocoll-ctrl{display:flex;width:100%}"
+        + ".lx-autocoll-slot .lx-autocoll-ctrl button{flex:1;height:36px;border-radius:999px}"
+        + "[data-coll-layout=carrossel] .lx-autocoll-slot .lx-autocoll-ctrl{width:auto}"
+        + "[data-coll-layout=carrossel] .lx-autocoll-slot .lx-autocoll-ctrl button{flex:0 0 auto;width:38px;background:rgba(14,14,17,.55);color:#F5F1E8;backdrop-filter:blur(4px)}"
+        + "[data-coll-layout=carrossel] .lx-autocoll-slot .lx-autocoll-ctrl button.lx-ok{background:#D4A94E;color:#171205}"
+        + ".lx-folder{position:relative;border-radius:0;overflow:hidden;background:var(--surface2);aspect-ratio:1/1;margin-bottom:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;padding:2px}"
         + ".lx-folder img{width:100%;height:100%;object-fit:cover;border-radius:8px}"
         + ".lx-folder .lx-fb{display:flex;align-items:center;justify-content:center;background:#1a1a1e;color:#D4A94E;font-size:20px;font-weight:700;border-radius:8px}"
-        + ".lx-layout-pasta .lx-coll-list .lx-coll-open-card{grid-column:1/-1}"
-        + ".lx-layout-carrossel .lx-coll-list{display:flex !important;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;padding-bottom:6px}"
-        + ".lx-layout-carrossel .lx-coll-list>.lx-coll-card{flex:0 0 78%;scroll-snap-align:start;margin-bottom:0 !important}"
-        + ".lx-layout-carrossel .lx-coll-list .lx-coll-open-card{flex-basis:100%}"
-        + ".lx-car-bg{position:absolute;inset:0;background-size:cover;background-position:center}"
+        + ".lx-layout-pasta .lx-sugg-list .lx-coll-open-card{grid-column:1/-1}"
+        + ".lx-car-bg{position:absolute;inset:0;background-size:cover;background-position:center;pointer-events:none}"
         + ".lx-car-bg:after{content:\"\";position:absolute;inset:0;background:linear-gradient(180deg,rgba(14,14,17,.15),rgba(14,14,17,.82))}"
-        + ".lx-layout-carrossel .lx-coll-card{position:relative;min-height:170px}"
-        + ".lx-layout-carrossel .lx-coll-card .lx-coll-head{position:relative;z-index:1}"
-        + ".lx-layout-carrossel .lx-coll-card .collection-name{color:#F5F1E8 !important;text-shadow:0 2px 10px rgba(0,0,0,.8)}"
+        + ".lx-layout-carrossel .lx-sugg-card{position:relative}"
         + ".lx-restore-btn{border-radius:999px;background:var(--surface);border:1px solid #D4A94E;color:#D4A94E;font-size:12.5px;font-weight:600;padding:7px 12px;white-space:nowrap}"
         + ".lx-coll-menu-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:8px 14px;font-size:13px;font-weight:600;white-space:nowrap}"
         + ".lx-coll-menu-btn[aria-expanded=true]{background:#D4A94E;color:#171205;font-weight:700}"
@@ -7908,6 +7954,15 @@
       return { coll: c, itemIds: ids };
     } catch (e) { return null; }
   }
+  function lxCollStoredById(id) {
+    try {
+      var d = loadDb();
+      var c = (d.collections || []).filter(function (x) { return x.id === id; })[0];
+      if (!c) return null;
+      var ids = (d.links || []).filter(function (l) { return l.collectionId === c.id; }).map(function (l) { return l.itemId; });
+      return { coll: c, itemIds: ids };
+    } catch (e) { return null; }
+  }
   function lxCollMaterialize(type, name, kind, itemIds) {
     try {
       var ex = lxCollStoredByName(name);
@@ -7952,11 +8007,14 @@
     try { if (typeof opts.hide === "function") opts.hide(); } catch (e) {}
     var where = (type === "filmografia" || kind === "filmography") ? "Filmografias" : "Minhas coleções";
     try { lxLpToast(id ? "Coleção guardada em " + where + " — toque nela para editar o nome." : "Não consegui guardar a coleção — tente de novo.", { tab: "collections" }); } catch (e) {}
+    /* dev67: o aviso nunca tampa o proximo OK/X. */
+    try { var toastEl = document.querySelector(".lx-lp-toast"); if (toastEl) toastEl.style.pointerEvents = "none"; } catch (e) {}
+    /* dev67: UMA atualizacao so. Antes: invalidate + refresh +
+       rebuild de sugestoes + scan + scan de novo em 800 ms, tudo ao
+       mesmo tempo travando o aparelho. O pendente ja sumiu otimista;
+       a invalidacao redesenha a guardada e a varredura periodica
+       confirma depois, sem competir com o toque. */
     try { lxInvalidateAppState().catch(function () {}); } catch (e) {}
-    lxRefreshApp();
-    try { lxCollBuildNetSuggestions(); } catch (e) {}
-    try { lxCollScan(); } catch (e) {}
-    setTimeout(function () { try { lxCollScan(); } catch (e) {} }, 800);
     return id;
   }
   function lxCollPosterOf(itemId) {
@@ -8286,11 +8344,15 @@
        lxCollScan é barato: trocar para a exibição atual não faz
        nada, e qualquer outro clique vale na hora. */
     var v = lxCollViewState(); if (v.layout === layout) return;
-    v.layout = layout; lxCollViewSave(v); lxCollScan();
+    v.layout = layout; lxCollViewSave(v);
+    try { window.dispatchEvent(new CustomEvent("lx-coll-view", { detail: v })); } catch (e) {}
+    lxCollScan();
   }
   function lxCollSwitchSize(size) {
     var v = lxCollViewState(); if (v.size === size) return;
-    v.size = size; lxCollViewSave(v); lxCollScan();
+    v.size = size; lxCollViewSave(v);
+    try { window.dispatchEvent(new CustomEvent("lx-coll-view", { detail: v })); } catch (e) {}
+    lxCollScan();
   }
   function lxCollScan() {
     try {
@@ -8362,6 +8424,7 @@
           }
         }
       } catch (e) {}
+      if (String(section.className || "").indexOf("lx-layout-") < 0) LX_COLL_APPLIED = { layout: null, size: null };
       if (LX_COLL_APPLIED.layout !== view.layout || LX_COLL_APPLIED.size !== view.size) {
         var cls = String(section.className || "");
         ["lx-layout-lista", "lx-layout-pasta", "lx-layout-carrossel"].forEach(function (c) { cls = cls.replace(c, ""); });
@@ -8369,6 +8432,18 @@
         section.className = (cls + " lx-layout-" + view.layout + " lx-coll-size-" + view.size).replace(/\s+/g, " ").trim();
         LX_COLL_APPLIED = { layout: view.layout, size: view.size };
       }
+      /* dev69: um controle Exibição só. O oficial 1.0.2 portou a
+         camada antiga (menu Exibição da camada) sobre o controle novo
+         da fonte e duplicou na tela. Se a fonte está presente, qualquer
+         menu/botão Exibição da camada é removido — nunca dois. */
+      try {
+        if (section.querySelector && section.querySelector("[data-lx-coll-view-ctrls]")) {
+          var dupBtns = section.querySelectorAll(".lx-coll-ctrls [data-lx-view-btn], .lx-coll-ctrls [data-lx-menu=\"view\"]");
+          for (var dbi = 0; dbi < dupBtns.length; dbi++) if (dupBtns[dbi].parentElement) dupBtns[dbi].parentElement.removeChild(dupBtns[dbi]);
+          var dupPanels = section.querySelectorAll(".lx-coll-ctrls .lx-coll-menu[data-menu=\"view\"]");
+          for (var dpi = 0; dpi < dupPanels.length; dpi++) if (dupPanels[dpi].parentElement) dupPanels[dpi].parentElement.removeChild(dupPanels[dpi]);
+        }
+      } catch (e) {}
       var head = section.querySelector ? section.querySelector(".lx-coll-ctrls") : null;
       if (!head) {
         /* Dois botõezinhos, e as opções abrem num painel ao clicar
@@ -8394,36 +8469,7 @@
           });
           return mb;
         }
-        var viewBtn = lxCollMenuBtn("Exibição: Lista", "view");
-        viewBtn.setAttribute("data-lx-view-btn", "1");
-        topRow.appendChild(viewBtn);
-        topRow.appendChild(lxCollMenuBtn("Tipos de coleção", "types"));
-        var rbTop = lxEl("button", "lx-restore-btn", "Guardadas ↺");
-        rbTop.type = "button"; rbTop.setAttribute("aria-label", "Coleções dispensadas e apagadas");
-        rbTop.addEventListener("click", function () { lxCollRestorePanel(); });
-        topRow.appendChild(rbTop);
-        head.appendChild(topRow);
-        var viewPanel = lxEl("div", "lx-coll-menu");
-        viewPanel.setAttribute("data-menu", "view"); viewPanel.style.display = "none";
-        var vrow = lxEl("div", "lx-coll-ctrl");
-        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Exibição"));
-        [["lista", "Lista"], ["pasta", "Pasta"], ["carrossel", "Carrossel"]].forEach(function (pair) {
-          var b = lxEl("button", "lx-coll-chip", pair[1]);
-          b.type = "button"; b.setAttribute("aria-pressed", view.layout === pair[0] ? "true" : "false");
-          b.setAttribute("data-layout", pair[0]);
-          b.addEventListener("click", function () { lxCollSwitchLayout(pair[0]); });
-          vrow.appendChild(b);
-        });
-        vrow.appendChild(lxEl("span", "lx-coll-lbl", "Tamanho"));
-        [["small", "P"], ["medium", "M"], ["large", "G"]].forEach(function (pair) {
-          var b2 = lxEl("button", "lx-coll-chip", pair[1]);
-          b2.type = "button"; b2.setAttribute("aria-pressed", view.size === pair[0] ? "true" : "false");
-          b2.setAttribute("data-size", pair[0]);
-          b2.addEventListener("click", function () { lxCollSwitchSize(pair[0]); });
-          vrow.appendChild(b2);
-        });
-        viewPanel.appendChild(vrow);
-        head.appendChild(viewPanel);
+        /* dev68: Exibicao/Tamanho moram na fonte; aqui so Tipos e Guardadas. */
         var typePanel = lxEl("div", "lx-coll-menu");
         typePanel.setAttribute("data-menu", "types"); typePanel.style.display = "none";
         var trow = lxEl("div", "lx-coll-ctrl");
@@ -8452,7 +8498,10 @@
         trow.appendChild(all); trow.appendChild(def);
         typePanel.appendChild(trow);
         head.appendChild(typePanel);
-        if (section.firstChild) section.insertBefore(head, section.firstChild);
+        var srcCtrls = section.querySelector ? section.querySelector("[data-lx-coll-view-ctrls]") : null;
+        if (srcCtrls && srcCtrls.nextSibling) section.insertBefore(head, srcCtrls.nextSibling);
+        else if (srcCtrls) section.appendChild(head);
+        else if (section.firstChild) section.insertBefore(head, section.firstChild);
         else section.appendChild(head);
       } else {
         var chips = head.querySelectorAll ? head.querySelectorAll(".lx-coll-chip") : [];
@@ -8465,8 +8514,6 @@
           else if (sz) ch.setAttribute("aria-pressed", view.size === sz ? "true" : "false");
           else if (ty) ch.setAttribute("aria-pressed", types.visible[ty] ? "true" : "false");
         }
-        var vb = head.querySelector ? head.querySelector('[data-lx-view-btn="1"]') : null;
-        if (vb) vb.textContent = "Exibição: " + (view.layout === "lista" ? "Lista" : view.layout === "pasta" ? "Pasta" : "Carrossel");
       }
       var h2s = section.querySelectorAll ? section.querySelectorAll("h2") : [];
       for (var hi = 0; hi < h2s.length; hi++) {
@@ -8503,6 +8550,8 @@
         if (!card) continue;
         var name = lxCollToggleName(tg);
         var auto = lxCollIsAuto(tg);
+        var trueId = card.getAttribute ? Number(card.getAttribute("data-collection-id")) || null : null;
+        try { if (trueId) card.setAttribute("data-lx-coll-id", String(trueId)); } catch (e) {}
         var key = lxCollKey(auto ? "filmografia" : "colecao", name);
         /* Materializada mas sem coleção guardada (o Daniel apagou a
            coleção de verdade): o cartão automático volta — senão a
@@ -8520,7 +8569,7 @@
            (botão dentro de botão não clica no Android) — sai para
            o cabeçalho do cartão, fora do botão. */
         if (header && header.tagName === "BUTTON") header = header.parentElement;
-        if (auto && header && !header.querySelector(".lx-autocoll-ctrl")) {
+        if (auto && header && !card.querySelector(".lx-autocoll-ctrl")) {
           /* Os três botões fecham sobre key/name/auto — e essas são
              var do laço (2026-12-09, 4ª rodada): sem o IIFE, todos
              os botões da lista agiam sobre a ÚLTIMA coleção, e o
@@ -8546,7 +8595,8 @@
               ev.stopPropagation();
               var s2 = lxCollAutoState();
               s2.disapproved[key] = { type: "filmografia", name: name, kind: "filmography", itemIds: lxCollAutoItemIds(name), at: Date.now() };
-              lxCollAutoSave(s2); lxCollScan();
+              lxCollAutoSave(s2);
+              try { card.style.display = "none"; } catch (e) {}
             });
             /* 14ª rodada Dev: o ✎ "editar" da camada foi removido —
                ele era o verdadeiro OK disfarçado, e confundia com o
@@ -8558,9 +8608,13 @@
             /* Se o cabeçalho estiver dentro de algum botão (o React
                remontou o cartão de outro jeito), o controle vai para
                o cartão, absoluto no canto — nunca dentro de botão. */
+            var slot = card.querySelector ? card.querySelector(".lx-autocoll-slot") : null;
             var insideBtn = false;
             try { insideBtn = !!(header.closest && header.closest("button")); } catch (e) { insideBtn = false; }
-            if (insideBtn && card) {
+            if (slot) {
+              ctrl.style.position = "relative"; ctrl.style.zIndex = "5";
+              slot.appendChild(ctrl);
+            } else if (insideBtn && card) {
               ctrl.style.position = "absolute"; ctrl.style.top = "8px"; ctrl.style.right = "8px";
               try { if (card.style) card.style.position = "relative"; } catch (e) {}
               card.appendChild(ctrl);
@@ -8582,7 +8636,7 @@
               var gcls = String(grid.className || "").replace(/lx-coll-grid--\w+/g, "").replace(/lx-coll-size-\w+/g, "").trim();
               grid.className = gcls + " lx-coll-size-" + view.size;
               var cells = grid.querySelectorAll ? grid.querySelectorAll("button") : [];
-              var collRef = auto ? null : lxCollStoredByName(name);
+              var collRef = auto ? null : (trueId ? lxCollStoredById(trueId) : lxCollStoredByName(name));
               var ids = auto ? lxCollAutoItemIds(name) : (collRef ? collRef.itemIds : []);
               for (var ci2 = 0; ci2 < cells.length; ci2++) {
                 var cell = cells[ci2];
@@ -8623,19 +8677,28 @@
            ficava no cartão e, sem o pai posicionado, cobria a tela
            com o primeiro pôster. Agora cada exibição tira o que não
            é dela. */
-        if (view.layout === "lista") {
+        if (card.getAttribute && card.getAttribute("data-coll-layout")) {
+          /* dev68: capa/fundo ja nascem na fonte; nada a injetar. */
+        } else if (view.layout === "lista") {
           var f0 = card.querySelector ? card.querySelector(".lx-folder") : null;
           if (f0 && f0.parentElement) f0.parentElement.removeChild(f0);
           var b0 = card.querySelector ? card.querySelector(".lx-car-bg") : null;
           if (b0 && b0.parentElement) b0.parentElement.removeChild(b0);
         } else {
-          var ids2 = auto ? lxCollAutoItemIds(name) : (function () { var r = lxCollStoredByName(name); return r ? r.itemIds : []; })();
+          var ids2 = auto ? lxCollAutoItemIds(name) : (function () { var r = trueId ? lxCollStoredById(trueId) : lxCollStoredByName(name); return r ? r.itemIds : []; })();
           var headRow = tg.parentElement;
           if (view.layout === "pasta") {
             var b2p = card.querySelector ? card.querySelector(".lx-car-bg") : null;
             if (b2p && b2p.parentElement) b2p.parentElement.removeChild(b2p);
-            if (headRow && !card.querySelector(".lx-folder")) {
+            var folderSig = ids2.slice(0, 4).map(function (id) { return id + ":" + (lxCollPosterOf(id) || ""); }).join("|");
+            var folderEl = card.querySelector(".lx-folder");
+            if (folderEl && folderEl.getAttribute("data-sig") !== folderSig) {
+              folderEl.innerHTML = lxCollFolderHtml(ids2);
+              folderEl.setAttribute("data-sig", folderSig);
+            }
+            if (headRow && !folderEl) {
               var folder = lxEl("div", "lx-folder");
+              folder.setAttribute("data-sig", folderSig);
               folder.innerHTML = lxCollFolderHtml(ids2);
               folder.addEventListener("click", function () {
                 try {
@@ -8649,10 +8712,17 @@
           } else if (view.layout === "carrossel") {
             var f2c = card.querySelector ? card.querySelector(".lx-folder") : null;
             if (f2c && f2c.parentElement) f2c.parentElement.removeChild(f2c);
-            if (!card.querySelector(".lx-car-bg")) {
-              var bgUrl = ids2.length ? lxCollPosterOf(ids2[0]) : null;
+            var bgUrl2 = ids2.length ? lxCollPosterOf(ids2[0]) : null;
+            var bgEl = card.querySelector(".lx-car-bg");
+            if (bgEl && bgEl.getAttribute("data-sig") !== (bgUrl2 || "")) {
+              bgEl.setAttribute("data-sig", bgUrl2 || "");
+              if (bgUrl2) { bgEl.style.background = ""; bgEl.style.backgroundImage = "url(\"" + String(bgUrl2).replace(/"/g, "") + "\")"; }
+              else { bgEl.style.backgroundImage = ""; bgEl.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)"; }
+            }
+            if (!bgEl) {
               var bg = lxEl("div", "lx-car-bg");
-              if (bgUrl) bg.style.backgroundImage = "url(\"" + String(bgUrl).replace(/"/g, "") + "\")";
+              bg.setAttribute("data-sig", bgUrl2 || "");
+              if (bgUrl2) bg.style.backgroundImage = "url(\"" + String(bgUrl2).replace(/"/g, "") + "\")";
               else bg.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)";
               card.insertBefore(bg, card.firstChild);
             }
@@ -8671,13 +8741,15 @@
           section.appendChild(sec);
         }
         sec.style.display = "";
-        var sig = list.map(function (s) { return s.name + ":" + s.itemIds.length; }).join("|");
+        var sig = view.layout + "/" + view.size + "|" + list.map(function (s) { return s.name + ":" + s.itemIds.length + ":" + (s.itemIds[0] ? (lxCollPosterOf(s.itemIds[0]) || "") : ""); }).join("|");
         if (sec.getAttribute("data-sig") === sig) return;
         sec.setAttribute("data-sig", sig);
         while (sec.firstChild) sec.removeChild(sec.firstChild);
         sec.appendChild(lxEl("h2", "font-display mb-2 text-lg text-[var(--text)]", t.label));
+        var suggList = lxEl("div", "lx-coll-list lx-sugg-list");
+        sec.appendChild(suggList);
         list.forEach(function (s) {
-          var card2 = lxEl("div", "lx-sugg-card lx-coll-card");
+          var card2 = lxEl("div", "lx-sugg-card lx-coll-card" + (view.layout === "pasta" ? " lx-sugg-pasta" : view.layout === "carrossel" ? " lx-sugg-car" : ""));
           var head2 = lxEl("div", "lx-sugg-head");
           var nm = lxEl("button", "lx-sugg-name");
           nm.type = "button";
@@ -8685,13 +8757,18 @@
           var bEl = nm.querySelector ? nm.querySelector("b") : null;
           var sEl = nm.querySelector ? nm.querySelector("span") : null;
           if (bEl) bEl.textContent = s.name;
-          if (sEl) sEl.textContent = s.itemIds.length + " títulos · sugerido automaticamente · " + (s.sub || t.label);
+          if (sEl) sEl.textContent = s.itemIds.length + " títulos · sugerido automaticamente";
           nm.addEventListener("click", function () {
             var tl = card2.querySelector ? card2.querySelector(".lx-sugg-titles") : null;
-            if (tl) tl.style.display = tl.style.display === "none" ? "" : "none";
+            if (tl) {
+              var opening = tl.style.display === "none";
+              tl.style.display = opening ? "" : "none";
+              /* Painel de titulos em largura total, nunca espremido. */
+              try { card2.classList.toggle("lx-sugg-titles-open", opening); card2.classList.toggle("lx-coll-open-card", opening); } catch (e) {}
+            }
           });
           head2.appendChild(nm);
-          var ok2 = lxEl("button", "lx-coll-chip", "✓ Manter");
+          var ok2 = lxEl("button", "lx-coll-chip lx-ok-chip", "✓ Manter");
           ok2.type = "button";
           ok2.addEventListener("click", function () {
             /* 14ª rodada Dev: antes materializava mas sem invalidar
@@ -8708,12 +8785,33 @@
             var st2 = lxCollAutoState();
             st2.disapproved[lxCollKey(s.type, s.name)] = { type: s.type, name: s.name, kind: s.kind || "saga", itemIds: s.itemIds, at: Date.now() };
             lxCollAutoSave(st2);
-            lxCollBuildNetSuggestions(); lxCollScan();
+            try { if (card2.parentElement) card2.parentElement.removeChild(card2); } catch (e) {}
           });
-          head2.appendChild(ok2); head2.appendChild(no2);
+          var actions2 = lxEl("div", "lx-sugg-actions");
+          actions2.appendChild(ok2); actions2.appendChild(no2);
           card2.appendChild(head2);
+          card2.appendChild(actions2);
           var titles = lxEl("div", "lx-sugg-titles");
           titles.style.display = "none";
+          /* dev67: pendente/sugestao usa o mesmo renderizador visual:
+             pastinha na Pasta, fundo sem toque no Carrossel. */
+          try {
+            var layNow = lxCollViewState().layout;
+            if (layNow === "pasta") {
+              var fS = lxEl("div", "lx-folder");
+              fS.innerHTML = lxCollFolderHtml(s.itemIds);
+              fS.addEventListener("click", function () { nm.click(); });
+              card2.insertBefore(fS, card2.firstChild);
+            } else if (layNow === "carrossel") {
+              card2.style.position = "relative";
+              var bgS = lxEl("div", "lx-car-bg");
+              var uS = s.itemIds.length ? lxCollPosterOf(s.itemIds[0]) : null;
+              if (uS) bgS.style.backgroundImage = "url(\"" + String(uS).replace(/"/g, "") + "\")";
+              else bgS.style.background = "linear-gradient(135deg,#1a1a1e,#0E0E11)";
+              card2.insertBefore(bgS, card2.firstChild);
+              head2.style.position = "relative"; head2.style.zIndex = "2";
+            }
+          } catch (e) {}
           s.itemIds.forEach(function (id) {
             var it = null;
             try { it = findItem(id); } catch (e) {}
@@ -8721,7 +8819,7 @@
             titles.appendChild(lxEl("div", null, it.title + (it.year ? " (" + it.year + ")" : "")));
           });
           card2.appendChild(titles);
-          sec.appendChild(card2);
+          suggList.appendChild(card2);
         });
       });
       var rlist = lxCollRestoreList();
@@ -8875,6 +8973,7 @@
       ACTIONS.deleteCollection = lxWrappedDeleteCollection;
     }
   } catch (e) {}
+  try { window.addEventListener("lx-coll-view", function () { lxSoon("coll", lxCollScan, 60); }); } catch (e) {}
   window.__lxColl = { types: lxCollTypesState, view: lxCollViewState, suggestions: function () { return LX_COLL_SUGGESTIONS; },
     localSuggestions: lxCollSuggestionsLocal, switchLayout: lxCollSwitchLayout, switchSize: lxCollSwitchSize,
     scan: lxCollScan, compute: lxCollBuildNetSuggestions, restoreList: lxCollRestoreList,

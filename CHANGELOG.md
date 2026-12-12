@@ -59,6 +59,37 @@ nada baixa no aparelho.
 - Nenhum bug novo nesta versão: é só o ajuste de organização
   acima, sem mexer no resto.
 
+## Lumière APK 1.0.3 — 2026-12-11
+
+Correção pequena, aprovada nos testes (dev69) e aplicada ao APK
+oficial.
+
+### Novidades
+
+- No cartão "Banco de dados" em Ajustes, os detalhes técnicos
+  (pacotes carregados e diagnóstico) agora ficam escondidos atrás
+  de um botão discreto, "Analisar banco de dados". Só aparecem se
+  você tocar nele.
+
+### Alterações
+
+- Versão 1.0.3 no app, na tag da release, no `version.json` e no
+  versionCode, todos subindo juntos — é assim que o botão "Buscar
+  atualização" em Ajustes detecta a 1.0.3 para quem está na 1.0.2
+  e oferece baixar o APK novo.
+- O banco de dados continua o mesmo: 104.070 títulos e 20.077
+  bios, sem baixar nada de novo.
+
+### Bugs corrigidos
+
+- Em Coleções, o controle "Exibição" aparecia duplicado: dois
+  controles iguais, um em cima do outro. Agora é um só, com
+  Lista, Pasta e Carrossel nos tamanhos P, M e G.
+- O cartão "Banco de dados" mostrava "0 de 4 pacotes" logo ao
+  abrir o app, parecendo erro — não era: os pacotes só carregam
+  ao ativar ou buscar. Agora esse detalhe fica escondido atrás
+  do "Analisar banco de dados" e não assusta mais.
+
 ## Lumière original 1.0.2 — 2026-12-11
 
 Correção das Coleções, aprovada nos testes (dev68) e aplicada ao

@@ -233,7 +233,10 @@ src = cut(src,
   // detecção offline pelo plugin Network, completamento online do
   // banco e Buscar offline — se algum sumir da camada, o build para.
   "__lxNativeBackPress", "networkStatusChange", "needsEnrich",
-  "sheetOffline", "__lxLayerBuild", "__lxBackStatus"].forEach(function (good) {
+  "sheetOffline", "__lxLayerBuild", "__lxBackStatus",
+  // Pacote 1.0.3 (dev69 aprovado): um controle Exibição só e
+  // diagnóstico do banco atrás do botão Analisar.
+  "lx-db-analyze", "data-lx-coll-view-ctrls", "Analisar banco de dados"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");
