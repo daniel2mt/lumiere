@@ -87,6 +87,13 @@
      mais nos Ajustes, desenhados por esta camada.
      ===================================================================== */
 
+  /* Superfície do banco (dev61): a camada base marca "web"
+     (~20 MB); aqui é APK (~38 MB no aparelho) e a marca é
+     sobrescrita antes de o app montar, para a etapa do banco no
+     onboarding dizer o peso certo. O balão da tela principal e o
+     cartão dos Ajustes continuam sendo desta camada no APK. */
+  try { window.__lxDbSurface = "apk"; window.__lxLayerBuild = "1.0.1"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }
+
   /* ---- armazenamento só do APK (chaves e tokens, fora do settings) ---- */
   var LX_APK_STORE_KEY = "lumiere-apk-v1";
   function lxApkStore() {
@@ -399,8 +406,11 @@
       var cn = String(el.className || "");
       if (cn.indexOf("welcome-screen") >= 0) return 1;
       var txt = el.textContent || "";
-      if (txt.indexOf("O que você gosta de assistir?") >= 0) return 2;
-      if (txt.indexOf("E os extras?") >= 0) return 3;
+      /* Etapa própria do banco (dev61): página só da pergunta,
+         entre o boas-vindas e as categorias. */
+      if (txt.indexOf("Quer a busca mais rápida?") >= 0 || txt.indexOf("Want a faster search?") >= 0) return 2;
+      if (txt.indexOf("O que você gosta de assistir?") >= 0) return 3;
+      if (txt.indexOf("E os extras?") >= 0) return 4;
     } catch (e) { /* sem o passo, a página fica como antes */ }
     return 0;
   }
@@ -431,7 +441,8 @@
       while (el && el.tagName !== "BUTTON" && el.tagName !== "A") el = el.parentElement;
       if (!el) return;
       var txt = (el.textContent || "").trim();
-      if (txt === "Começar" || txt === "Continuar") lxObDir = "fwd";
+      if (txt === "Começar" || txt === "Continuar" || txt === "Ativar" || txt === "Não ativar" || txt === "Decidir depois"
+        || txt === "Activate" || txt === "Don't activate" || txt === "Decide later") lxObDir = "fwd";
       else if (txt.indexOf("Voltar") === 0 || txt.indexOf("← Voltar") === 0) lxObDir = "back";
     } catch (e) { /* sem a direção, vale "para a frente" */ }
   }
@@ -2136,6 +2147,8 @@
     var pending = [];
     for (var i = 0; i < d.items.length && pending.length < 3; i++) {
       var it = d.items[i];
+      /* Manual livre (dev63): sinopse por título nunca entra. */
+      if (it.manual) continue;
       var raw = kvGet("synoff:" + it.id, 3650 * 24 * 60 * 60 * 1000);
       var settled = false;
       if (raw !== null) {
@@ -2755,7 +2768,10 @@
   window.__lxDriveHandleRedirect = lxDriveHandleRedirect;
   try {
     var lxCapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    if (lxCapApp && lxCapApp.addListener) lxCapApp.addListener("appUrlOpen", function (ev) { if (ev && ev.url) lxDriveHandleRedirect(ev.url); });
+    if (lxCapApp && lxCapApp.addListener) {
+      var lxUrlHandle = lxCapApp.addListener("appUrlOpen", function (ev) { if (ev && ev.url) lxDriveHandleRedirect(ev.url); });
+      if (lxUrlHandle && typeof lxUrlHandle.catch === "function") lxUrlHandle.catch(function () { /* sem o retorno do Drive, o resto segue */ });
+    }
   } catch (e) { /* sem o plugin, o retorno do navegador não é capturado */ }
 
   /* ---- Botão voltar do sistema Android (2026-12-09) ----
@@ -2778,6 +2794,7 @@
      window.__lxInstallBackButton() ficam expostos para conferir no
      aparelho. */
   var LX_BACK_REGISTERED = false;
+  var LX_BACK_STATUS = { registered: false, native: false, attempts: 0, lastError: null, lastPressAt: null, lastAction: null };
   function lxBackAppPlugin() { try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; } catch (e) { return null; } }
   function lxBackVisible(el) {
     if (!el || typeof el !== "object") return false;
@@ -2810,7 +2827,8 @@
     } catch (e) { /* sem botões, segue */ }
     return out;
   }
-  function lxHandleSystemBack() {
+  function lxHandleSystemBackInternal(nativePress) {
+    LX_BACK_STATUS.lastPressAt = Date.now();
     try {
       if (typeof document === "undefined" || !document) return false;
       // 1) Aviso fixo do backup offline da camada: "Entendi" dispensa.
@@ -2818,7 +2836,7 @@
         var done = document.querySelector(".lx-offline-done");
         if (done && lxBackVisible(done)) {
           var ok = done.querySelector ? done.querySelector("button") : null;
-          if (ok) { ok.click(); return true; }
+          if (ok) { ok.click(); return "handled"; }
         }
       }
       // 2) Diálogo no topo: a última [role="dialog"] visível da página
@@ -2826,41 +2844,124 @@
       var dialogs = [];
       if (document.querySelectorAll) {
         var all = document.querySelectorAll('[role="dialog"]');
-        for (var i = 0; i < all.length; i++) if (lxBackVisible(all[i])) dialogs.push(all[i]);
+        for (var i = 0; i < all.length; i++) {
+          /* O balão do banco é [role="dialog"] colado no fim do
+             body (z-index máximo), mas não é tela empilhada: se ele
+             contar como diálogo do topo, o voltar morre nele sem
+             fechar o detalhe embaixo (dev64). Ele é ignorado aqui;
+             quem dispensa o balão é a escolha dele. */
+          var cn = String(all[i].className || "");
+          if (cn.indexOf("lx-db-balloon") >= 0) continue;
+          var al = "";
+          try { al = (all[i].getAttribute && all[i].getAttribute("aria-label")) || ""; } catch (e) { al = ""; }
+          if (al === "Banco de dados de títulos" || al === "Title database") continue;
+          if (lxBackVisible(all[i])) dialogs.push(all[i]);
+        }
       }
-      if (dialogs.length) {
-        var cands = lxBackButtonsIn(dialogs[dialogs.length - 1]);
+      for (var d = dialogs.length - 1; d >= 0; d--) {
+        var cands = lxBackButtonsIn(dialogs[d]);
         var back = null, close = null;
         cands.forEach(function (c) { if (c.kind === "back") back = c.el; else if (!close) close = c.el; });
-        if (back) { back.click(); return true; }
-        if (close) { close.click(); return true; }
-        return true; // diálogo aberto sem voltar/fechar: não sai do app
+        if (back) { back.click(); return "handled"; }
+        if (close) { close.click(); return "handled"; }
+        /* diálogo sem voltar/fechar NÃO engole o toque (dev65):
+           cai para o diálogo de baixo / página. */
       }
       // 3) Sem diálogo: último "Voltar" visível da página, senão "Fechar".
       var page = lxBackButtonsIn(document);
       var pback = null, pclose = null;
       page.forEach(function (c) { if (c.kind === "back") pback = c.el; else if (!pclose) pclose = c.el; });
-      if (pback) { pback.click(); return true; }
-      if (pclose) { pclose.click(); return true; }
-      // 4) Nada para voltar: sai do app.
+      if (pback) { pback.click(); return "handled"; }
+      if (pclose) { pclose.click(); return "handled"; }
+      // 4) Nada para voltar: raiz. Via callback nativo (dev66),
+      //    quem sai é o MainActivity ao ouvir "exit"; via plugin,
+      //    App.exitApp como antes.
+      if (nativePress) return "exit";
       var App = lxBackAppPlugin();
       if (App && App.exitApp) { try { App.exitApp(); } catch (e) { /* o app segue aberto */ } }
-      return true;
+      return "handled";
     } catch (e) { return false; }
   }
+  /* Registro com retentativas (dev64, relato do Daniel no dev63):
+     o registro antigo era tiro único na carga da camada — se o
+     plugin @capacitor/app ainda não existisse nesse instante, ou
+     se o addListener rejeitasse depois, a flag já estava marcada
+     e o voltar do Android morria em silêncio para sempre, mesmo
+     com o detalhe aberto. Agora é o mesmo cuidado da detecção de
+     rede (dev62): tenta agora e de novo em seguida, rejeição
+     desmarca e agenda nova tentativa, e o estado fica legível em
+     window.__lxBackStatus para conferir no aparelho. */
   function lxInstallBackButton() {
     if (LX_BACK_REGISTERED) return true;
     var App = lxBackAppPlugin();
     if (!App || !App.addListener) return false;
+    LX_BACK_STATUS.attempts++;
     try {
-      App.addListener("backButton", function () { lxHandleSystemBack(); });
+      var handle = App.addListener("backButton", function () {
+        /* Reserva (dev65): a fonte é dona do voltar e carimba
+           __lxBackHandledAt; espera ~60ms e só age se ela não
+           tratou este toque. */
+        var pressAt = Date.now();
+        LX_BACK_STATUS.lastPressAt = pressAt;
+        var act = function () {
+          try {
+            if (window.__lxBackOwner === "source" &&
+                typeof window.__lxBackHandledAt === "number" &&
+                window.__lxBackHandledAt >= pressAt - 5) {
+              LX_BACK_STATUS.lastAction = "source";
+              return;
+            }
+          } catch (e) { /* sem flag, a reserva age */ }
+          LX_BACK_STATUS.lastAction = lxHandleSystemBack() ? "handled" : "none";
+        };
+        try {
+          if (window.__lxBackOwner === "source") { setTimeout(act, 60); return; }
+        } catch (e) { /* age já */ }
+        act();
+      });
       LX_BACK_REGISTERED = true;
+      LX_BACK_STATUS.registered = true;
+      LX_BACK_STATUS.lastError = null;
+      if (handle && typeof handle.catch === "function") {
+        handle.catch(function (e) {
+          LX_BACK_REGISTERED = false;
+          LX_BACK_STATUS.registered = false;
+          LX_BACK_STATUS.lastError = String((e && e.message) || e || "addListener rejeitou");
+          [400, 1500, 4000].forEach(function (ms) { setTimeout(lxInstallBackButton, ms); });
+        });
+      }
       return true;
-    } catch (e) { return false; }
+    } catch (e) {
+      LX_BACK_STATUS.lastError = String((e && e.message) || e || "addListener falhou");
+      return false;
+    }
   }
+  function lxHandleSystemBack() { return lxHandleSystemBackInternal(false) === "handled"; }
+  /* Entrada do callback nativo próprio (dev66): o MainActivity
+     registra um OnBackPressedCallback dele e chama isto direto
+     via evaluateJavascript, sem depender da entrega do listener
+     do plugin @capacitor/app (hasListeners/predictive back).
+     A fonte App.tsx sobrescreve com o popView dela ao montar;
+     esta versão da camada é a reserva (onboarding/sem fonte).
+     Devolve "exit" só na raiz. */
+  window.__lxNativeBackPress = function () {
+    LX_BACK_STATUS.native = true;
+    var r = lxHandleSystemBackInternal(true);
+    LX_BACK_STATUS.lastAction = r === "exit" ? "exit" : r === "handled" ? "handled" : "none";
+    return r === "exit" ? "exit" : "handled";
+  };
   window.__lxHandleSystemBack = lxHandleSystemBack;
   window.__lxInstallBackButton = lxInstallBackButton;
-  try { lxInstallBackButton(); } catch (e) { /* sem o plugin, o botão do sistema segue sem efeito */ }
+  window.__lxBackStatus = function () {
+    return { registered: LX_BACK_STATUS.registered, native: LX_BACK_STATUS.native, attempts: LX_BACK_STATUS.attempts,
+      lastError: LX_BACK_STATUS.lastError, lastPressAt: LX_BACK_STATUS.lastPressAt,
+      lastAction: LX_BACK_STATUS.lastAction };
+  };
+  try {
+    if (!lxInstallBackButton()) {
+      [400, 1500, 4000].forEach(function (ms) { setTimeout(lxInstallBackButton, ms); });
+    }
+  } catch (e) { /* sem o plugin, o botão do sistema segue sem efeito */ }
   /* Login do Drive no navegador do sistema (Custom Tab), nunca dentro
      do WebView do app: o Google bloqueia OAuth em WebView embutida
      (erro 403 disallowed_useragent — a tela "Access blocked"). O botão
@@ -3320,6 +3421,9 @@
       var lxWrappedGetBackdrop = function (args) {
         var item = null;
         try { item = findItem(args.itemId); } catch (e) { item = null; }
+        /* Manual livre (dev63): fundo por título não é inventado,
+           nem pelo fallback sem chave. */
+        if (item && item.manual) return Promise.resolve({ url: item.backdropUrl || null });
         return Promise.resolve().then(function () { return lxOrigGetBackdrop(args); }).catch(function () { return null; }).then(function (res) {
           var url = res && isRecord(res) ? res.url : null;
           if (url || !item) return { url: url || null };
@@ -3384,6 +3488,15 @@
         dbDeactivate: "Não ativar",
         dbLater: "Decidir depois",
         dbBalloonTitle: "Quer a busca mais rápida?",
+        dbSaveError: "Não consegui guardar essa escolha neste aparelho. Libere espaço e toque de novo.",
+        dbPackages: function (loaded, total) { return "Pacotes do banco: " + loaded + " de " + total + " carregados."; },
+        dbPackagesLoading: "Pacotes do banco: carregando…",
+        dbPackagesError: "Pacotes do banco: um pacote não carregou. A busca continua pelas fontes de sempre; feche e abra o app para tentar de novo.",
+        dbDiag: function (net, last) {
+          var rede = net === "forced" ? "offline forçado" : (net === "offline" ? "offline" : "online");
+          var busca = last ? (" Última busca no banco: " + last.candidates + " candidatos → " + last.suggestions + " sugestões.") : "";
+          return "Rede detectada: " + rede + "." + busca;
+        },
         dbNoteTitle: "Novidade desta versão",
         dbNote: "Agora a Lumière pode guardar um banco de dados no aparelho (★ cerca de 38 MB, títulos e biografias juntos) para a busca responder bem mais rápido. É opcional: sem ele, o app fica mais leve e a busca inteligente continua exatamente como antes, encontrando também o que não está no banco. Ative ou não no início ou em Ajustes, e mude quando quiser."
       },
@@ -3424,7 +3537,16 @@
         dbActivate: "Activate",
         dbDeactivate: "Don't activate",
         dbLater: "Decide later",
-        dbBalloonTitle: "Want faster search?",
+        dbBalloonTitle: "Want a faster search?",
+        dbSaveError: "I couldn't save that choice on this device. Free up some space and tap again.",
+        dbPackages: function (loaded, total) { return "Database packages: " + loaded + " of " + total + " loaded."; },
+        dbPackagesLoading: "Database packages: loading…",
+        dbPackagesError: "Database packages: one package didn't load. Search keeps working through the usual sources; close and reopen the app to try again.",
+        dbDiag: function (net, last) {
+          var rede = net === "forced" ? "forced offline" : (net === "offline" ? "offline" : "online");
+          var busca = last ? (" Last database search: " + last.candidates + " candidates → " + last.suggestions + " suggestions.") : "";
+          return "Detected network: " + rede + "." + busca;
+        },
         dbNoteTitle: "New in this version",
         dbNote: "Lumière can now keep a database on the device (★ about 38 MB, titles and biographies together) so search answers much faster. It is optional: without it, the app stays lighter and the smart search keeps working exactly as before, also finding what is not in the database. Turn it on or off at the start or in Settings, and change it whenever you like."
       }
@@ -3717,6 +3839,45 @@
           var choice = lxDbChoice();
           var status = cards[i].querySelector(".lx-db-status");
           if (status) status.textContent = choice === true ? T.dbOn : (choice === false ? T.dbOff : "");
+          /* Nada de silêncio (dev61): se a escolha não gravou, o
+             cartão diz; e o estado dos pacotes (carregados, erro)
+             aparece aqui, vindo do __lxDb.status() — sem nomear
+             categoria nenhuma, só a contagem. */
+          var saveError = null;
+          try { saveError = window.__lxDb && window.__lxDb.choiceSaveError ? window.__lxDb.choiceSaveError() : null; } catch (e) { saveError = null; }
+          var err = cards[i].querySelector(".lx-db-error");
+          if (err) err.textContent = saveError ? T.dbSaveError : "";
+          var packs = cards[i].querySelector(".lx-db-packages");
+          if (packs) {
+            var packText = "";
+            if (choice === true) {
+              var st = {};
+              try { st = window.__lxDb && window.__lxDb.status ? window.__lxDb.status() : {}; } catch (e) { st = {}; }
+              var total = 0, loaded = 0, loading = false, failed = false;
+              Object.keys(st).forEach(function (k) {
+                total++;
+                if (typeof st[k] === "number") loaded++;
+                else if (String(st[k]).indexOf("erro") === 0) failed = true;
+                else if (st[k] === "carregando") loading = true;
+              });
+              packText = failed ? T.dbPackagesError : (loading ? T.dbPackagesLoading : T.dbPackages(loaded, total));
+            }
+            packs.textContent = packText;
+          }
+          /* Diagnóstico visível (dev62): rede detectada (online /
+             offline / forçado) e última busca do banco
+             (candidatos → sugestões), para ler no celular sem
+             depurar no escuro. */
+          var diag = cards[i].querySelector(".lx-db-diag");
+          if (diag) {
+            var diagText = "";
+            try {
+              var net = window.__lxDb && window.__lxDb.network ? window.__lxDb.network() : null;
+              var last = window.__lxDb && window.__lxDb.lastQuery ? window.__lxDb.lastQuery() : null;
+              if (net) diagText = T.dbDiag(net.state, last);
+            } catch (e) { diagText = ""; }
+            diag.textContent = diagText;
+          }
           var btns = cards[i].querySelectorAll("button");
           for (var b = 0; b < btns.length; b++) {
             var val = btns[b].getAttribute("data-lx-db-choice");
@@ -3761,6 +3922,17 @@
       var status = document.createElement("p");
       status.className = "lx-db-status mt-2 text-xs leading-relaxed text-[var(--dim)]";
       sec.appendChild(status);
+      var err = document.createElement("p");
+      err.className = "lx-db-error mt-1 text-xs font-semibold leading-relaxed";
+      err.style.color = "#E0654F";
+      err.setAttribute("role", "alert");
+      sec.appendChild(err);
+      var packs = document.createElement("p");
+      packs.className = "lx-db-packages mt-1 text-xs leading-relaxed text-[var(--dim)]";
+      sec.appendChild(packs);
+      var diag = document.createElement("p");
+      diag.className = "lx-db-diag mt-1 text-xs leading-relaxed text-[var(--dim)]";
+      sec.appendChild(diag);
       var noteH = document.createElement("p");
       noteH.className = "mt-3 text-xs font-semibold uppercase tracking-wide text-[var(--dim)]";
       noteH.textContent = T.dbNoteTitle;
@@ -3772,45 +3944,80 @@
       setTimeout(lxDbCardSync, 0);
       return sec;
     }
-    /* Balão do início: pergunta uma vez, sem bloquear o fluxo. Mora
-       no escaneador do onboarding que já existe (lxObScan, com o
-       observador e o intervalo dele) — nenhum scanner novo. Aparece
-       a partir do segundo passo do onboarding, ou na tela principal
-       para quem já usava o app e nunca foi perguntado; nunca sobre
-       os Ajustes (lá mora o cartão) nem sobre a busca aberta.
-       "Decidir depois" cala o balão nesta sessão; a pergunta volta
-       na próxima abertura e fica sempre nos Ajustes. */
+    /* Balão da tela principal (dev61): só para quem já usava o app
+       e nunca foi perguntado. Quem está chegando responde na etapa
+       própria do onboarding (App.tsx, depois do "Começar") — o
+       gatilho de onboarding deste balão saiu, para a pergunta não
+       aparecer duas vezes nem sobre as categorias. Mora no
+       escaneador que já existe (lxObScan) — nenhum scanner novo.
+       Nunca sobre os Ajustes (lá mora o cartão) nem sobre a folha
+       de busca aberta; o campo "Buscar no catálogo…" da tela
+       principal NÃO bloqueia (era ele que calava o balão para quem
+       já usava o app). "Decidir depois" cala o balão nesta sessão;
+       a pergunta volta na próxima abertura e fica sempre nos
+       Ajustes.
+       A guarda vale também para o balão já nascido, não só para o
+       nascimento (captura de 2026-12-11): enquanto o estado carrega,
+       a casca do app já mostra Coleções + Ajustes antes de saber se
+       o onboarding aconteceu, o balão nascia ali e, colado no body
+       fora do React, sobrevivia flutuando sobre o boas-vindas,
+       escondendo o "Começar". Agora ele só nasce com uma aba de
+       conteúdo na barra (quem já escolheu categorias — a casca de
+       carregamento só tem Coleções/Ajustes) e qualquer varredura
+       fora da tela principal remove o que existir. */
     var lxDbBalloonDismissed = false;
     function lxDbBalloonScan() {
       try {
-        if (lxDbBalloonDismissed || lxDbChoice() !== null) return;
         if (typeof document === "undefined" || !document.body || !document.querySelectorAll) return;
-        if (document.querySelector(".lx-db-balloon")) return;
+        var existing = document.querySelector(".lx-db-balloon");
+        function dropBalloon() {
+          try { if (existing && existing.parentElement) existing.parentElement.removeChild(existing); } catch (e) {}
+          existing = null;
+        }
+        if (lxDbBalloonDismissed || lxDbChoice() !== null) { dropBalloon(); return; }
+        /* Onboarding inteiro (boas-vindas, etapa do banco, categorias,
+           extras — os mesmos passos que a transição reconhece):
+           nunca balão por cima, nem o que nasceu antes dele. */
+        var views = document.querySelectorAll(".view-enter");
+        for (var v = 0; v < views.length; v++) {
+          if (lxObStepOf(views[v])) { dropBalloon(); return; }
+        }
         var heads = document.querySelectorAll("h3");
         for (var i = 0; i < heads.length; i++) {
           var ht = (heads[i].textContent || "").trim();
-          if (ht === "Sobre" || ht === "About") return;
+          if (ht === "Sobre" || ht === "About") { dropBalloon(); return; }
         }
-        if (document.querySelector('input[placeholder*="Buscar"], input[placeholder*="Search"]')) return;
-        var onOnboarding = false;
-        var nodes = document.querySelectorAll(".view-enter");
-        for (var n = 0; n < nodes.length; n++) {
-          var step = 0;
-          try { step = window.__lxOnboarding ? window.__lxOnboarding.stepOf(nodes[n]) : 0; } catch (e) { step = 0; }
-          if (step >= 2) { onOnboarding = true; break; }
+        /* Só a folha de busca/adicionar aberta bloqueia — pelo
+           diálogo dela, não por qualquer campo de busca da tela. */
+        var dialogs = document.querySelectorAll('[role="dialog"]');
+        for (var d = 0; d < dialogs.length; d++) {
+          var label = dialogs[d].getAttribute ? String(dialogs[d].getAttribute("aria-label") || "") : "";
+          if (label === "Adicionar título" || label === "Add title") { dropBalloon(); return; }
+          if (label.indexOf("Banco de dados") === 0 || label.indexOf("Title database") === 0) { dropBalloon(); return; }
         }
-        var onMain = false;
-        if (!onOnboarding) {
-          var btns = document.querySelectorAll("button");
-          var seenFilms = false, seenCollections = false;
-          for (var b = 0; b < btns.length; b++) {
-            var bt = (btns[b].textContent || "").trim();
-            if (bt === "Filmes" || bt === "Movies") seenFilms = true;
-            if (bt === "Coleções" || bt === "Collections") seenCollections = true;
+        /* Tela principal = casca do app montada, com a barra de
+           abas mãe (rótulos exatos; no onboarding os botões de
+           categoria carregam a dica junto e nunca casam). Não
+           depende de Coleções estar ligada: qualquer combinação
+           de abas mãe conta igual — mas exige uma aba de conteúdo,
+           porque Coleções + Ajustes sozinhas são a casca de
+           carregamento de quem ainda nem respondeu o onboarding. */
+        var navLabels = ["Filmes", "Movies", "Séries", "TV Shows", "Animes", "Anime",
+          "Novelas e Doramas", "Novelas & Doramas", "Documentários", "Documentaries",
+          "Reality", "Stand-up", "Infantil", "Kids", "Curtas-metragens", "Short Films",
+          "Animação", "Animation", "Coleções", "Collections", "Ajustes", "Settings"];
+        var btns = document.querySelectorAll("button");
+        var navSeen = {};
+        var contentSeen = false;
+        for (var b = 0; b < btns.length; b++) {
+          var bt = (btns[b].textContent || "").trim();
+          if (navLabels.indexOf(bt) >= 0) {
+            navSeen[bt] = true;
+            if (bt !== "Coleções" && bt !== "Collections" && bt !== "Ajustes" && bt !== "Settings") contentSeen = true;
           }
-          onMain = seenFilms && seenCollections;
         }
-        if (!onOnboarding && !onMain) return;
+        if (Object.keys(navSeen).length < 2 || !contentSeen) { dropBalloon(); return; }
+        if (existing) return;
         var T = LX_APK_T[lxApkLang()];
         var box = document.createElement("div");
         box.className = "lx-db-balloon";
@@ -3841,6 +4048,11 @@
         text.style.color = "var(--dim, #8A8A93)";
         text.textContent = T.dbText;
         box.appendChild(text);
+        var balloonErr = document.createElement("p");
+        balloonErr.className = "lx-db-balloon-error mt-2 text-xs font-semibold leading-relaxed";
+        balloonErr.style.color = "#E0654F";
+        balloonErr.setAttribute("role", "alert");
+        box.appendChild(balloonErr);
         var row = document.createElement("div");
         row.className = "mt-3 flex items-center gap-2";
         function closeBalloon() { try { if (box.parentElement) box.parentElement.removeChild(box); } catch (e) {} }
@@ -3852,6 +4064,11 @@
           btn.textContent = opt[1];
           btn.addEventListener("click", function () {
             lxDbSetChoice(opt[2]);
+            /* Se não gravou, o balão fica e diz — fechar em
+               silêncio era o bug de perder a ativação (dev61). */
+            var saveError = null;
+            try { saveError = window.__lxDb && window.__lxDb.choiceSaveError ? window.__lxDb.choiceSaveError() : null; } catch (e) { saveError = null; }
+            if (saveError) { balloonErr.textContent = T.dbSaveError; lxDbCardSync(); return; }
             closeBalloon();
             lxDbCardSync();
           });
@@ -3883,11 +4100,32 @@
        Manual depois). Sem banco, ou online, nada é tocado: o estado
        do app segue como sempre foi. Vale para qualquer aba/categoria
        — a folha é a mesma, só muda o tipo buscado. */
+    var LX_OFFLINE_DB_DIAG = { scans: 0, lastAt: null, offlineNow: null, dbEnabled: null, sheetOffline: null, buscarDisabled: null, action: null };
     function lxOfflineDbScan() {
       try {
         if (typeof document === "undefined" || !document.querySelectorAll) return;
-        if (!lxOfflineNow()) return;
         var lists = document.querySelectorAll('[role="tablist"]');
+        if (!lists.length) return;
+        /* O aviso da folha é a prova de que o APP se acha offline.
+           A varredura antiga desistia quando a leitura de rede da
+           camada dizia online (lxOfflineNow falso) — se as duas
+           leituras divergirem no aparelho, o app desabilita o
+           Buscar e ninguém reabilita (relato do Daniel, dev63:
+           botão de busca desabilitado offline, sem conseguir
+           testar). Agora quem manda é a folha: aviso offline
+           presente OU Buscar desabilitado OU camada offline —
+           qualquer um dispara a conferência. A correção de verdade
+           também está na fonte (App.tsx, sheetOffline, dev64);
+           esta varredura é a garantia no bundle Dev atual e a
+           segunda defesa depois da portagem. */
+        var notice = null;
+        var ps = document.querySelectorAll("p");
+        for (var q = 0; q < ps.length; q++) {
+          var pt = ps[q].textContent || "";
+          if (pt.indexOf("Você está offline") === 0 && (pt.indexOf("cadastro manual") >= 0 || pt.indexOf("banco de dados") >= 0)) { notice = ps[q]; break; }
+        }
+        var offlineNow = false;
+        try { offlineNow = !!lxOfflineNow(); } catch (e) { offlineNow = false; }
         for (var i = 0; i < lists.length; i++) {
           var btns = lists[i].querySelectorAll ? lists[i].querySelectorAll('button[role="tab"]') : [];
           var buscar = null, manual = null, importar = null;
@@ -3898,15 +4136,19 @@
             else if (t === "Importar") importar = btns[b];
           }
           if (!buscar || !manual) continue;
-          var notice = null;
-          var ps = document.querySelectorAll("p");
-          for (var q = 0; q < ps.length; q++) {
-            var pt = ps[q].textContent || "";
-            if (pt.indexOf("Você está offline") === 0 && (pt.indexOf("cadastro manual") >= 0 || pt.indexOf("banco de dados") >= 0)) { notice = ps[q]; break; }
-          }
-          if (lxDbEnabled()) {
+          var sheetOffline = !!notice || !!buscar.disabled;
+          if (!offlineNow && !sheetOffline) continue;
+          var dbOn = false;
+          try { dbOn = !!lxDbEnabled(); } catch (e) { dbOn = false; }
+          LX_OFFLINE_DB_DIAG.scans++;
+          LX_OFFLINE_DB_DIAG.lastAt = Date.now();
+          LX_OFFLINE_DB_DIAG.offlineNow = offlineNow;
+          LX_OFFLINE_DB_DIAG.dbEnabled = dbOn;
+          LX_OFFLINE_DB_DIAG.sheetOffline = sheetOffline;
+          if (dbOn) {
             if (buscar.disabled) buscar.disabled = false;
             try { buscar.removeAttribute("disabled"); } catch (e) {}
+            try { buscar.removeAttribute("aria-disabled"); } catch (e) {}
             if (notice) notice.textContent = "Você está offline — a busca usa o banco de dados guardado neste aparelho, e o cadastro manual continua aqui para o que não estiver nele. Foto e importação voltam quando a internet voltar.";
             var marked = lists[i].getAttribute ? lists[i].getAttribute("data-lx-offline-db") : null;
             if (!marked) {
@@ -3915,18 +4157,24 @@
                 try { buscar.click(); } catch (e) {}
               }
             }
-          } else {
+            LX_OFFLINE_DB_DIAG.action = "buscar-habilitado";
+          } else if (offlineNow || sheetOffline) {
+            /* Sem banco: comportamento honesto anterior — manual
+               livre, Buscar/Importar desabilitados offline. */
             if (!buscar.disabled) buscar.disabled = true;
             if (importar && !importar.disabled) importar.disabled = true;
             if (notice && notice.textContent.indexOf("banco de dados guardado") >= 0) {
               notice.textContent = "Você está offline — o cadastro manual funciona agora, com os dados que você digitar. Busca, foto e importação voltam quando a internet voltar, e o que você adicionar aqui sincroniza sozinho.";
             }
             try { lists[i].removeAttribute("data-lx-offline-db"); } catch (e) {}
+            LX_OFFLINE_DB_DIAG.action = "sem-banco-manual";
           }
+          LX_OFFLINE_DB_DIAG.buscarDisabled = !!buscar.disabled;
         }
       } catch (e) { /* sem a varredura, a folha segue no manual offline */ }
     }
     try { window.__lxOfflineDbScan = lxOfflineDbScan; } catch (e) {}
+    try { window.__lxOfflineDbDiag = function () { return LX_OFFLINE_DB_DIAG; }; } catch (e) {}
     function lxApkBuildCards() {
       var T = LX_APK_T[lxApkLang()];
       var wrap = document.createElement("div");
@@ -4977,12 +5225,12 @@
       }
     });
   }
-  /* Seletor de pôster/fundo: TMDB (build #54, 2026-12-11) —
-     o cartão dourado "Conectar TMDB" agora é NATIVO no App.tsx
-     (ItemDetail só renderiza o TmdbLinkPanel depois que o usuário
-     toca no cartão), então a camada NÃO injeta mais cartão nem
-     esconde o painel aqui — o paliativo C+B das rodadas dev 11/12
-     foi aposentado. O painel de Ajustes nunca foi tocado. */
+  /* Seletor de pôster/fundo: SEM paliativo TMDB no APK oficial.
+     O cartão dourado "Conectar TMDB" do seletor é nativo do app
+     (App.tsx, desde a build #54); a camada não injeta cartão nem
+     esconde o painel — duplicaria o nativo. O paliativo da camada
+     (cartão injetado + CSS :has()) só existe nos Dev Modes, onde o
+     bundle da página não tinha o cartão nativo. */
   function lxImportDismissRender() {
     var rows = lxImportFoundRows();
     if (!rows.length) return;
@@ -5035,8 +5283,7 @@
         + ".lx-dismiss-import{flex-shrink:0;border-radius:999px;background:var(--surface2);color:var(--dim);width:30px;height:30px;font-size:15px;line-height:1}"
         + ".lx-nf-check{width:20px;height:20px;accent-color:#D4A94E;flex-shrink:0}"
         + ".lx-nf-remove-row{padding:2px 0 8px 44px}"
-        + ".lx-nf-remove-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 14px;font-size:12px;font-weight:600}"
-
+        + ".lx-nf-remove-btn{border-radius:999px;background:var(--surface2);color:var(--text);padding:6px 14px;font-size:12px;font-weight:600}";
       document.head.appendChild(st);
     } catch (e) {}
   }
@@ -5996,7 +6243,6 @@
       lxNdRender(anchor);
       lxImportDismissRender();
       lxNotFoundRender();
-      /* (build #54) sem varredura do seletor TMDB: o cartão é nativo no App.tsx. */
       var visible = lxVisibleLineTitles();
       var doubts = lxKindDoubts().filter(function (d) {
         if (!visible.length) return true;
@@ -6618,6 +6864,8 @@
     try {
       var item = findItem(itemId);
       if (!item) { LX_BR_QUIET.skipped++; return; }
+      /* Manual livre NUNCA recebe selo chutado (dev63). */
+      if (item.manual) { LX_BR_QUIET.skipped++; return; }
       if (item.ageRatingBr !== null) { LX_BR_QUIET.skipped++; return; }
       multiBrRating(item).then(function (found) {
         if (found === null) {
@@ -6696,9 +6944,9 @@
     lxOrigAddManualBr = ACTIONS.addManual;
     if (typeof lxOrigAddManualBr === "function" && !ACTIONS.addManual.__lxBr) {
       var lxWrappedAddManualBr = function (args) {
-        var res = lxOrigAddManualBr(args);
-        try { if (res && res.item && res.item.id) lxBrAfterAdd(res.item.id); } catch (e) {}
-        return res;
+        /* Manual livre (dev63): adicionar à mão não dispara busca
+           de classificação — selo só pela mão da pessoa. */
+        return lxOrigAddManualBr(args);
       };
       lxWrappedAddManualBr.__lxBr = true;
       ACTIONS.addManual = lxWrappedAddManualBr;

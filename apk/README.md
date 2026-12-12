@@ -7,7 +7,7 @@ Android instalável (APK), gerado com [Capacitor](https://capacitorjs.com/).
 repositório `daniel2mt/lumiere`, com o arquivo `.apk` anexado. O usuário
 baixa e instala direto da página da release:
 
-> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
+> **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.1**
 > (versão atual; para a mais recente: https://github.com/daniel2mt/lumiere/releases/latest)
 
 ## Arquitetura — 1:1 com a Lumière original
@@ -37,8 +37,8 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 
 - `capacitor.config.ts` — appId `app.lumiere.daniel`, nome `Lumière`,
   `webDir: www`, scheme Android `https`, plugin Camera.
-- `version.json` — versão atual: **1.0.0** (versionCode 1), tag
-  `lumiere-apk-v1.0.0`. Para uma nova versão, edite este arquivo; o
+- `version.json` — versão atual: **1.0.1** (versionCode 2), tag
+  `lumiere-apk-v1.0.1`. Para uma nova versão, edite este arquivo; o
   workflow lê a tag daqui.
 - `assets/db/` — pacotes do banco de dados local opcional
   (`lumiere-db-v1-*.json`: filmes, séries+novelas+dramas, anime e
@@ -58,10 +58,16 @@ buscas) e guarda os dados no aparelho. **Nada do app foi reescrito.**
 - `android/` — projeto Android nativo gerado por `npx cap add android`
   (Capacitor 8.6.3, Android Gradle Plugin 8.13.0, Gradle 8.14.3 via
   wrapper, JDK 17, compile/targetSdk 36, minSdk 24 — Android 7.0+).
-  O manifesto recebe as permissões de câmera e de microfone
-  (`RECORD_AUDIO`, para o reconhecimento de voz nativo) e o retorno
-  do OAuth do Drive via `scripts/apply-android-manifest.sh` (o
-  `android/` não é versionado e nasce sem os três).
+  O manifesto recebe as permissões de câmera, de microfone
+  (`RECORD_AUDIO`, para o reconhecimento de voz nativo) e de estado
+  da rede (`ACCESS_NETWORK_STATE`, plugin `@capacitor/network` da
+  detecção offline) e o retorno do OAuth do Drive via
+  `scripts/apply-android-manifest.sh` (o `android/` não é
+  versionado e nasce sem eles). O `MainActivity` oficial, com o
+  callback próprio do botão voltar (1.0.1), é versionado em
+  `scripts/MainActivity.java` e instalado no projeto gerado por
+  `scripts/apply-main-activity.sh` — no CI, depois do `cap sync` e
+  antes do build Gradle.
 
 ### Buracos do servidor, preenchidos com recursos nativos
 
@@ -184,7 +190,7 @@ número novo.
 ## Como instalar o APK no celular
 
 1. Abra no celular a página da release:
-   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0**
+   **https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.1**
    (ou `/releases/latest` para a versão mais recente).
 2. Toque em `app-release-signed.apk` para baixar.
 3. Abra o arquivo baixado e toque em **Instalar**. O Android vai pedir
@@ -201,7 +207,7 @@ O app verifica novas versões consultando as releases do repositório no
 GitHub: procura a release mais recente cuja tag seja
 `lumiere-apk-vX.Y.Z` (ex.: `lumiere-apk-v1.0.1`) e compara esse
 número, parte a parte, com o `APP_VERSION` embutido no app (hoje
-`1.0`, que empata com a tag `v1.0.0`). Se a tag for maior, há
+`1.0.1`, igual à tag `v1.0.1` atual). Se a tag for maior, há
 atualização; o link de download é o arquivo `.apk` da release.
 É por isso que a contagem acima precisa subir a cada lançamento:
 sem número novo na tag, o botão não tem o que detectar. Se houver versão maior, o app mostra o aviso e abre a página

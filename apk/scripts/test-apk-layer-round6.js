@@ -13,7 +13,7 @@ function check(name, cond, extra) {
 }
 const fs = require("fs");
 const path = require("path");
-const root = "/home/hatch/workspace/lumiere-apk";
+const root = path.resolve(__dirname, ".."); /* APK oficial: a camada testada é a deste repositório */
 const out = [];
 function log(...a) { out.push(a.join(" ")); console.log(...a); }
 

@@ -208,7 +208,13 @@ src = cut(src,
 // Checagens finais: nada só-da-Web pode sobreviver.
 ["lx-ext", "lu-updates", "luFetchLatest", "luAutoCheck", "lumiere-web-db-v1",
   "precisa da versão com servidor", "não está ligado nesta versão",
-  "Identificar pela câmera\"]{display:none", "Nesta versão web", "P3216"].forEach(function (bad) {
+  "Identificar pela câmera\"]{display:none", "Nesta versão web", "P3216",
+  // Só-da-página/Web (regra do Daniel): nem o canal de classificação
+  // da Web nem a notinha do TMDB dela podem entrar no APK — no APK a
+  // classificação já funciona e o cartão do TMDB é o nativo, sem
+  // duplicar.
+  "lxw-tmdb-note", "lx-tmdb-pill", "__lxTmdb", "Na versão Web, a classificação indicativa",
+  "__LUMIERE_WEB__"].forEach(function (bad) {
   must(!src.includes(bad), "resíduo só-da-Web sobreviveu: " + bad);
 });
 ["lumiere-apk-db-v1", "checkApkUpdate", "fillMissingSynopses", "identifyFromPhoto",
@@ -222,7 +228,12 @@ src = cut(src,
   "__lxDb", "lxDbSuggestions", "lxDbBio", "databaseEnabled",
   "lumiere-db-v1-film.json", "lumiere-db-v1-series.json",
   "lumiere-db-v1-anime.json", "lumiere-db-v1-bios.json",
-  "lx-db-balloon", "lx-db-card"].forEach(function (good) {
+  "lx-db-balloon", "lx-db-card",
+  // Pacote 1.0.1 (dev61–dev66 aprovado): voltar nativo próprio,
+  // detecção offline pelo plugin Network, completamento online do
+  // banco e Buscar offline — se algum sumir da camada, o build para.
+  "__lxNativeBackPress", "networkStatusChange", "needsEnrich",
+  "sheetOffline", "__lxLayerBuild", "__lxBackStatus"].forEach(function (good) {
   must(src.includes(good), "faltou na camada do APK: " + good);
 });
 must(!src.includes("VoiceSession"), "o envoltório de microfone da Web sobreviveu no APK");

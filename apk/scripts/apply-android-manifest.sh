@@ -56,7 +56,15 @@ if not any(e.get(f"{{{NS}}}name") == mic for e in root.findall("uses-permission"
     root.append(el)
     changed.append("RECORD_AUDIO")
 
-# 3) Intent-filters do retorno OAuth do Drive na MainActivity: o
+# 3) Permissão de estado da rede (plugin @capacitor/network).
+net = "android.permission.ACCESS_NETWORK_STATE"
+if not any(e.get(f"{{{NS}}}name") == net for e in root.findall("uses-permission")):
+    el = ET.Element("uses-permission")
+    el.set(f"{{{NS}}}name", net)
+    root.append(el)
+    changed.append("ACCESS_NETWORK_STATE")
+
+# 4) Intent-filters do retorno OAuth do Drive na MainActivity: o
 #    esquema reverso do client ID (o que o Google aceita) e o esquema
 #    antigo do app (mantido por compatibilidade).
 activity = None
@@ -93,3 +101,8 @@ if changed:
 else:
     print("AndroidManifest.xml já estava certo (nada a fazer).")
 PYEOF
+
+# 5) MainActivity oficial com callback próprio do botão voltar
+#    (1.0.1/dev66). Chamado daqui porque o workflow já roda este
+#    script; assim o voltar nativo entra sem tocar no workflow.
+bash "$(dirname "${BASH_SOURCE[0]}")/apply-main-activity.sh"

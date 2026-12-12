@@ -165,12 +165,12 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
 
   // checkApkUpdate portado do servidor, com release nova no GitHub.
   githubReleases = [
-    { tag_name: "lumiere-apk-v1.0.1", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.1",
-      assets: [{ name: "lumiere-v1.0.1.apk", browser_download_url: "https://github.com/daniel2mt/lumiere/releases/download/lumiere-apk-v1.0.1/lumiere-v1.0.1.apk" }] },
+    { tag_name: "lumiere-apk-v1.0.2", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.2",
+      assets: [{ name: "lumiere-v1.0.2.apk", browser_download_url: "https://github.com/daniel2mt/lumiere/releases/download/lumiere-apk-v1.0.2/lumiere-v1.0.2.apk" }] },
     { tag_name: "lumiere-apk-v1.0.0", draft: false, html_url: "https://github.com/daniel2mt/lumiere/releases/tag/lumiere-apk-v1.0.0", assets: [] },
   ];
   const upd = await callAction("checkApkUpdate", {});
-  check("checkApkUpdate acha 1.0.1", upd.data && upd.data.updateAvailable === true && upd.data.latestVersion === "1.0.1", upd);
+  check("checkApkUpdate acha 1.0.2", upd.data && upd.data.updateAvailable === true && upd.data.latestVersion === "1.0.2", upd);
   check("checkApkUpdate traz o .apk", upd.data && upd.data.downloadUrl && upd.data.downloadUrl.endsWith(".apk"), upd.data);
   githubReleases = [{ tag_name: "lumiere-apk-v1.0.0", draft: false, html_url: "x", assets: [] }];
   const upd2 = await callAction("checkApkUpdate", {});
@@ -333,8 +333,9 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
   global.document.querySelectorAll = realQs;
   delete global.Audio;
 
-  // Transições do onboarding (2026-12-09): direção, detecção das
-  // 3 páginas e só-onboarding (outras telas .view-enter ficam fora).
+  // Transições do onboarding (2026-12-09; etapa do banco dev61):
+  // direção, detecção das 4 páginas e só-onboarding (outras telas
+  // .view-enter ficam fora).
   const lxOb = global.__lxOnboarding;
   check("transições do onboarding expostas", !!lxOb && typeof lxOb.scan === "function" && typeof lxOb.stepOf === "function", null);
   function fakeStep(className, text) {
@@ -348,19 +349,20 @@ eval(layerSrc); // carrega a camada (IIFE) com o stub acima
     };
   }
   const step1 = fakeStep("welcome-screen view-enter flex min-h-dvh", "Lumière Sua coleção começa aqui, organizada do seu jeito. Começar");
-  const step2 = fakeStep("view-enter mx-auto flex min-h-dvh", "O que você gosta de assistir? Filmes e séries já vêm marcados. Continuar");
-  const step3 = fakeStep("view-enter mx-auto flex min-h-dvh", "E os extras? Além das abas de conteúdo. Entrar no Lumière ← Voltar às abas");
+  const step2 = fakeStep("view-enter mx-auto flex min-h-dvh", "Quer a busca mais rápida? ★ Cerca de 38 MB Ativar Não ativar Decidir depois");
+  const step3 = fakeStep("view-enter mx-auto flex min-h-dvh", "O que você gosta de assistir? Filmes e séries já vêm marcados. Continuar");
+  const step4 = fakeStep("view-enter mx-auto flex min-h-dvh", "E os extras? Além das abas de conteúdo. Entrar no Lumière ← Voltar às abas");
   const other = fakeStep("view-enter flex", "Detalhe do filme Clube da Luta");
-  check("onboarding: páginas 1/2/3 detectadas, outras telas fora",
-    lxOb.stepOf(step1) === 1 && lxOb.stepOf(step2) === 2 && lxOb.stepOf(step3) === 3 && lxOb.stepOf(other) === 0,
-    [lxOb.stepOf(step1), lxOb.stepOf(step2), lxOb.stepOf(step3), lxOb.stepOf(other)]);
+  check("onboarding: páginas 1/2/3/4 detectadas, outras telas fora",
+    lxOb.stepOf(step1) === 1 && lxOb.stepOf(step2) === 2 && lxOb.stepOf(step3) === 3 && lxOb.stepOf(step4) === 4 && lxOb.stepOf(other) === 0,
+    [lxOb.stepOf(step1), lxOb.stepOf(step2), lxOb.stepOf(step3), lxOb.stepOf(step4), lxOb.stepOf(other)]);
   const realQs2 = global.document.querySelectorAll;
-  global.document.querySelectorAll = () => [step1, step2, step3, other];
+  global.document.querySelectorAll = () => [step1, step2, step3, step4, other];
   lxOb.scan();
   check("onboarding: páginas entram da direita (para a frente)",
-    step1._classes.has("lx-ob-fwd") && step2._classes.has("lx-ob-fwd") && step3._classes.has("lx-ob-fwd")
+    step1._classes.has("lx-ob-fwd") && step2._classes.has("lx-ob-fwd") && step3._classes.has("lx-ob-fwd") && step4._classes.has("lx-ob-fwd")
     && !other._classes.has("lx-ob-fwd") && !other._classes.has("lx-ob-back")
-    && step1._attrs["data-lx-ob"] === "1" && step2._attrs["data-lx-ob"] === "2" && step3._attrs["data-lx-ob"] === "3",
+    && step1._attrs["data-lx-ob"] === "1" && step2._attrs["data-lx-ob"] === "2" && step3._attrs["data-lx-ob"] === "3" && step4._attrs["data-lx-ob"] === "4",
     { s1: [...step1._classes], s2: [...step2._classes], other: [...other._classes] });
   // Voltar: a página seguinte entra da esquerda.
   const step2b = fakeStep("view-enter mx-auto flex min-h-dvh", "O que você gosta de assistir? Continuar");

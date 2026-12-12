@@ -369,7 +369,12 @@ function readDb() { try { return JSON.parse(store.get("lumiere-apk-db-v1") || "{
   check("online: offlineSearch falso", global.__lxDb.offlineSearch() === false);
   const online = await callAction("searchTitles", { query: "fight club", kind: "film", lang: "pt", phase: "fast" });
   check("online: Fight Club com IMDb real como antes", (((online.data || {}).suggestions) || []).some((s) => s.imdbId === "tt0137523"), online.data);
-  check("online: nenhuma identidade local vazando", !(((online.data || {}).suggestions) || []).some((s) => /^(wd|kitsu):/.test(String(s.imdbId || ""))), online.data);
+  /* dev62/1.0.1 muda esta expectativa de propósito: candidato do
+     banco sem IMDb resolvido NÃO é mais descartado — entra com a
+     identidade local wd:/kitsu:, que prévia/adicionar reconhecem
+     sempre. Descartar era o bug da busca offline vazia. */
+  check("online: sem IMDb resolvido entra com identidade local (1.0.1)",
+    (((online.data || {}).suggestions) || []).every((s) => s.via !== "Banco" || /^(tt\d+|wd:|kitsu:)/.test(String(s.imdbId || ""))), online.data);
   check("camada sem P3216 (regra do Daniel)", layerSrc.indexOf("P3216") < 0);
   log(failures ? ("FALHAS: " + failures) : "TODOS OS TESTES PASSARAM");
   process.exit(failures ? 1 : 0);

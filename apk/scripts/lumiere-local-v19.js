@@ -17,9 +17,18 @@
 
   var realFetch = window.fetch.bind(window);
   var DB_KEY = "lumiere-web-db-v1";
+  /* A escolha do banco de dados também mora numa chave pequena
+     separada (dev61): ela era só um campo dentro do banco inteiro,
+     e quando o saveDb() falhava por quota do localStorage (cache kv
+     sem poda enchendo o armazenamento) a ativação se perdia em
+     silêncio ao reabrir o app. A chave pequena grava e é relida
+     para conferir; o banco inteiro continua sendo a fonte do resto
+     e é reconciliado com ela ao abrir. Deriva do DB_KEY para a Web
+     e o APK (que troca o DB_KEY no build) nunca se misturarem. */
+  var DB_CHOICE_KEY = DB_KEY + ":database-enabled";
   var OLD_KEY = "lumiere-web-v1";
   var OMDB_KEY = "thewdb";
-  var APP_VERSION = "1.0";
+  var APP_VERSION = "1.0.1";
 
   /* ---------------- storage ---------------- */
   function defaultSettings() {
@@ -55,8 +64,116 @@
     Object.keys(d).forEach(function (k) { if (db.settings[k] === undefined) db.settings[k] = d[k]; });
   }
   var db = null;
+  /* Último erro de gravação, para nunca ser silêncio (dev61): o
+     cartão do banco de dados nos Ajustes mostra isto quando a
+     escolha não grava, em vez de fingir que ativou. */
+  var lxLastSaveError = null;
+  var lxDbChoiceError = null;
+  /* Tamanho aproximado do cache kv em caracteres (o que o
+     localStorage conta), mantido pelo kvPut para aplicar o limite
+     de cache de verdade sem serializar o kv inteiro a cada escrita.
+     null = ainda não medido; a primeira medição é uma varredura. */
+  var lxKvApproxBytes = null;
+  function lxKvEntryBytes(key, entry) {
+    try { return String(key).length + JSON.stringify(entry).length; } catch (e) { return String(key).length; }
+  }
+  function lxKvMeasure() {
+    var total = 0;
+    if (db && db.kv) Object.keys(db.kv).forEach(function (k) { total += lxKvEntryBytes(k, db.kv[k]); });
+    lxKvApproxBytes = total;
+    return total;
+  }
+  function lxCacheLimitBytes() {
+    var mb = db && db.settings ? Number(db.settings.cacheLimitMb) : NaN;
+    if (!isFinite(mb) || mb <= 0) mb = 100;
+    return Math.floor(mb * 1024 * 1024);
+  }
+  /* Poda o cache regenerável (kv) até caber em maxBytes, do mais
+     velho para o mais novo — o kv é só cache de busca/arte/bio e
+     se refaz sozinho; catálogo, coleções e ajustes nunca são
+     podados. Devolve quantas entradas saíram. */
+  function lxPruneKv(maxBytes) {
+    if (!db || !db.kv) return 0;
+    var keys = Object.keys(db.kv);
+    if (!keys.length) { lxKvApproxBytes = 0; return 0; }
+    var rows = keys.map(function (k) {
+      var e = db.kv[k];
+      return { k: k, at: e && typeof e.at === "number" ? e.at : 0, bytes: lxKvEntryBytes(k, e) };
+    });
+    var total = rows.reduce(function (a, r) { return a + r.bytes; }, 0);
+    if (total <= maxBytes) { lxKvApproxBytes = total; return 0; }
+    rows.sort(function (a, b) { return a.at - b.at; });
+    var removed = 0;
+    for (var i = 0; i < rows.length && total > maxBytes; i++) {
+      delete db.kv[rows[i].k];
+      total -= rows[i].bytes;
+      removed++;
+    }
+    lxKvApproxBytes = total;
+    return removed;
+  }
   function saveDb() {
-    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { /* quota: keep running in memory */ }
+    if (!db) return false;
+    try {
+      localStorage.setItem(DB_KEY, JSON.stringify(db));
+      lxLastSaveError = null;
+      return true;
+    } catch (e) {
+      lxLastSaveError = e;
+    }
+    /* Quota (dev61): antes o erro era engolido e tudo o que tinha
+       mudado — inclusive ativar o banco — se perdia ao reabrir.
+       Agora o cache regenerável é podado aplicando o limite de
+       cache de verdade e a gravação tenta de novo; se ainda não
+       couber (o limite da barrinha, 20–300 MB, é maior que a quota
+       real do localStorage), o alvo cai pela metade a cada
+       tentativa até o kv esvaziar — o que não é cache sempre tem
+       a chance de gravar. Só desiste quando nem sem cache cabe,
+       e aí o erro fica registrado para a tela mostrar. */
+    var target = lxCacheLimitBytes();
+    for (var attempt = 0; attempt < 24; attempt++) {
+      lxPruneKv(target);
+      try {
+        localStorage.setItem(DB_KEY, JSON.stringify(db));
+        lxLastSaveError = null;
+        return true;
+      } catch (e2) {
+        lxLastSaveError = e2;
+        if (!db.kv || !Object.keys(db.kv).length) break;
+        target = target > 2048 ? Math.floor(target / 2) : 0;
+      }
+    }
+    return false;
+  }
+  /* Chave pequena da escolha do banco: gravar, reler e conferir.
+     Devolve true só quando o que está guardado é exatamente a
+     escolha pedida (null = chave ausente, ainda não perguntado). */
+  function lxReadDbChoiceKey() {
+    try {
+      var raw = localStorage.getItem(DB_CHOICE_KEY);
+      if (raw === "1") return true;
+      if (raw === "0") return false;
+      return null;
+    } catch (e) { return null; }
+  }
+  function lxWriteDbChoiceKey(v) {
+    try {
+      if (v === null) localStorage.removeItem(DB_CHOICE_KEY);
+      else localStorage.setItem(DB_CHOICE_KEY, v === true ? "1" : "0");
+    } catch (e) { return false; }
+    return lxReadDbChoiceKey() === v;
+  }
+  /* Reconcilia a escolha ao abrir: a chave pequena manda (ela
+     sobrevive à quota que derrubava o banco inteiro); sem ela,
+     quem já tinha escolhido nos ajustes ganha a chave pequena
+     agora, para a escolha nunca mais depender só do banco. */
+  function lxReconcileDbChoice() {
+    if (!db || !db.settings) return;
+    var small = lxReadDbChoiceKey();
+    if (small !== null) db.settings.databaseEnabled = small;
+    else if (db.settings.databaseEnabled === true || db.settings.databaseEnabled === false) {
+      lxWriteDbChoiceKey(db.settings.databaseEnabled);
+    }
   }
   /* Escrita do cache em lote (APK, 2026-12-09, 5ª rodada — busca
      congelando): o kvPut antigo serializava o BANCO INTEIRO e
@@ -89,10 +206,11 @@
     if (db) return db;
     try {
       var raw = localStorage.getItem(DB_KEY);
-      if (raw) { db = JSON.parse(raw); if (db && db.v === 1 && db.settings) { fillDefaultSettings(); return db; } }
+      if (raw) { db = JSON.parse(raw); if (db && db.v === 1 && db.settings) { fillDefaultSettings(); lxReconcileDbChoice(); return db; } }
     } catch (e) { /* fall through to fresh db */ }
     db = defaultDb();
     migrateOldWeb();
+    lxReconcileDbChoice();
     saveDb();
     return db;
   }
@@ -289,7 +407,18 @@
     if (Date.now() - e.at > maxAgeMs) return null;
     return e.data;
   }
-  function kvPut(key, data) { loadDb().kv[key] = { at: Date.now(), data: data }; scheduleSaveDb(); }
+  function kvPut(key, data) {
+    var d = loadDb();
+    if (lxKvApproxBytes === null) lxKvMeasure();
+    if (d.kv[key]) lxKvApproxBytes -= lxKvEntryBytes(key, d.kv[key]);
+    d.kv[key] = { at: Date.now(), data: data };
+    lxKvApproxBytes += lxKvEntryBytes(key, d.kv[key]);
+    /* Limite de cache de verdade (dev61): passou do limite dos
+       Ajustes, o mais velho sai na hora — era a poda que faltava
+       e deixava o kv crescer até estourar a quota do aparelho. */
+    if (lxKvApproxBytes > lxCacheLimitBytes()) lxPruneKv(lxCacheLimitBytes());
+    scheduleSaveDb();
+  }
   function findItem(id) { var d = loadDb(); for (var i = 0; i < d.items.length; i++) if (d.items[i].id === id) return d.items[i]; return null; }
   function dto(item) { return JSON.parse(JSON.stringify(item)); }
   function settingsDto() {
@@ -304,7 +433,7 @@
       colorTheme: s.colorTheme, showRoulette: !!s.showRoulette, showCollections: !!s.showCollections,
       cacheLimitMb: s.cacheLimitMb, tmdbKeySet: !!(s.tmdbApiKey && s.tmdbApiKey.trim()),
       tmdbSyncedAt: s.tmdbSyncedAt || 0, fanartKeySet: !!(s.fanartApiKey && s.fanartApiKey.trim()),
-      databaseEnabled: (s.databaseEnabled === true ? true : (s.databaseEnabled === false ? false : null))
+      databaseEnabled: lxDbChoice()
     };
   }
   function computeBackupDue() {
@@ -357,6 +486,10 @@
     var d = loadDb();
     for (var i = 0; i < d.items.length; i++) {
       var it = d.items[i];
+      /* Manual livre (dev63) nunca é o "existente" de ninguém: nem
+         outro manual de mesmo nome cai nele, nem adicionar pela
+         busca/banco devolve o manual em vez da obra do catálogo. */
+      if (it.manual) continue;
       if (q.kind && it.kind !== q.kind) continue;
       if (q.imdbId && it.imdbId && it.imdbId === q.imdbId) return it;
       if (q.tvmazeId && it.tvmazeId && it.tvmazeId === q.tvmazeId) return it;
@@ -365,6 +498,7 @@
       var nt = normTitle(q.title);
       for (var j = 0; j < d.items.length; j++) {
         var it2 = d.items[j];
+        if (it2.manual) continue;
         if (q.kind && it2.kind !== q.kind) continue;
         if (normTitle(it2.title) === nt && (q.year == null || it2.year === q.year || it2.year == null)) return it2;
         if (it2.originalTitle && normTitle(it2.originalTitle) === nt && (q.year == null || it2.year === q.year || it2.year == null)) return it2;
@@ -773,7 +907,8 @@
       ageRatingBr: null, ageRatingState: null, status: "someday", favorite: false, personalRating: null,
       notes: "", watchedDate: null, scores: [], animType: null, seriesFormat: null, dramaKind: null,
       specialKind: null, shortOverride: null, seriesStatus: null, animeOrigin: null, animeDemographic: null,
-      animeThemes: [], animeType: null, createdAt: new Date().toISOString()
+      animeThemes: [], animeType: null, manual: false, needsEnrich: false, enrichId: null, enrichTries: 0,
+      createdAt: new Date().toISOString()
     };
     Object.assign(item, partial || {});
     d.items.push(item);
@@ -873,7 +1008,8 @@
   function fillMissingSynopsesBg() {
     if (synopsisFillRunning) return;
     var pending = loadDb().items.filter(function (it) {
-      return !it.synopsisPt && kvGet("synpt:" + it.id, 30 * 24 * 60 * 60 * 1000) === null;
+      /* Manual livre (dev63): sinopse por título nunca entra sozinha. */
+      return !it.manual && !it.synopsisPt && kvGet("synpt:" + it.id, 30 * 24 * 60 * 60 * 1000) === null;
     }).slice(0, 3);
     if (!pending.length) return;
     synopsisFillRunning = true;
@@ -891,6 +1027,10 @@
 
   ACTIONS.getState = function () {
     fillMissingSynopsesBg();
+    /* Abertura online completa o que nasceu do banco offline
+       (dev63) — pendência persistente needsEnrich, com trava de
+       repetição dentro de lxEnrichSoon. */
+    lxEnrichSoon("abertura", 600);
     var c = computeCollections();
     return { items: c.items.map(dto), collections: c.collections, prompts: c.prompts, settings: settingsDto() };
   };
@@ -919,8 +1059,31 @@
   };
 
   ACTIONS.addFromSearch = function (args) {
-    /* Offline com banco (dev60): adiciona do registro local, sem
-       rede. Online, ou sem banco, insertFromSources como sempre. */
+    /* Identidade local do banco (wd:/kitsu:, dev62): reconhecida
+       SEMPRE que presente, não só offline detectado — era o
+       descarte dela que esvaziava a busca em modo avião. Online,
+       wd: tenta enriquecer resolvendo o QID para IMDb e seguindo
+       o caminho de sempre; se a rede não responder, adiciona do
+       registro local mesmo assim. kitsu: não tem IMDb para
+       resolver, então nasce do registro local. tvmaze: offline
+       com banco adiciona local (dev60); online, caminho de
+       sempre. Sem identidade local, insertFromSources como
+       sempre. */
+    var dbId = lxDbIdOf(args);
+    if (dbId && /^(wd|kitsu):/.test(dbId)) {
+      if (dbId.indexOf("wd:") === 0 && !lxOfflineNow()) {
+        return lxDbResolveImdb(dbId).then(function (imdbId) {
+          if (imdbId) {
+            return insertFromSources({ kind: args.kind, imdbId: imdbId, tvmazeId: null,
+              displayTitle: args.kind === "anime" ? null : (args.displayTitle || null) })
+              .then(function (item) { return { item: item }; })
+              .catch(function () { return lxDbAddOffline(args); });
+          }
+          return lxDbAddOffline(args);
+        });
+      }
+      return lxDbAddOffline(args);
+    }
     if (lxDbOfflineSearch()) {
       var localAdd = lxDbAddOffline(args);
       if (localAdd) return localAdd;
@@ -930,9 +1093,17 @@
       .then(function (item) { return { item: item }; });
   };
   ACTIONS.addManual = function (args) {
-    var existing = findExistingItem({ kind: args.kind, title: args.title, year: args.year });
-    if (existing) return { item: dto(existing) };
-    var item = newItem({ kind: args.kind, title: args.title, year: args.year, director: args.director || null, genres: args.genres || [] });
+    /* Manual é edição livre (dev63, regra do Daniel): qualquer
+       nome, qualquer ano, qualquer direção, com ou sem capa —
+       SEMPRE cria um item novo, marcado manual:true, mesmo que já
+       exista título igual no catálogo ou outro manual igual. O
+       banco serve à busca, nunca ao manual: nenhum preenchimento
+       automático (sinopse, selo BR, títulos de anime, capa)
+       toca um item manual. Itens antigos sem a marca são
+       tratados como não-manuais (não se migra por chute). */
+    var year = (typeof args.year === "number" && isFinite(args.year)) ? Math.trunc(args.year) : null;
+    var item = newItem({ kind: args.kind, title: String(args.title == null ? "" : args.title),
+      year: year, director: args.director || null, genres: args.genres || [], manual: true });
     return { item: dto(item) };
   };
   ACTIONS.updateItem = function (args) {
@@ -1035,14 +1206,20 @@
       "backupSchedule", "backupTime", "animeTitleLang", "transitionsEnabled", "gradientEnabled", "forceOffline",
       "colorTheme", "showRoulette", "showCollections", "cacheLimitMb", "interests"];
     fields.forEach(function (f) { if (args[f] !== undefined) s[f] = args[f]; });
-    if (args.databaseEnabled !== undefined) {
-      s.databaseEnabled = (args.databaseEnabled === true ? true : (args.databaseEnabled === false ? false : null));
-      if (s.databaseEnabled === true) lxDbPreload();
-      else lxDbUnload();
-    }
     if (args.tzOffsetMinutes !== undefined) s.tzOffsetMinutes = args.tzOffsetMinutes;
     if (args.tmdbApiKey !== undefined) s.tmdbApiKey = args.tmdbApiKey;
     if (args.fanartApiKey !== undefined) s.fanartApiKey = args.fanartApiKey;
+    if (args.databaseEnabled !== undefined) {
+      /* Mesma persistência do cartão/balão (chave pequena relida +
+         banco com poda em quota) — nenhum caminho grava a escolha
+         de um jeito mais fraco que o outro. Se nem a chave pequena
+         gravar, o erro sobe para a tela em vez de silêncio. */
+      var persisted = lxPersistDbChoice(args.databaseEnabled);
+      if (persisted.choice === true) lxDbPreload();
+      else lxDbUnload();
+      if (!persisted.keySaved) throw new Error("Não consegui guardar a escolha do banco de dados neste aparelho. Libere espaço e tente de novo.");
+      return { ok: true, databaseSaved: persisted.saved };
+    }
     saveDb();
     return { ok: true };
   };
@@ -1064,7 +1241,8 @@
           trueOriginalTitle: r.trueOriginalTitle, status: r.status, favorite: r.favorite,
           personalRating: r.personalRating, notes: r.notes, watchedDate: r.watchedDate,
           ageRatingBr: r.ageRatingBr, ageRatingState: r.ageRatingState, dramaKind: r.dramaKind,
-          specialKind: r.specialKind, shortOverride: r.shortOverride, imdbId: r.imdbId, tvmazeId: r.tvmazeId, scores: r.scores };
+          specialKind: r.specialKind, shortOverride: r.shortOverride, imdbId: r.imdbId, tvmazeId: r.tvmazeId, scores: r.scores,
+          manual: r.manual === true, needsEnrich: r.needsEnrich === true, enrichId: r.enrichId || null };
       })
     }, null, 2);
     var films = rows.filter(function (r) { return r.kind === "film"; }).length;
@@ -1105,6 +1283,8 @@
         specialKind: raw["specialKind"] === "standup" || raw["specialKind"] === "kids" ? raw["specialKind"] : null,
         shortOverride: raw["shortOverride"] === "yes" || raw["shortOverride"] === "no" ? raw["shortOverride"] : null,
         imdbId: str(raw["imdbId"]), tvmazeId: num(raw["tvmazeId"]),
+        manual: raw["manual"] === true, needsEnrich: raw["needsEnrich"] === true && raw["manual"] !== true,
+        enrichId: str(raw["enrichId"]),
         scores: Array.isArray(raw["scores"]) ? raw["scores"].filter(function (x) { return isRecord(x) && typeof x["source"] === "string" && typeof x["display"] === "string" && typeof x["normalized"] === "number"; }).map(function (x) { return { source: x["source"], display: x["display"], normalized: x["normalized"] }; }) : []
       });
       imported++;
@@ -1116,6 +1296,9 @@
     var groups = {};
     var order = [];
     d.items.forEach(function (it) {
+      /* Manual livre nunca funde (dev63): duplicata manual é
+         escolha da pessoa, não o bug de duplicação. */
+      if (it.manual) return;
       var key = null;
       if (it.imdbId) key = it.kind + ":imdb:" + it.imdbId;
       else if (it.tvmazeId) key = it.kind + ":maze:" + it.tvmazeId;
@@ -1164,11 +1347,17 @@
     return { sizeBytes: size, limitMb: d.settings.cacheLimitMb, kvEntries: Object.keys(d.kv).length, watchEntries: 0, cacheBlobs: 0 };
   };
   ACTIONS.clearCache = function () {
-    var d = loadDb(); d.kv = {}; saveDb();
+    var d = loadDb(); d.kv = {}; lxKvApproxBytes = 0; saveDb();
     return { freedBytes: 0, sizeBytes: 0 };
   };
   ACTIONS.resetApp = function () {
-    db = defaultDb(); saveDb();
+    db = defaultDb();
+    lxKvApproxBytes = 0;
+    /* Reset volta a perguntar (dev61): a chave pequena sai junto,
+       senão a etapa do banco no onboarding nasceria já decidida. */
+    lxDbChoiceError = lxWriteDbChoiceKey(null) ? null : "Não consegui apagar a escolha do banco de dados neste aparelho.";
+    lxDbUnload();
+    saveDb();
     return { ok: true };
   };
   /* Google Drive e o backup automático agendado viviam no servidor:
@@ -1219,14 +1408,14 @@
      carrega, uma vez, e fica em memória; bios só quando uma bio é
      pedida. Desativar libera a memória. Os pacotes nunca vão para o
      localStorage (quota e escrita síncrona matariam o WebView).
-     Sugestão do banco só entra na lista com id utilizável
-     (imdbId/tvmazeId): prévia, pôster e adicionar exigem um dos
-     dois, e linha morta na busca é pior que linha nenhuma. Filme,
-     novela e drama só têm QID no banco — resolvem em lote pelo
-     mesmo wikidataEntitiesCore de sempre (busca Wikidata comum,
-     não é classificação). Anime só-Kitsu sem id utilizável não
-     vira sugestão; o nome dele semeia as fontes ao vivo pelo
-     caminho normal da consulta. */
+     Sugestão do banco nunca é descartada por falha de rede
+     (dev62): com IMDb resolvido ela entra com ele; sem resolução
+     (offline, rede morta com onLine mentindo, obra sem P345,
+     anime só-Kitsu) entra com a identidade local wd:/kitsu:, que
+     prévia e adicionar reconhecem sempre, enriquecendo online
+     quando der. Filme, novela e drama só têm QID no banco —
+     resolvem em lote pelo mesmo wikidataEntitiesCore de sempre
+     (busca Wikidata comum, não é classificação). */
   var LX_DB_FILES = {
     film: "assets/db/lumiere-db-v1-film.json",
     series: "assets/db/lumiere-db-v1-series.json",
@@ -1237,22 +1426,151 @@
   var lxDbLastQuery = null;
   function lxDbChoice() {
     try {
+      var small = lxReadDbChoiceKey();
+      if (small !== null) return small;
       var v = loadDb().settings.databaseEnabled;
       return v === true ? true : (v === false ? false : null);
     } catch (e) { return null; }
   }
+  /* Grava a escolha nos dois lugares e confere relendo (dev61):
+     primeiro a chave pequena (sobrevive à quota), depois o banco
+     inteiro (com poda do kv se a quota apertar). saved só é true
+     quando os dois gravaram; keySaved diz se pelo menos a chave
+     pequena — a que decide ao reabrir — ficou guardada. Qualquer
+     falha fica em lxDbChoiceError para o cartão mostrar. */
+  function lxPersistDbChoice(v) {
+    var choice = v === true ? true : (v === false ? false : null);
+    var s = loadDb().settings;
+    s.databaseEnabled = choice;
+    var keySaved = lxWriteDbChoiceKey(choice);
+    if (!keySaved) {
+      /* Armazenamento cheio até para a chave pequena: gravar o
+         banco poda o cache regenerável e libera espaço, aí a
+         chave pequena tenta de novo antes de desistir. */
+      saveDb();
+      keySaved = lxWriteDbChoiceKey(choice);
+      if (!keySaved) {
+        lxPruneKv(0);
+        saveDb();
+        keySaved = lxWriteDbChoiceKey(choice);
+      }
+    }
+    var dbSaved = saveDb();
+    var verified = lxReadDbChoiceKey() === choice;
+    if (keySaved && dbSaved && verified) lxDbChoiceError = null;
+    else if (!keySaved || !verified) lxDbChoiceError = "Não consegui guardar a escolha do banco de dados neste aparelho. Libere espaço e tente de novo.";
+    else lxDbChoiceError = "A escolha do banco de dados ficou guardada, mas o restante do app não coube no armazenamento deste aparelho. Libere espaço para não perder mudanças.";
+    return { choice: choice, keySaved: keySaved && verified, dbSaved: dbSaved, saved: keySaved && dbSaved && verified };
+  }
   function lxDbEnabled() { return lxDbChoice() === true; }
-  /* Offline de verdade para a camada: sem rede (navigator.onLine
-     falso) ou modo offline forçado nos Ajustes — o mesmo "offline"
-     que a folha de adicionar enxerga. É ele que decide quando o
-     banco local vira a busca normal (dev60, pedido do Daniel):
-     offline + banco ativado, a busca consulta catálogo + banco no
-     aparelho e nenhuma fonte ao vivo é chamada; online, nada muda. */
+  /* Rede detectada com honestidade (dev62). A causa raiz da busca
+     offline vazia: no WebView do Android dentro do Capacitor,
+     navigator.onLine fica true em modo avião — o WebView não
+     aprende conectividade sozinho. Quem sabe a verdade no APK é o
+     plugin @capacitor/network, que pergunta ao Android
+     (getStatus + networkStatusChange). Na Web/página, quem sabe é
+     o navegador: navigator.onLine + eventos online/offline. Os
+     dois alimentam o MESMO estado aqui, e a mudança vinda do
+     plugin é anunciada com os eventos online/offline de sempre,
+     para o estado online do App (que já ouve esses eventos)
+     acompanhar sem uma segunda lógica. E mesmo se toda detecção
+     mentir, o candidato do banco nunca é descartado por falha de
+     rede (ver lxDbSuggestions) — a detecção honesta é a segunda
+     defesa, não a única. */
+  var lxNet = { connected: null, source: null, at: 0 };
+  var lxNetPluginWired = false;
+  function lxNetPlugin() {
+    try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Network; }
+    catch (e) { return null; }
+  }
+  function lxNetApply(connected, source) {
+    if (typeof connected !== "boolean") return;
+    var changed = lxNet.connected !== connected;
+    lxNet.connected = connected;
+    lxNet.source = source;
+    lxNet.at = Date.now();
+    /* Só o plugin anuncia: evento do navegador já nasceu anunciado,
+       e reanunciar criaria eco. O anúncio é o que alimenta o
+       estado online do App no APK, onde o navegador nunca avisa. */
+    if (changed && source === "capacitor") lxNetAnnounce();
+    /* Rede voltou: completa o que nasceu do banco offline (dev63). */
+    if (connected && changed) lxEnrichSoon("rede", 500);
+  }
+  function lxNetAnnounce() {
+    if (lxNet.connected === null) return;
+    try { window.dispatchEvent(new Event(lxNet.connected ? "online" : "offline")); } catch (e) {}
+  }
+  function lxNetWirePlugin() {
+    if (lxNetPluginWired) return true;
+    var plugin = lxNetPlugin();
+    if (!plugin || typeof plugin.getStatus !== "function") return false;
+    lxNetPluginWired = true;
+    try {
+      var got = plugin.getStatus();
+      if (got && typeof got.then === "function") {
+        got.then(function (st) { lxNetApply(!!(st && st.connected), "capacitor"); })
+          .catch(function () { /* sem status, vale o navegador */ });
+      }
+    } catch (e) { /* idem */ }
+    try {
+      if (typeof plugin.addListener === "function") {
+        var handle = plugin.addListener("networkStatusChange", function (st) {
+          lxNetApply(!!(st && st.connected), "capacitor");
+        });
+        if (handle && typeof handle.catch === "function") handle.catch(function () {});
+      }
+    } catch (e) { /* sem ouvinte, o getStatus da abertura já vale */ }
+    return true;
+  }
+  try {
+    window.addEventListener("online", function () {
+      if (!lxNetPluginWired) lxNetApply(true, "navegador");
+      lxEnrichSoon("rede", 500);
+    });
+    window.addEventListener("offline", function () { if (!lxNetPluginWired) lxNetApply(false, "navegador"); });
+  } catch (e) { /* sem eventos, navigator.onLine continua valendo */ }
+  /* O plugin pode nascer depois desta camada (a ponte nativa entra
+     no documento antes, mas não custa conferir): tenta agora e de
+     novo em seguida, sem intervalo eterno. */
+  if (!lxNetWirePlugin()) {
+    [400, 1500, 4000].forEach(function (ms) { setTimeout(lxNetWirePlugin, ms); });
+  }
+  /* O App monta depois desta camada e pode perder o primeiro
+     anúncio: repetir o estado atual em seguida é idempotente
+     (setOnline com o mesmo valor) e garante que o estado online
+     do App nasce honesto mesmo abrindo em modo avião. */
+  [900, 3000].forEach(function (ms) { setTimeout(lxNetAnnounce, ms); });
+  function lxForceOffline() {
+    try { return !!(loadDb().settings && loadDb().settings.forceOffline); } catch (e) { return false; }
+  }
+  /* Offline de verdade para a camada: modo offline forçado nos
+     Ajustes, plugin dizendo sem rede, ou navegador dizendo sem
+     rede — o mesmo "offline" que a folha de adicionar enxerga. É
+     ele que decide quando o banco local vira a busca normal
+     (dev60, pedido do Daniel): offline + banco ativado, a busca
+     consulta catálogo + banco no aparelho e nenhuma fonte ao vivo
+     é chamada; online, nada muda. */
   function lxOfflineNow() {
+    if (lxForceOffline()) return true;
+    if (lxNet.connected === false) return true;
     try {
       if (typeof navigator !== "undefined" && navigator && navigator.onLine === false) return true;
     } catch (e) {}
-    try { return !!(loadDb().settings && loadDb().settings.forceOffline); } catch (e) { return false; }
+    return false;
+  }
+  /* Diagnóstico da rede para o cartão do banco (dev62): online,
+     offline ou forçado, e de onde veio a leitura — para nunca
+     mais depurar no escuro no aparelho. */
+  function lxNetDiag() {
+    var forced = lxForceOffline();
+    return {
+      state: forced ? "forced" : (lxOfflineNow() ? "offline" : "online"),
+      forced: forced,
+      connected: lxNet.connected,
+      source: lxNet.source,
+      navigatorOnLine: (typeof navigator !== "undefined" && navigator) ? navigator.onLine !== false : null,
+      at: lxNet.at || null
+    };
   }
   function lxDbOfflineSearch() { return lxDbEnabled() && lxOfflineNow(); }
   /* Mesma normalização do transformador (build-lumiere-db.js):
@@ -1301,12 +1619,10 @@
     setTimeout(next, 600);
   }
   function lxDbSetChoice(v) {
-    var s = loadDb().settings;
-    s.databaseEnabled = (v === true ? true : (v === false ? false : null));
-    saveDb();
-    if (s.databaseEnabled === true) lxDbPreload();
+    var persisted = lxPersistDbChoice(v);
+    if (persisted.choice === true) lxDbPreload();
     else lxDbUnload();
-    return s.databaseEnabled;
+    return persisted.choice;
   }
   /* Pontua um registro do banco contra a consulta já normalizada.
      As mesmas leituras abertas da busca ao vivo: artigo inicial não
@@ -1391,32 +1707,41 @@
      com id utilizável. Devolve também o melhor acerto limpo, para
      a busca ao vivo poder consultar as fontes em inglês pelo nome
      original quando a consulta veio em português. */
-  function lxDbSuggestions(titleQ, kind, lang, yearHint, allowFuzzy) {
+  function lxDbSuggestions(titleQ, kind, lang, yearHint, allowFuzzy, resolveBudgetMs) {
     if (!lxDbEnabled()) return Promise.resolve({ suggestions: [], seed: null });
     return lxDbLoad(kind).then(function (rows) {
       if (!rows) return { suggestions: [], seed: null };
       var cands = lxDbCandidates(rows, titleQ, yearHint, allowFuzzy);
-      lxDbLastQuery = { query: titleQ, kind: kind, candidates: cands.length, at: Date.now() };
+      lxDbLastQuery = { query: titleQ, kind: kind, candidates: cands.length, suggestions: 0, at: Date.now() };
       if (!cands.length) return { suggestions: [], seed: null };
       var seed = null;
       if (cands[0].score >= 96 && cands[0].row[1]
           && lxDbNorm(cands[0].row[1]) !== lxDbNorm(titleQ)) {
         seed = cands[0].row[1];
       }
-      /* Offline (dev60): resolver QID -> IMDb exige rede, então a
-         sugestão do banco nasce com a identidade do próprio banco
-         (wd:/kitsu:/tvmaze: no canal imdbId, que é o único campo de
-         texto que a folha devolve ao adicionar/prévia). A camada
-         reconhece esse prefixo e adiciona/mostra a prévia a partir
-         do registro local, sem rede e sem gravar id falso no item.
-         Online, o caminho é o de sempre: QID resolvido na rede e
-         sugestão só com id utilizável. */
+      /* Candidato do banco NUNCA é descartado por falha de rede
+         (dev62, defesa principal — vale APK e Web). Resolver
+         QID -> IMDb exige rede: online e com resposta, a sugestão
+         nasce com o IMDb de sempre; sem resposta (modo avião com
+         navigator.onLine mentindo, Wikidata fora do ar, obra sem
+         P345, anime só-Kitsu), ela nasce com a identidade do
+         próprio banco (wd:/kitsu: no canal imdbId, que é o único
+         campo de texto que a folha devolve ao adicionar/prévia).
+         A camada reconhece esse prefixo sempre e adiciona/mostra
+         a prévia a partir do registro local, sem gravar id falso
+         no item, enriquecendo online quando der. A resolução tem
+         orçamento curto: rede morta não pode segurar a fase
+         rápida nem a completa — estourou, entra a identidade
+         local e a próxima fase tenta resolver de novo. */
       var offlineDb = lxOfflineNow();
       var qids = [];
       if (!offlineDb) cands.forEach(function (c) {
         if (String(c.row[0]).indexOf("wd:") === 0) qids.push(String(c.row[0]).slice(3));
       });
-      var resolveP = qids.length ? wikidataEntitiesCore(qids) : Promise.resolve({});
+      var resolveP = qids.length
+        ? Promise.race([wikidataEntitiesCore(qids),
+            delayMs(resolveBudgetMs || 2500).then(function () { return {}; })])
+        : Promise.resolve({});
       return resolveP.then(function (coreMap) {
         var out = [];
         cands.forEach(function (c) {
@@ -1438,18 +1763,18 @@
               if (!titleLocal && core.ptName && lxDbNorm(core.ptName) !== lxDbNorm(title)) titleLocal = core.ptName;
             }
           }
-          if (!sourceKey && offlineDb) {
+          if (!sourceKey) {
+            /* Sem IMDb resolvido, a identidade local É utilizável
+               pela camada (prévia/adicionar a reconhecem sempre).
+               Descartar aqui era o bug: em modo avião todos os
+               filmes e animes do banco sumiam da lista. */
             sourceKey = id;
             if (id.indexOf("wd:") === 0 || id.indexOf("kitsu:") === 0) imdbId = id;
           }
-          /* Sem id utilizável, não entra: prévia/adicionar
-             quebrariam. O acerto ainda pode ter semeado a busca
-             ao vivo pelo nome original (seed, acima). Offline, a
-             identidade local acima é utilizável pela camada. */
-          if (!sourceKey) return;
           out.push({ sourceKey: sourceKey, kind: kind, title: title, titleLocal: titleLocal,
             year: year, posterUrl: null, imdbId: imdbId, tvmazeId: tvmazeId, via: "Banco" });
         });
+        if (lxDbLastQuery) lxDbLastQuery.suggestions = out.length;
         return { suggestions: out, seed: seed };
       });
     }).catch(function () { return { suggestions: [], seed: null }; });
@@ -1500,6 +1825,21 @@
     if (args.tvmazeId !== null && args.tvmazeId !== undefined) return "tvmaze:" + args.tvmazeId;
     return null;
   }
+  /* Resolve a identidade local wd: para o IMDb de verdade, com
+     orçamento curto (dev62): é o enriquecimento online da prévia,
+     do pôster e do adicionar. Sem resposta a tempo, devolve null
+     e quem chamou usa o registro local — nunca erro, nunca
+     espera longa com a rede morta. */
+  function lxDbResolveImdb(dbId) {
+    if (!dbId || String(dbId).indexOf("wd:") !== 0) return Promise.resolve(null);
+    var qid = String(dbId).slice(3);
+    return Promise.race([wikidataEntitiesCore([qid]),
+        delayMs(2500).then(function () { return {}; })])
+      .then(function (map) {
+        var core = map && map[qid];
+        return core && core.imdbId ? core.imdbId : null;
+      }).catch(function () { return null; });
+  }
   function lxDbDetailFromRow(found, lang) {
     var row = found.row;
     var original = row[1], pt = row[2], en = row[3];
@@ -1527,17 +1867,224 @@
         kind: kind, title: title, originalTitle: original,
         titleEn: en || null, titleJp: ja || null, year: row[5] || null,
         tvmazeId: dbId.indexOf("tvmaze:") === 0 ? (Number(dbId.slice(7)) || null) : null,
-        dramaKind: subtype === "n" ? "novela" : (subtype === "d" ? "dorama" : null)
+        dramaKind: subtype === "n" ? "novela" : (subtype === "d" ? "dorama" : null),
+        /* Nasceu do banco sem as fontes (dev63): pendência
+           persistente de completamento. Ao ficar online — ou na
+           abertura online — capa, classificação, sinopse e o
+           resto chegam sozinhos. Sobrevive fechar/reabrir ainda
+           offline porque mora no item, não na sessão. */
+        needsEnrich: true, enrichId: dbId, enrichTries: 0
       });
+      /* Se já está online (kitsu: nasce local sempre; wd: pode
+         nascer local por falha de resolução), completa já em
+         seguida, sem esperar a próxima abertura. */
+      lxEnrichSoon("adicionar", 900);
       return { item: dto(item) };
     });
+  }
+
+  /* ---------------- completamento online do banco (dev63) ----------------
+     Relato do Daniel: obra adicionada OFFLINE pela busca/banco
+     (nome e dados básicos, sem capa) ao ficar online ganhava só a
+     classificação quase automática, mas a capa nunca baixava.
+     Causa: nenhum passe preenchia pôster — os passes existentes
+     eram selo, sinopse e títulos de anime. Correção: quem nasce
+     do registro local nasce needsEnrich:true + enrichId
+     (wd:/kitsu:/tvmaze:), e o completamento roda sozinho quando
+     a rede volta (plugin/evento online) e na abertura online
+     (getState), preenchendo SÓ o que falta — capa, fundo,
+     classificação, sinopse, notas, direção/elenco/gêneros quando
+     a fonte der. Nunca sobrescreve capa própria/custom, nota
+     pessoal, status, favorito, anotações nem o título escolhido.
+     Manual livre nunca entra aqui (manual:true é excluído, e
+     manual nem ganha needsEnrich). Sem resposta das fontes, a
+     pendência fica para a próxima volta da rede; com resposta
+     mas sem capa em fonte nenhuma, tenta até 3 aberturas e
+     desiste em silêncio (os outros passes seguem valendo). */
+  var lxEnrichRunning = false;
+  var lxEnrichLastAt = 0;
+  var lxEnrichTimer = null;
+  function lxEnrichPendingItems() {
+    return loadDb().items.filter(function (it) { return it.needsEnrich && !it.manual; });
+  }
+  function lxEnrichSoon(reason, delay) {
+    try {
+      if (lxOfflineNow()) return;
+      if (!lxEnrichPendingItems().length) return;
+      var now = Date.now();
+      /* Abertura chama getState muitas vezes: uma tentativa por
+         janela curta basta. Volta da rede/adicionar furam a
+         janela porque são o momento certo. */
+      if (reason === "abertura" && now - lxEnrichLastAt < 20000) return;
+      if (lxEnrichTimer) return;
+      lxEnrichTimer = setTimeout(function () {
+        lxEnrichTimer = null;
+        lxEnrichPending(reason);
+      }, typeof delay === "number" ? delay : 400);
+    } catch (e) { /* sem completamento agora, a pendência fica */ }
+  }
+  function lxEnrichFill(item, omdb, maze) {
+    function fillStr(field, value) {
+      if (value && (item[field] === null || item[field] === undefined || item[field] === "")) item[field] = value;
+    }
+    function fillArr(field, value) {
+      if (Array.isArray(value) && value.length && (!Array.isArray(item[field]) || !item[field].length)) item[field] = value.slice();
+    }
+    if (omdb) {
+      fillStr("imdbId", omdb.imdbId);
+      fillStr("originalTitle", omdb.title);
+      if (item.year === null || item.year === undefined) item.year = omdb.year;
+      fillStr("endYear", omdb.endYear);
+      fillStr("director", omdb.director);
+      fillArr("writers", omdb.writers);
+      fillArr("castNames", omdb.castNames);
+      fillArr("genres", omdb.genres);
+      fillArr("countries", omdb.countries);
+      fillStr("synopsisEn", omdb.plot);
+      fillStr("runtimeMin", omdb.runtimeMin);
+      if (!item.customPoster) fillStr("posterUrl", omdb.poster);
+      (omdb.scores || []).forEach(function (sc) {
+        if (!item.scores.some(function (x) { return x.source === sc.source; })) item.scores.push(sc);
+      });
+    }
+    if (maze) {
+      fillStr("imdbId", maze.imdbId);
+      if (!item.tvmazeId) item.tvmazeId = maze.id;
+      fillStr("originalTitle", maze.name);
+      if (item.year === null || item.year === undefined) item.year = maze.year;
+      fillStr("endYear", maze.endYear);
+      fillArr("genres", maze.genres);
+      if (maze.countryCode) fillArr("countries", [maze.countryCode]);
+      fillStr("synopsisEn", maze.summary);
+      if (!item.customPoster) fillStr("posterUrl", maze.image || maze.imageMedium);
+      if (maze.rating !== null && maze.rating !== undefined
+          && !item.scores.some(function (x) { return x.source === "TVMaze"; })) {
+        item.scores.push({ source: "TVMaze", display: String(maze.rating), normalized: Math.round(maze.rating * 10) });
+      }
+      if (!item.seriesStatus && maze.status) {
+        item.seriesStatus = maze.status === "Ended" ? "completed" : (maze.status === "Running" ? "ongoing" : null);
+      }
+    }
+  }
+  function lxEnrichItem(item) {
+    var dbId = item.enrichId || (item.tvmazeId ? "tvmaze:" + item.tvmazeId : null);
+    var answered = false;
+    var coreP = (dbId && dbId.indexOf("wd:") === 0)
+      ? wikidataEntitiesCore([dbId.slice(3)]).then(function (map) { return map[dbId.slice(3)] || null; })
+      : Promise.resolve(null);
+    return coreP.then(function (core) {
+      if (core) {
+        answered = true;
+        if (core.imdbId && !item.imdbId) item.imdbId = core.imdbId;
+        if (core.year && (item.year === null || item.year === undefined)) item.year = core.year;
+      }
+      var jobs = [];
+      if (item.imdbId) jobs.push(omdbById(item.imdbId));
+      else jobs.push(omdbByTitle(item.originalTitle || item.titleEn || item.title, item.year));
+      jobs.push(item.tvmazeId ? tvmazeShowById(item.tvmazeId) : Promise.resolve(null));
+      jobs.push(item.kind === "anime"
+        ? kitsuSearch(item.titleEn || item.originalTitle || item.title).catch(function () { return null; })
+        : Promise.resolve(null));
+      return Promise.all(jobs).then(function (res) {
+        var omdb = res[0], maze = res[1], kitsu = res[2];
+        if (omdb || maze || kitsu) answered = true;
+        lxEnrichFill(item, omdb, maze);
+        if (kitsu) {
+          if (kitsu.titleEn && !item.titleEn) item.titleEn = kitsu.titleEn;
+          if (kitsu.titleJp && !item.titleJp) item.titleJp = kitsu.titleJp;
+          if (!item.customPoster && !item.posterUrl && kitsu.poster) item.posterUrl = kitsu.poster;
+          if (!item.backdropUrl && kitsu.cover) item.backdropUrl = kitsu.cover;
+          if (kitsu.score !== null && kitsu.score !== undefined
+              && !item.scores.some(function (x) { return x.source === "Kitsu"; })) {
+            item.scores.push({ source: "Kitsu", display: Math.round(kitsu.score) + "%", normalized: Math.round(kitsu.score) });
+          }
+        }
+        /* Capa/fundo pelas artes das fontes (TMDB com chave,
+           TVMaze, anime) e, para filme/série do Wikidata, o
+           pôster do artigo da Wikipédia — o mesmo caminho da
+           busca. Capa própria/custom nunca é tocada. */
+        var artP = (!item.posterUrl && !item.customPoster) || !item.backdropUrl
+          ? artSources(item).catch(function () { return { posters: [], backdrops: [], online: false }; })
+          : Promise.resolve({ posters: [], backdrops: [], online: false });
+        return artP.then(function (art) {
+          if (art.online) answered = true;
+          if (!item.customPoster && !item.posterUrl && art.posters.length) item.posterUrl = art.posters[0];
+          if (!item.backdropUrl && art.backdrops.length) item.backdropUrl = art.backdrops[0];
+          var wikiP = (!item.customPoster && !item.posterUrl && core)
+            ? wikiPosterFor(core.wikiPt || core.ptName || null, core.wikiEn || core.enLabel || item.originalTitle || null)
+            : Promise.resolve(null);
+          return wikiP.then(function (wikiPoster) {
+            if (wikiPoster && !item.customPoster && !item.posterUrl) item.posterUrl = wikiPoster;
+            var synP = !item.synopsisPt
+              ? fetchPtSynopsis(item.kind, item.imdbId, item.originalTitle || item.title, item.year).catch(function () { return null; })
+              : Promise.resolve(null);
+            return synP.then(function (pt) {
+              if (pt && !item.synopsisPt) item.synopsisPt = pt;
+              var brP = item.ageRatingBr === null
+                ? multiBrRating(item).catch(function () { return null; })
+                : Promise.resolve(null);
+              return brP.then(function (found) {
+                if (found !== null && item.ageRatingBr === null) {
+                  item.ageRatingBr = found.rating;
+                  item.ageRatingState = "ok";
+                  lxBrMark(item, found.rating, found.source);
+                }
+                if (answered) {
+                  item.enrichTries = (item.enrichTries || 0) + 1;
+                  /* Completo, ou fontes responderam e capa não
+                     existe em nenhuma depois de 3 tentativas:
+                     pendência encerrada. Sem resposta (rede
+                     morta disfarçada), fica para a próxima. */
+                  if (item.posterUrl || item.customPoster || item.enrichTries >= 3) {
+                    item.needsEnrich = false;
+                  }
+                }
+                saveDb();
+                return answered;
+              });
+            });
+          });
+        });
+      });
+    }).catch(function () { saveDb(); return false; });
+  }
+  function lxEnrichPending(reason) {
+    if (lxEnrichRunning || lxOfflineNow()) return Promise.resolve(0);
+    var pending = lxEnrichPendingItems().slice(0, 10);
+    if (!pending.length) return Promise.resolve(0);
+    lxEnrichRunning = true;
+    lxEnrichLastAt = Date.now();
+    var chain = Promise.resolve();
+    var done = 0;
+    pending.forEach(function (item) {
+      chain = chain.then(function () {
+        return lxEnrichItem(item).then(function (ok) { if (ok) done++; });
+      });
+    });
+    return chain.then(function () {
+      lxEnrichRunning = false;
+      saveDb();
+      try {
+        if (typeof lxInvalidateAppState === "function") lxInvalidateAppState();
+        else if (window.__lxInvalidate && window.__lxInvalidate.run) window.__lxInvalidate.run();
+      } catch (e) { /* o próximo refetch mostra o completado */ }
+      return done;
+    }, function () { lxEnrichRunning = false; return done; });
   }
   /* Diagnóstico discreto, no padrão da casa: sem ele, depurar o
      banco no aparelho vira adivinhação. */
   try {
+    /* Superfície do banco para o app dizer o peso certo na etapa
+       do onboarding (dev61): esta camada é a da Web (~20 MB); os
+       acréscimos do APK sobrescrevem para "apk" (~38 MB) no mesmo
+       arquivo gerado. Sem camada nenhuma, o app sabe que é a
+       versão com servidor e não promete peso nenhum. */
+    if (!window.__lxDbSurface) window.__lxDbSurface = "web";
     window.__lxDb = {
       choice: lxDbChoice,
       setChoice: lxDbSetChoice,
+      choiceSaveError: function () { return lxDbChoiceError; },
+      lastSaveError: function () { return lxLastSaveError ? String(lxLastSaveError.message || lxLastSaveError) : null; },
       enabled: lxDbEnabled,
       load: lxDbLoad,
       files: LX_DB_FILES,
@@ -1550,6 +2097,9 @@
         return out;
       },
       lastQuery: function () { return lxDbLastQuery; },
+      pendingEnrich: function () { return lxEnrichPendingItems().length; },
+      enrichNow: function () { return lxEnrichPending("manual-diag"); },
+      network: lxNetDiag,
       offlineNow: lxOfflineNow,
       offlineSearch: lxDbOfflineSearch
     };
@@ -2158,7 +2708,7 @@
     if (dbOn) {
       /* Offline, o banco é a busca normal: tolerância a erro de
          digitação já na fase rápida (não há refine ao vivo depois). */
-      dbJob = lxDbSuggestions(titleQ, kind, lang, yearHint, offlineDb || phase !== "fast")
+      dbJob = lxDbSuggestions(titleQ, kind, lang, yearHint, offlineDb || phase !== "fast", phase === "fast" ? 1200 : 3000)
         .then(function (res) {
           res.suggestions.forEach(function (s) { entries.push({ prio: 1, sug: s }); });
           return res;
@@ -2378,7 +2928,13 @@
           if (sv) {
             var k = sv.sug;
             if (!k.posterUrl && s.posterUrl) k.posterUrl = s.posterUrl;
-            if (!k.imdbId && s.imdbId) { k.imdbId = s.imdbId; k.sourceKey = "imdb:" + s.imdbId; byImdb[s.imdbId] = sv; }
+            /* Identidade local (wd:/kitsu:) não é IMDb: se outra
+               fonte trouxe o IMDb de verdade da mesma obra, ele
+               assume — a linha do banco não pode travar a fusão
+               com um id que não é do IMDb (dev62). */
+            if (s.imdbId && /^tt\d+$/.test(s.imdbId) && !/^tt\d+$/.test(k.imdbId || "")) {
+              k.imdbId = s.imdbId; k.sourceKey = "imdb:" + s.imdbId; byImdb[s.imdbId] = sv;
+            }
             if (!k.tvmazeId && s.tvmazeId) k.tvmazeId = s.tvmazeId;
             if (!k.titleLocal && s.titleLocal) k.titleLocal = s.titleLocal;
             if ((k.year === null || k.year === undefined) && s.year) k.year = s.year;
@@ -2432,10 +2988,10 @@
            própria digitação vira endereço também. Na próxima busca,
            esse título em português é identificado antes de tudo. */
         out.forEach(function (s) {
-          if (s.imdbId && s.titleLocal) ptDictLearn(normTitle(s.titleLocal), { imdbId: s.imdbId, titleOrig: s.title, titlePt: s.titleLocal, year: s.year, kind: kind });
+          if (s.imdbId && /^tt\d+$/.test(s.imdbId) && s.titleLocal) ptDictLearn(normTitle(s.titleLocal), { imdbId: s.imdbId, titleOrig: s.title, titlePt: s.titleLocal, year: s.year, kind: kind });
         });
         var topHit = out[0];
-        if (topHit && topHit.imdbId && (normTitle(topHit.title) === qn || (topHit.titleLocal && normTitle(topHit.titleLocal) === qn)
+        if (topHit && topHit.imdbId && /^tt\d+$/.test(topHit.imdbId) && (normTitle(topHit.title) === qn || (topHit.titleLocal && normTitle(topHit.titleLocal) === qn)
           || stripLeadArticle(normTitle(topHit.title)) === stripLeadArticle(qn)
           || (topHit.titleLocal && stripLeadArticle(normTitle(topHit.titleLocal)) === stripLeadArticle(qn)))) {
           ptDictLearn(qn, { imdbId: topHit.imdbId, titleOrig: topHit.title, titlePt: topHit.titleLocal || topHit.title, year: topHit.year, kind: kind });
@@ -2451,7 +3007,20 @@
   ACTIONS.fetchSuggestionPosters = function (args) {
     return Promise.all(args.items.map(function (it) {
       var p = Promise.resolve(null);
-      if (lxDbOfflineSearch()) return p.then(function (posterUrl) { return { sourceKey: it.sourceKey, posterUrl: posterUrl }; });
+      /* Offline detectado: pôster ao vivo não vem, e tentar só
+         atrasa a lista. Identidade local wd: online resolve para
+         o IMDb e segue a cadeia de pôster de sempre; kitsu: fica
+         sem pôster nesta lista (a prévia mostra o registro). */
+      if (lxOfflineNow()) return p.then(function (posterUrl) { return { sourceKey: it.sourceKey, posterUrl: posterUrl }; });
+      if (it.imdbId && /^wd:/.test(it.imdbId)) {
+        p = lxDbResolveImdb(it.imdbId).then(function (imdbId) {
+          return imdbId ? omdbById(imdbId).then(function (d) { return d ? d.poster : null; }) : null;
+        }).catch(function () { return null; });
+        return p.then(function (posterUrl) { return { sourceKey: it.sourceKey, posterUrl: posterUrl }; });
+      }
+      if (it.imdbId && /^kitsu:/.test(it.imdbId)) {
+        return p.then(function (posterUrl) { return { sourceKey: it.sourceKey, posterUrl: posterUrl }; });
+      }
       if (it.imdbId && /^tt\d+$/.test(it.imdbId)) p = omdbById(it.imdbId).then(function (d) { return d ? d.poster : null; })
         .then(function (poster) {
           if (poster) return poster;
@@ -2484,6 +3053,28 @@
   };
   ACTIONS.getSuggestionDetail = function (args) {
     var lang = args.lang || "pt";
+    /* Identidade local (wd:/kitsu:) reconhecida sempre (dev62),
+       não só offline detectado: online, wd: tenta a prévia rica
+       resolvendo o IMDb; sem resposta, a prévia é a do registro
+       local. tvmaze: offline com banco lê o registro local
+       (dev60); online segue o caminho de sempre abaixo. */
+    var localDbId = lxDbIdOf(args);
+    if (localDbId && /^(wd|kitsu):/.test(localDbId)) {
+      var localDetail = function () {
+        return lxDbRowById(args.kind, localDbId).then(function (found) {
+          if (!found) throw new Error("Não encontrei esse título no banco de dados do aparelho.");
+          return lxDbDetailFromRow(found, lang);
+        });
+      };
+      if (localDbId.indexOf("wd:") === 0 && !lxOfflineNow()) {
+        return lxDbResolveImdb(localDbId).then(function (imdbId) {
+          if (!imdbId) return localDetail();
+          var richArgs = { kind: args.kind, lang: lang, imdbId: imdbId, tvmazeId: null };
+          return ACTIONS.getSuggestionDetail(richArgs).catch(function () { return localDetail(); });
+        });
+      }
+      return localDetail();
+    }
     if (lxDbOfflineSearch()) {
       var dbId = lxDbIdOf(args);
       if (dbId) return lxDbRowById(args.kind, dbId).then(function (found) {
@@ -2778,6 +3369,8 @@
     var item = findItem(args.itemId);
     if (!item) throw new Error("Título não encontrado.");
     if (item.backdropUrl) return { url: item.backdropUrl };
+    /* Manual: fundo por título também é dado inventado (dev63). */
+    if (item.manual) return { url: null };
     return artSources(item).then(function (found) {
       var url = found.backdrops[0] || null;
       if (url) { item.backdropUrl = url; saveDb(); }
@@ -3512,6 +4105,11 @@
   ACTIONS.fetchBrRating = function (args) {
     var item = findItem(args.itemId);
     if (!item) throw new Error("Título não encontrado.");
+    /* Manual livre NUNCA recebe classificação chutada (dev63) —
+       nem pelo botão: o selo do manual só muda pela mão da
+       pessoa no seletor. Sem selo, mostra nada (nunca número
+       inventado, nunca N/C carimbado por chute). */
+    if (item.manual) return { rating: item.ageRatingBr, state: item.ageRatingState, source: null };
     return multiBrRating(item).then(function (found) {
       if (found !== null) {
         item.ageRatingBr = found.rating; item.ageRatingState = "ok";
@@ -3538,10 +4136,10 @@
          antigo fica como está — nunca se apaga um selo por falta de
          rede. Sem chave do TMDB, o JustWatch assume sozinho. */
     var all = loadDb().items;
-    var missing = all.filter(function (r) { return r.ageRatingBr === null; }).slice(0, 30);
+    var missing = all.filter(function (r) { return !r.manual && r.ageRatingBr === null; }).slice(0, 30);
     var budget = 30 - missing.length;
     var legacy = budget > 0 ? all.filter(function (r) {
-      return r.ageRatingBr !== null && !lxBrSource(r);
+      return !r.manual && r.ageRatingBr !== null && !lxBrSource(r);
     }).slice(0, budget) : [];
     var filled = 0, rechecked = 0;
     var chain = Promise.resolve();
@@ -3566,7 +4164,7 @@
     return chain.then(function () { saveDb(); return { filled: filled, tried: missing.length, rechecked: rechecked }; });
   };
   ACTIONS.fillMissingCountries = function () {
-    var missing = loadDb().items.filter(function (r) { return r.imdbId && (!r.countries || !r.countries.length); }).slice(0, 15);
+    var missing = loadDb().items.filter(function (r) { return !r.manual && r.imdbId && (!r.countries || !r.countries.length); }).slice(0, 15);
     var filled = 0;
     var chain = Promise.resolve();
     missing.forEach(function (item) {
@@ -3577,7 +4175,7 @@
     return chain.then(function () { saveDb(); return { filled: filled, tried: missing.length }; });
   };
   ACTIONS.fillMissingAnimeTitles = function () {
-    var missing = loadDb().items.filter(function (r) { return r.kind === "anime" && !r.titleJp; }).slice(0, 15);
+    var missing = loadDb().items.filter(function (r) { return !r.manual && r.kind === "anime" && !r.titleJp; }).slice(0, 15);
     var filled = 0;
     var chain = Promise.resolve();
     missing.forEach(function (item) {

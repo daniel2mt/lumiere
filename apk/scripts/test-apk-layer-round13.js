@@ -28,7 +28,7 @@ function check(name, cond, extra) {
 }
 const fs = require("fs");
 const path = require("path");
-const root = "/home/hatch/workspace/lumiere-apk";
+const root = path.resolve(__dirname, ".."); /* APK oficial: a camada testada é a deste repositório */
 function log(...a) { console.log(...a); }
 
 /* ---------- mini-DOM (igual ao da 8ª rodada, + clique em checkbox
@@ -406,7 +406,7 @@ function brCounts() { const c = global.__lxBr && global.__lxBr.counts ? global._
   check("r13 fallback: nenhum add estático novo registrado", global.__lxSearch.staticLast() === lastBefore, global.__lxSearch.staticLast());
   global.document.body.classList.remove("lx-search-quiet");
   global.document.body.removeChild(sh.sheet);
-  console.log("== 5. classificação BR no add manual: selo aparece em segundo plano ==");
+  console.log("== 5. manual livre (1.0.1): add manual NÃO recebe selo chutado ==");
   global.__lxBr.resetWindow();
   const c5a = brCounts();
   const m1 = await callAction("addManual", { kind: "film", title: "Laranja Mecânica", year: 1971, director: null, genres: [] });
@@ -414,9 +414,9 @@ function brCounts() { const c = global.__lxBr && global.__lxBr.counts ? global._
   check("r13 BR manual: addManual criou o item", !!id10, m1);
   check("r13 BR manual: item nasce sem selo (antes da busca)", (function () { const it = findDbItem(id10); return it && it.ageRatingBr === null && it.ageRatingState === null; })(), findDbItem(id10));
   await sleep(400);
-  check("r13 BR manual: selo 18 resolvido em segundo plano", (function () { const it = findDbItem(id10); return it && it.ageRatingBr === 18 && it.ageRatingState === "ok"; })(), findDbItem(id10));
-  check("r13 BR manual: marcador de fonte guardado (justwatch)", (function () { const kv = readDb().kv || {}; const e = kv["brsrc:" + id10]; if (!e) return false; try { const p = JSON.parse(e.data); return p.rating === 18 && p.source === "justwatch"; } catch (err) { return false; } })(), null);
-  check("r13 BR manual: uma busca silenciosa preenchida", brCounts().filled - c5a.filled === 1, brCounts());
+  check("r13 BR manual: manual livre segue sem selo (nenhum chute)", (function () { const it = findDbItem(id10); return it && it.manual === true && it.ageRatingBr === null && it.ageRatingState === null; })(), findDbItem(id10));
+  check("r13 BR manual: nenhum marcador de fonte para o manual", (function () { const kv = readDb().kv || {}; return !kv["brsrc:" + id10]; })(), null);
+  check("r13 BR manual: nenhuma busca silenciosa preenchida p/ manual", brCounts().filled - c5a.filled === 0, brCounts());
   const inv5 = global.__lxInvalidate && global.__lxInvalidate.last ? global.__lxInvalidate.last() : null;
   check("r13 BR manual: invalidação ao resolver (o detalhe já aberto mostra o selo)", !!inv5 && Date.now() - inv5.at < 5000, inv5);
 
@@ -428,7 +428,7 @@ function brCounts() { const c = global.__lxBr && global.__lxBr.counts ? global._
   await sleep(400);
   check("r13 BR offline: sem resposta, ageRatingBr continua null", (function () { const it = findDbItem(id11); return it && it.ageRatingBr === null; })(), findDbItem(id11));
   check("r13 BR offline: sem resposta, ageRatingState continua null (NÃO 'notfound')", (function () { const it = findDbItem(id11); return it && it.ageRatingState === null; })(), findDbItem(id11));
-  check("r13 BR offline: busca silenciosa registrou 'não achado' sem carimbar", (function () { const c = global.__lxBr.counts(); return c.last && c.last.itemId === id11 && c.last.found === false; })(), global.__lxBr.counts().last);
+  check("r13 BR offline: manual nem entra na busca silenciosa", (function () { const c = global.__lxBr.counts(); return !c.last || c.last.itemId !== id11; })(), global.__lxBr.counts().last);
 
   console.log("== 7. lote (rajada): um só passe ao fim, não N buscas ==");
   global.__lxBr.resetWindow();
@@ -454,11 +454,11 @@ function brCounts() { const c = global.__lxBr && global.__lxBr.counts ? global._
   const m3 = await callAction("addManual", { kind: "film", title: "Interestelar", year: 2014, director: null, genres: [] });
   const id12 = m3 && m3.data && m3.data.item ? m3.data.item.id : null;
   check("r13 bulk flag: add com a bandeira não dispara busca por item", !!id12 && brCounts().calls - c8a.calls === 0, brCounts());
-  check("r13 bulk flag: passe ao fim ficou pendente", global.__lxBr.pendingFill() === true, null);
+  check("r13 bulk flag: manual não arma passe de selo", global.__lxBr.pendingFill() === false, null);
   await global.__lxBr.flush();
   await sleep(600);
-  check("r13 bulk flag: flush rodou o passe uma vez", brCounts().fills - c8a.fills === 1, brCounts());
-  check("r13 bulk flag: Interestelar com selo 12 pelo passe", (function () { const it = findDbItem(id12); return it && it.ageRatingBr === 12 && it.ageRatingState === "ok"; })(), findDbItem(id12));
+  check("r13 bulk flag: flush não preenche selo de manual", brCounts().filled - c8a.filled === 0, brCounts());
+  check("r13 bulk flag: Interestelar manual segue sem selo chutado", (function () { const it = findDbItem(id12); return it && it.manual === true && it.ageRatingBr === null && it.ageRatingState === null; })(), findDbItem(id12));
   global.__lxKind.setBulk(false);
 
   console.log("== 9. não-regressão: TMDB nativo (camada sem paliativo), quiet da 12ª, musiquinha do reset ==");
