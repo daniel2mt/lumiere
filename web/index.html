@@ -9,19 +9,22 @@
          installs its real icon (lumiere-icon-*.jpg) once it boots. -->
     <link rel="icon" href="data:," />
     <title>Lumière</title>
-    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v22.css" />
+    <link rel="stylesheet" crossorigin href="./assets/lumiere-app-v23.css" />
   </head>
   <body>
     <div data-generated-space-root=""></div>
-    <!-- Lumière Web v22: pacote dev61–dev66 aprovado por Daniel, SEM
-         servidor. O app (lumiere-app-v22.js) é o bundle dev66 byte a
-         byte, sem nenhuma alteração. Quem responde no navegador às
+    <!-- Lumière Web v23: pacote Coleções dev67+dev68 aprovado por
+         Daniel (versão do app 1.0.2, sobre a v22), SEM
+         servidor. O app (lumiere-app-v23.js) é o bundle dev68 testado,
+         igual salvo as 3 ocorrências do rótulo de versão
+         1.0.1 -> 1.0.2 (mesmo tamanho), nenhuma outra alteração.
+         Quem responde no navegador às
          chamadas que antes iam para o servidor é a camada local
-         (lumiere-local-v22.js: catálogo em localStorage — mesma chave
+         (lumiere-local-v23.js: catálogo em localStorage — mesma chave
          lumiere-web-db-v1 de sempre —, buscas diretas às fontes
          públicas, sons embutidos, banco de dados opcional),
          gerada por scripts/build-web-layer.js a partir das fontes
-         oficiais do pacote dev66, com os cortes só-APK habituais
+         oficiais do pacote dev68, com os cortes só-APK habituais
          (sem plugin de rede/microfone/haptics, sem Gemini/foto, sem
          backup em pasta, sem Drive OAuth, sem callback nativo de
          voltar). Os pacotes do banco são arquivos estáticos deste
@@ -29,7 +32,7 @@
          as bios vão em 3 partes remontadas no navegador) e só são
          baixados depois da ativação — ★ cerca de 20 MB baixados
          para este navegador; sem ativar, nenhum pacote é buscado.
-         Depois dela entra lumiere-local-web-v22.js, só-da-Web:
+         Depois dela entra lumiere-local-web-v23.js, só-da-Web:
          classificação BR pelo Wikidata (P3216, só Web) como terceiro
          canal depois de TMDB/JustWatch, a notinha do TMDB, o
          diagnóstico com repetição, o voltar pelo histórico do
@@ -48,8 +51,8 @@
          página fechada (sem service worker; com a página aberta, a
          busca offline sobre o banco funciona). -->
     <script>window.__LUMIERE_WEB__ = true;</script>
-    <script src="./assets/lumiere-local-v22.js"></script>
-    <script src="./assets/lumiere-local-web-v22.js"></script>
-    <script src="./assets/lumiere-app-v22.js"></script>
+    <script src="./assets/lumiere-local-v23.js"></script>
+    <script src="./assets/lumiere-local-web-v23.js"></script>
+    <script src="./assets/lumiere-app-v23.js"></script>
   </body>
 </html>

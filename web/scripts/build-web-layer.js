@@ -1,14 +1,16 @@
-// Gera web/assets/lumiere-local-v22.js — a camada local da Lumière Web
-// v22 (porte do pacote dev61–dev66 aprovado por Daniel, 2026-12-11),
+// Gera web/assets/lumiere-local-v23.js — a camada local da Lumière Web
+// v23 (porte do pacote Coleções dev67+dev68 aprovado por Daniel,
+// 2026-12-11, versão do app 1.0.2, sobre a v22 = dev61–dev66),
 // SEM servidor.
 //
-// Fontes (as oficiais do pacote dev66, nunca uma cópia adaptada):
+// Fontes (as oficiais do pacote dev68, nunca uma cópia adaptada):
 //   scripts/lumiere-local-v19.js  — transporte local + ações (banco
 //                                   local, persistência da ativação
 //                                   dev61, rede honesta dev62, manual
 //                                   livre + completamento online
 //                                   dev63)
-//   scripts/apk-layer-extra.js    — acréscimos dev66 (etapa/balão/
+//   scripts/apk-layer-extra.js    — acréscimos dev68 (Coleções
+//                                   dev67/dev68, etapa/balão/
 //                                   cartão do banco + diagnóstico,
 //                                   Buscar offline dev64, voltar
 //                                   dev64–dev66)
@@ -19,11 +21,11 @@
 // de desenvolvimento, em lumiere-dev-mode/ (scripts/ + www/assets/
 // sounds/). LUMIERE_APK_DIR aponta para a raiz que tiver scripts/.
 //
-// Banco de dados na Web (v22, igual à v21): os pacotes são arquivos
+// Banco de dados na Web (v23, igual à v22): os pacotes são arquivos
 // estáticos do próprio site (web/assets/db/lumiere-db-v1-*.json, os
 // mesmos bytes do APK — hashes no manifesto ao lado deles), buscados
 // pelo navegador só depois da ativação (etapa do onboarding, balão do
-// início / cartão em Ajustes, os mesmos do pacote dev66). Sem
+// início / cartão em Ajustes, os mesmos do pacote dev68). Sem
 // ativar, nenhum pacote é buscado. As bios (9.998.548 bytes) viajam
 // em 3 partes de texto (lumiere-db-v1-bios.json.part1..3, fatias
 // exatas do arquivo) porque o push tem limite real de ~5 MB por
@@ -32,18 +34,19 @@
 // dizem a verdade da Web: ★ cerca de 20 MB baixados para este
 // navegador (no APK o banco já vai dentro do app, ~38 MB) — inclusive
 // a etapa do banco no onboarding, via __lxDbSurface = "web" (o extra
-// dev66 carimba "apk"; aqui é sobrescrito para "web", senão a etapa
+// dev68 carimba "apk"; aqui é sobrescrito para "web", senão a etapa
 // prometeria o peso do APK numa página Web).
 // Buraco honesto: sem service worker (ideia futura do Daniel), a
 // página fechada não abre offline; com a página aberta, a busca
 // offline sobre o banco funciona como no APK (pacotes em memória /
 // cache HTTP do navegador). A seção "Atualizações" / botão "Buscar
 // atualização" NÃO existe na Web (pedido do Daniel, 2026-12-11): ela
-// é escondida e a ação neutralizada em lumiere-local-web-v22.js —
+// é escondida e a ação neutralizada em lumiere-local-web-v23.js —
 // quem quer o APK usa o botão de instalar/baixar; no APK a seção
 // continua igual.
 //
-// O que entra do pacote dev61–dev66 (tudo que roda no navegador):
+// O que entra do pacote dev67+dev68 (Coleções) e do dev61–dev66
+// que a v22 já trazia (tudo que roda no navegador):
 // persistência da ativação do banco em chave pequena própria com
 // erro visível (dev61), etapa própria do banco no onboarding
 // (dev61, copy Web ~20 MB), detecção offline do navegador +
@@ -66,7 +69,7 @@
 // https://localhost (a do APK). Fora dela, jwFindTitle devolve null
 // SEM fetch — sem CORS morto nem spam no console. Na Web, a
 // classificação BR vem do TMDB (com a chave do usuário) e, como
-// terceiro canal, do Wikidata P3216 em lumiere-local-web-v22.js
+// terceiro canal, do Wikidata P3216 em lumiere-local-web-v23.js
 // (P3216 só na Web/página, nunca no APK — regra do Daniel).
 //
 // Cada corte usa marcadores com must(): se a fonte mudar e um
@@ -101,7 +104,7 @@ const soundsDir = [path.join(apkDir, "assets", "sounds"),
   path.join(apkDir, "www", "assets", "sounds")]
   .find(function (p) { return fs.existsSync(path.join(p, "intro-projetor.mp3")); });
 if (!soundsDir) throw new Error("build-web-layer: sons V6 não encontrados em " + apkDir);
-const outPath = path.join(webDir, "assets", "lumiere-local-v22.js");
+const outPath = path.join(webDir, "assets", "lumiere-local-v23.js");
 
 function must(cond, msg) { if (!cond) throw new Error("build-web-layer: " + msg); }
 function cut(src, startMarker, endMarker, label) {
@@ -123,26 +126,27 @@ function replaceAllMust(src, from, to, label) {
 /* ================= v19: transporte + ações ================= */
 let src = fs.readFileSync(path.join(apkDir, "scripts", "lumiere-local-v19.js"), "utf8");
 
-// 1) Cabeçalho v22.
+// 1) Cabeçalho v23.
 const headEnd = src.indexOf("*/");
 must(src.startsWith("/*") && headEnd > 0, "cabeçalho da v19 não encontrado");
 src = "/* =====================================================================\n"
-  + "   Lumière Web v22 — camada local (substitui SOMENTE o transporte/servidor)\n"
+  + "   Lumière Web v23 — camada local (substitui SOMENTE o transporte/servidor)\n"
   + "\n"
-  + "   O app é o bundle dev66 (lumiere-app-v22.js), byte a byte,\n"
-  + "   sem nenhuma alteração: ele conversa com o servidor chamando ações\n"
+  + "   O app é o bundle dev68 (lumiere-app-v23.js), igual ao testado\n"
+  + "   salvo as 3 ocorrências do rótulo de versão 1.0.1 -> 1.0.2,\n"
+  + "   nenhuma outra alteração: ele conversa com o servidor chamando ações\n"
   + "   por POST em \"./actions\" com {action, args} e lendo {data}/{error}.\n"
   + "   Aqui esse contrato é atendido dentro do navegador, SEM servidor:\n"
   + "   catálogo/coleções/ajustes em localStorage (DB_KEY\n"
   + "   \"lumiere-web-db-v1\", a mesma de sempre — nada se perde na troca\n"
   + "   de versão) e buscas direto às fontes públicas com CORS aberto.\n"
   + "   Gerado por web/scripts/build-web-layer.js a partir de\n"
-  + "   scripts/lumiere-local-v19.js + apk-layer-extra.js (dev66 +\n"
+  + "   scripts/lumiere-local-v19.js + apk-layer-extra.js (dev68 +\n"
   + "   banco), com os cortes só-APK documentados no\n"
   + "   gerador. Os pacotes do banco são arquivos estáticos em\n"
   + "   assets/db/ (bios em 3 partes remontadas aqui). O terceiro\n"
   + "   canal da classificação BR (Wikidata) e a remoção da seção\n"
-  + "   Atualizações vivem em lumiere-local-web-v22.js.\n"
+  + "   Atualizações vivem em lumiere-local-web-v23.js.\n"
   + "   ===================================================================== */"
   + src.slice(headEnd + 2);
 
@@ -158,7 +162,7 @@ src = replaceMust(src,
   + "       morreria no CORS e sujaria o console a cada título — então\n"
   + "       fora dessa origem nem tenta: devolve null sem rede. Na Web a\n"
   + "       classificação vem do TMDB e do terceiro canal (Wikidata, em\n"
-  + "       lumiere-local-web-v22.js); \"onde assistir\" sem chave fica\n"
+  + "       lumiere-local-web-v23.js); \"onde assistir\" sem chave fica\n"
   + "       sem o canal JustWatch (buraco honesto, nada inventado). */\n"
   + "    try {\n"
   + "      if (!window.location || window.location.origin !== \"https://localhost\") return Promise.resolve(null);\n"
@@ -175,19 +179,19 @@ src = replaceMust(src,
   must(b > a, "fim do comentário de ajustes não encontrado");
   src = src.slice(0, a)
     + "     (As seções que a camada antiga injetava — sugestões fora da\n"
-    + "     lista e \"Atualizações\" — saíram: o app da pacote dev66 já tem as\n"
+    + "     lista e \"Atualizações\" — saíram: o app do pacote dev68 já tem as\n"
     + "     duas nativas, com prévia clicável, bios e a ação\n"
     + "     checkApkUpdate. Injetar de novo duplicaria a interface.) "
     + src.slice(b);
 }
 
-// 5) Seção injetada ".lx-ext": fora (nativa no app dev66).
+// 5) Seção injetada ".lx-ext": fora (nativa no app dev68).
 src = cut(src,
   "  /* Sugestões fora da lista dentro da ficha (item 4 acima).",
   "  /* Atualizações do APK (item 5 acima).",
   "seção .lx-ext da v19");
 
-// 6) Seção injetada "Atualizações": fora (nativa no app dev66). A
+// 6) Seção injetada "Atualizações": fora (nativa no app dev68). A
 //    barrinha "Busca pronta" que vem depois FICA.
 src = cut(src,
   "  /* Atualizações do APK (item 5 acima).",
@@ -204,7 +208,7 @@ src = cut(src,
 src = replaceMust(src,
   "    st.promise = realFetch(LX_DB_FILES[kind])\n"
   + "      .then(function (r) { if (!r.ok) throw new Error(\"http \" + r.status); return r.json(); })",
-  "    /* Web v22: bios em 3 partes de texto (limite do push),\n"
+  "    /* Web v23: bios em 3 partes de texto (limite do push),\n"
   + "       remontadas aqui byte a byte; os demais pacotes, inteiros. */\n"
   + "    var lxDbFetchRows = (kind === \"bios\")\n"
   + "      ? Promise.all([1, 2, 3].map(function (n) {\n"
@@ -217,14 +221,14 @@ src = replaceMust(src,
   + "    st.promise = lxDbFetchRows",
   "bios em partes no lxDbLoad");
 
-// 6b) Comentários herdados que diziam "só no APK" onde a Web v22
+// 6b) Comentários herdados que diziam "só no APK" onde a Web v23
 //     agora também roda o mesmo caminho.
 src = replaceMust(src,
   "  /* Classificação brasileira multi-fonte (só no APK — a original tem a\n"
   + "     pesquisa profunda do servidor, e a Web só tem o TMDB):",
   "  /* Classificação brasileira multi-fonte (na Web: TMDB como canal\n"
   + "     principal, JustWatch só em https://localhost, e o terceiro\n"
-  + "     canal Wikidata em lumiere-local-web-v22.js):",
+  + "     canal Wikidata em lumiere-local-web-v23.js):",
   "comentário da classificação multi-fonte");
 src = replaceMust(src,
   "      /* APK: a chave acabou de chegar, então a classificação brasileira",
@@ -304,16 +308,16 @@ src = replaceMust(src,
 // navegador, não "este aparelho".
 src = replaceAllMust(src, "neste aparelho", "neste navegador", "erros dev61 (navegador)");
 
-/* ================= extra dev66: só o portátil ================= */
+/* ================= extra dev68: só o portátil ================= */
 let extra = fs.readFileSync(path.join(apkDir, "scripts", "apk-layer-extra.js"), "utf8");
 
 // 7) Cabeçalho do extra -> porte Web.
 const extraHeadEnd = extra.indexOf("*/");
 must(extra.startsWith("  /*") && extraHeadEnd > 0, "cabeçalho do extra não encontrado");
 extra = "  /* =====================================================================\n"
-  + "     Web v22 — acréscimos portados da pacote dev66 + banco (parte portátil)\n"
+  + "     Web v23 — acréscimos portados do pacote dev68 + banco (parte portátil)\n"
   + "     ---------------------------------------------------------------------\n"
-  + "     Fonte: apk/scripts/apk-layer-extra.js (dev66 + banco\n"
+  + "     Fonte: apk/scripts/apk-layer-extra.js (dev68 + banco\n"
   + "     dev59/dev60), com os cortes\n"
   + "     só-APK do gerador (web/scripts/build-web-layer.js): sem plugin\n"
   + "     de microfone, sem Gemini/foto/arquivo no aparelho, sem backup\n"
@@ -328,22 +332,22 @@ extra = "  /* ==================================================================
   + extra.slice(extraHeadEnd + 2);
 
 
-// 7b) Superfície do banco: o extra dev66 carimba "apk" (~38 MB no
+// 7b) Superfície do banco: o extra dev68 carimba "apk" (~38 MB no
 //     aparelho); na Web é "web" (★ cerca de 20 MB baixados para
 //     este navegador) — é essa marca que a etapa do banco no
 //     onboarding lê para dizer o peso certo. A build da camada
-//     continua "dev66" (diagnóstico lê "dev66 (web)").
+//     continua "1.0.2" (diagnóstico lê "1.0.2 (web)").
 extra = replaceMust(extra,
   "  /* Superfície do banco (dev61): a camada base marca \"web\"\n"
   + "     (~20 MB); aqui é APK (~38 MB no aparelho) e a marca é\n"
   + "     sobrescrita antes de o app montar, para a etapa do banco no\n"
   + "     onboarding dizer o peso certo. O balão da tela principal e o\n"
   + "     cartão dos Ajustes continuam sendo desta camada no APK. */\n"
-  + "  try { window.__lxDbSurface = \"apk\"; window.__lxLayerBuild = \"dev66\"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }",
+  + "  try { window.__lxDbSurface = \"apk\"; window.__lxLayerBuild = \"1.0.2\"; } catch (e) { /* sem a marca, o app usa o modo APK dele */ }",
   "  /* Superfície do banco (dev61), versão Web: \"web\" (★ cerca de\n"
   + "     20 MB baixados para este navegador), para a etapa do banco\n"
   + "     no onboarding dizer o peso certo — nunca o peso do APK. */\n"
-  + "  try { window.__lxDbSurface = \"web\"; window.__lxLayerBuild = \"dev66\"; } catch (e) { /* sem a marca, o app lê a bandeira __LUMIERE_WEB__ */ }",
+  + "  try { window.__lxDbSurface = \"web\"; window.__lxLayerBuild = \"1.0.2\"; } catch (e) { /* sem a marca, o app lê a bandeira __LUMIERE_WEB__ */ }",
   "superfície do banco (web)");
 
 // 8) Armazenamento só-do-APK -> chave própria da Web. (NÃO reusar
@@ -386,7 +390,7 @@ extra = replaceMust(extra,
   + "     retomadas de no-speech/network). Onde o navegador não tem\n"
   + "     reconhecimento de voz (ex.: Safari antigo), o botão segue o\n"
   + "     comportamento do próprio app. O som e o estado abaixo são os\n"
-  + "     mesmos da pacote dev66. */\n"
+  + "     mesmos do pacote dev68. */\n"
   + "  /* ---- Som e estado do microfone (2026-12-09) ----",
   "nota do microfone Web");
 extra = replaceMust(extra,
@@ -702,8 +706,9 @@ src = src.replace(/\n\}\)\(\);\s*$/, "\n" + extra + "\n})();\n");
   "intro-projetor.mp3", "lxPersistDbChoice", "choiceSaveError",
   "needsEnrich", "lxEnrichPending", "__lxOfflineDbDiag",
   "lxNetDiag", "network: lxNetDiag", "__lxBackStatus",
-  'window.__lxDbSurface = "web"', 'window.__lxLayerBuild = "dev66"',
-  "it.manual", "lxDbBalloon", "dbSaveError"].forEach(function (good) {
+  'window.__lxDbSurface = "web"', 'window.__lxLayerBuild = "1.0.2"',
+  "it.manual", "lxDbBalloon", "dbSaveError",
+  'var APP_VERSION = "1.0.2";', "collView", "__lxColl"].forEach(function (good) {
   must(src.includes(good), "faltou na camada Web: " + good);
 });
 const dataUris = (src.match(/data:audio\/mpeg;base64,/g) || []).length;
